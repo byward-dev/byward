@@ -202,7 +202,7 @@ func TestALinkToALeftOutUpstreamsResourceKeepsItsPrefix(t *testing.T) {
 }
 
 // A link that is already another upstream's resource as the caller's list names it gets the answering upstream's
-// name too, in each typed field, so reading it back asks no other upstream (#1321). One that only looks like it, of a
+// name too, so reading it back reads nothing at the other (#1321). One that only looks like it, of a
 // resource no list holds, is left as it is: it reads back as not found.
 func TestALinkNamingAnotherUpstreamsResourceReadsNothingThere(t *testing.T) {
 	const theirs, unlisted = "b+file:///y", "b+file:///unlisted"

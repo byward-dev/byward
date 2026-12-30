@@ -678,3 +678,79 @@ func TestAnOpenGETEndsOnceItsCallerIsRevoked(t *testing.T) {
 		}
 	})
 }
+
+// An open GET stream ends with the token it was opened with, and is opened again with a newer one of its caller's:
+// revoking one client of a user leaves the other's changes heard (#1321).
+func TestAnOpenGETWhoseTokenIsRevokedIsOpenedAgainWithANewerOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		first, newer := time.Now().Add(time.Hour), time.Now().Add(2*time.Hour)
+		var revoked atomic.Bool
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub()
+			c.Revoked = func(id resource.Identity) bool { return revoked.Load() && id.ExpiresAt.Equal(first) }
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, first)
+		synctest.Wait()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, newer)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if _, tries, open := getState(l); tries != 1 || open != 1 {
+			t.Fatalf("before the revocation: %d GETs asked for, %d open; want the first still open", tries, open)
+		}
+		revoked.Store(true)
+		time.Sleep(16 * time.Second)
+		synctest.Wait()
+		if _, tries, open := getState(l); tries != 2 || open != 1 {
+			t.Errorf("after it: %d GETs asked for, %d open; want one more, with the newer token", tries, open)
+		}
+	})
+}
+
+// A session whose caller's token ended, by revocation or expiry, still gets its DELETE once it is idle, though no
+// request follows; one that a newer token uses meanwhile is listened in again at once, and kept (#1321).
+func TestASessionWhoseCallersTokenEndedIsStillEndedOnceIdle(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		exp   time.Duration // of the first token
+		again bool          // a request with a newer token follows
+	}{{"revoked", time.Hour, false}, {"expired", time.Minute, false}, {"revoked, then a newer token", time.Hour, true}, {"expired, then a newer token", time.Minute, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := &fakelegacy.Upstream{Notices: make(chan string)}
+				first := time.Now().Add(c.exp)
+				var revoked atomic.Bool
+				g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cf *Config) {
+					cf.Now, cf.SessionIdle, cf.Changes = time.Now, 0, NewHub() // 0: the default, 10 minutes
+					cf.Revoked = func(id resource.Identity) bool { return revoked.Load() && id.ExpiresAt.Equal(first) }
+				})
+				defer func() { _ = g.Close(context.Background()) }()
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, first)
+				revoked.Store(c.exp == time.Hour)
+				time.Sleep(2 * time.Minute)
+				synctest.Wait()
+				if _, _, open := getState(l); open != 0 {
+					t.Fatalf("%d GET streams open after the token ended, want none", open)
+				}
+				if c.again {
+					postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(24*time.Hour))
+					synctest.Wait()
+					if _, _, open := getState(l); open != 1 {
+						t.Fatalf("%d GET streams open after a request with a newer token, want one", open)
+					}
+				}
+				time.Sleep(8*time.Minute + time.Second) // 10 minutes after the first request
+				synctest.Wait()
+				if _, deletes, _ := l.Record(); len(deletes) == 0 != c.again {
+					t.Errorf("DELETEs %v once the first request is 10 minutes old; want one: %v", deletes, !c.again)
+				}
+				time.Sleep(3 * time.Minute)
+				synctest.Wait()
+				if _, deletes, _ := l.Record(); len(deletes) != 1 {
+					t.Errorf("DELETEs %v once every request is over 10 minutes old, want one", deletes)
+				}
+			})
+		})
+	}
+}

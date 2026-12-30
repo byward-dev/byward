@@ -222,8 +222,9 @@ store staying where they are.
   splitting a name.
 - **Resource URIs inside results, prefixed** when the caller's resources list holds them, so the
   client can read them back: a `resources/read`'s `contents[].uri`, and a resource link's or an
-  embedded resource's URI in a tool's or a prompt's result. Any other URI is left as the upstream
-  gave it (see [Known gaps](#known-gaps)).
+  embedded resource's URI in a tool's or a prompt's result. A URI that already names another upstream's
+  resource there, such as `other+file:///x`, gets this upstream's name in front, so it reads nothing at the
+  other. Any other URI is left as the upstream gave it (see [Known gaps](#known-gaps)).
 - **Hidden names.** A tool or prompt whose prefixed name is over 128 characters, or outside
   `A`–`Z`, `a`–`z`, `0`–`9`, `_`, `-` and `.`, and a resource whose URI is not absolute, is never
   listed, and a call to it is unknown (`-32602`). byward logs a WARN and writes a `tool_hidden`,
@@ -489,8 +490,7 @@ resource, not one per team.
 - **A link to a resource the upstream does not list cannot be followed.** A resource URI inside a
   result is prefixed only when the caller's resources list holds it. A tool's resource link need not
   be listed (the MCP spec says so), and such a link, or one to a resource the caller's tool
-  permissions hide, keeps the upstream's URI, so reading it back gets "Resource not found". So does one that
-  is another upstream's resource as the caller's list names it: it gets the answering upstream's name in front
+  permissions hide, keeps the upstream's URI, so reading it back gets "Resource not found"
   ([#1011](https://github.com/byward-dev/byward/issues/1011)). A call whose result holds a resource
   link reads the caller's resources list first, so when an upstream's list is slow, that call waits
   up to the 10 s list timeout, at most once per caller per minute at each replica (sooner after an

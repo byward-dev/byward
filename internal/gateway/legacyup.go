@@ -90,7 +90,7 @@ type upstreamState struct {
 	listeners            sync.WaitGroup                               // the sessions' GET listeners, each stopped when its session ends, and the upstream listens
 	// Of a 2026-07-28 upstream's listens (upstreamlisten.go): each caller's, by caller; detach drops
 	// from a listen's context what belongs to the stream that started it (Config.Detach); keepAlive is
-	// how often an open one asks the deny list.
+	// how often an open one, or a session's open GET stream (endWith), asks the deny list.
 	listens   map[string]*upstreamListen
 	detach    func(context.Context) context.Context
 	keepAlive time.Duration
@@ -252,13 +252,9 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 	// The caller's query stays off the probe: it is not the caller's request, and an upstream may
 	// refuse a query, which would make it 2025-11-25 for every caller (#1205).
 	sub.URL.RawQuery, sub.URL.ForceQuery = "", false // ForceQuery is a bare "?"
-	ctx, byward := answer.WatchProxyAnswer(own(sub.Context()))
-	w, err := c.captured(sub.WithContext(ctx), maxControlBytes)
-	if err != nil {
+	w, err := c.asked(sub.WithContext(own(sub.Context())))
+	if err != nil { // errProxyAnswered too, a refusal of its caller's, the upstream's own 401 or 403 among them, or a timeout: nothing that tells its era
 		return eraUnknown, fmt.Errorf("its era is unknown: %w", err)
-	}
-	if byward() { // a refusal of its caller's, the upstream's own 401 or 403 among them, or a timeout: nothing that tells its era
-		return eraUnknown, fmt.Errorf("its era is unknown: %w", errProxyAnswered)
 	}
 	switch {
 	case w.status == http.StatusOK:
@@ -557,13 +553,9 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	}
 	init := map[string]any{"protocolVersion": LegacyVersion, "capabilities": caps, "clientInfo": gatewayInfo}
 	id := s.nextID()
-	ctx, byward := answer.WatchProxyAnswer(req.r.Context())
-	w, err := st.post(c, ctx, s, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "initialize", "params": init}))
-	if err != nil {
-		return err
-	}
-	if byward() { // as the probe's: nothing that tells the upstream refused a 2025-11-25 initialize as such
-		return fmt.Errorf("initialize: %w", errProxyAnswered)
+	w, err := st.post(c, req.r.Context(), s, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "initialize", "params": init}))
+	if err != nil { // errProxyAnswered too, as the probe's: nothing that tells the upstream refused a 2025-11-25 initialize as such
+		return fmt.Errorf("initialize: %w", err)
 	}
 	if w.status != http.StatusOK {
 		if refusedOutsideSession(w.status) {
@@ -679,7 +671,7 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 		cancel()
 		return response{}, false, err
 	}
-	// This request's own query and address, not those of the one that opened s, which can be another client's of
+	// This request's own query and address, not those of the one that opened or adopted s, which can be another client's of
 	// the same user (#1321). byward's own requests in s keep the opening one's.
 	sub.URL.RawQuery, sub.URL.ForceQuery, sub.RemoteAddr = req.r.URL.RawQuery, req.r.URL.ForceQuery, req.r.RemoteAddr
 	watched, failure := answer.WatchFailure(sub.Context()) // this request's own, never one sent on its way (postAck)
@@ -944,7 +936,7 @@ func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r
 		c.log.WarnContext(ctx, "gateway upstream's request on its GET stream refused: no call waits on that stream", "upstream", c.u.Name, "method", method)
 	}
 	if err := st.postAck(c, ctx, s, body); err != nil {
-		c.log.WarnContext(ctx, "gateway upstream refused the answer to its request", "upstream", c.u.Name, "method", method, "error", err)
+		c.log.WarnContext(ctx, "gateway upstream did not take the answer to its request", "upstream", c.u.Name, "method", method, "error", err)
 	}
 }
 
@@ -961,24 +953,20 @@ const (
 // or an answer to its request): an answer other than HTTP 202 or 200 is an error, and so is one byward wrote itself
 // (errProxyAnswered), such as the relay's 202 for a notification the upstream refused or never got (#1321).
 func (st *upstreamState) postAck(c conn, ctx context.Context, s *legacySession, body []byte) error {
-	ctx, byward := answer.WatchProxyAnswer(ctx)
 	w, err := st.post(c, ctx, s, body)
-	if err == nil && byward() {
-		return errProxyAnswered
-	}
 	if err == nil && w.status != http.StatusAccepted && w.status != http.StatusOK {
 		err = fmt.Errorf("it answered HTTP %d", w.status)
 	}
 	return err
 }
 
-// post sends one message of the adapter's own in s and reads the whole answer.
+// post sends one message of the adapter's own in s and reads the whole answer, as conn.asked does.
 func (st *upstreamState) post(c conn, ctx context.Context, s *legacySession, body []byte) (*capture, error) {
 	sub, err := legacyRequest(own(ctx), s, http.MethodPost, body)
 	if err != nil {
 		return nil, err
 	}
-	return c.captured(sub, maxControlBytes)
+	return c.asked(sub)
 }
 
 // end sends s's DELETE, in ctx with the caller's identity, so it carries what the caller's requests
@@ -997,14 +985,10 @@ func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
 		ctx = resource.WithIdentity(ctx, *id)
 	}
 	// byward's own cap refusing this DELETE is not why the request that ends s failed (answer.Unwatched)
-	dctx, byward := answer.WatchProxyAnswer(answer.Unwatched(ctx))
-	sub, err := legacyRequest(own(dctx), s, http.MethodDelete, nil)
+	sub, err := legacyRequest(own(answer.Unwatched(ctx)), s, http.MethodDelete, nil)
 	var w *capture
 	if err == nil {
-		w, err = c.captured(sub, maxControlBytes)
-	}
-	if err == nil && byward() { // the relay's 405 for a refusal is not the upstream's (#1321)
-		err = errProxyAnswered
+		w, err = c.asked(sub) // the relay's 405 for a refusal is not the upstream's (#1321)
 	}
 	if err == nil && w.status >= 300 && w.status != http.StatusMethodNotAllowed && w.status != http.StatusNotFound {
 		err = fmt.Errorf("it answered HTTP %d", w.status)

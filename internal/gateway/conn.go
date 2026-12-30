@@ -148,6 +148,17 @@ func (c conn) captured(sub *http.Request, limit int64) (*capture, error) {
 	return w, nil
 }
 
+// asked is captured for a request of the gateway's own, whose answer must be the upstream's: one byward wrote itself
+// (answer.WatchProxyAnswer) is errProxyAnswered.
+func (c conn) asked(sub *http.Request) (*capture, error) {
+	ctx, byward := answer.WatchProxyAnswer(sub.Context())
+	w, err := c.captured(sub.WithContext(ctx), maxControlBytes)
+	if err == nil && byward() {
+		return nil, errProxyAnswered
+	}
+	return w, err
+}
+
 // serve runs c's handler for sub into w. A panic in it is the upstream being unavailable (contain).
 func (c conn) serve(w http.ResponseWriter, sub *http.Request) error {
 	return contain(sub.Context(), c.log, c.u.Name, func() { c.u.Handler.ServeHTTP(w, sub) })

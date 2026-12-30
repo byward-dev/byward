@@ -228,6 +228,25 @@ func TestAPanicInAGETListenerIsStartedAgainByTheNextRequest(t *testing.T) {
 	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
 }
 
+// A panic in what checks an open GET's token ends that GET, since nothing would end it at the token's revocation,
+// and the listener opens another (#1321).
+func TestAPanicInTheCheckOfAnOpenGETsTokenOpensAnother(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		logs := &logsink.Buffer{}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.Log, c.Revoked = time.Now, slog.New(slog.NewJSONHandler(logs, nil)), panicsAt(2) // the first question is the loop's, before the GET
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(time.Hour))
+		time.Sleep(16 * time.Second)
+		synctest.Wait()
+		if _, tries, open := getState(l); tries != 2 || open != 1 || panics(logs) != 1 {
+			t.Errorf("%d GETs asked for, %d open, %d panics; want a second one open after one panic", tries, open, panics(logs))
+		}
+	})
+}
+
 // An upstream listen goes on after a panic: in its loop, and in what checks its token while it is
 // open, whose panic ends the listen, since nothing would end it at the token's revocation.
 func TestAPanicInAnUpstreamListenOpensAnother(t *testing.T) {

@@ -1,15 +1,10 @@
 package server
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"path/filepath"
-	"strings"
 	"testing"
 
-	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 )
 
@@ -25,26 +20,16 @@ func TestEachCallReachesALegacyUpstreamWithItsOwnQuery(t *testing.T) {
 	tokenOf := func(client string) string {
 		t.Helper()
 		code, _ := e.signIn(url.Values{"client_id": {client}, "resource": {gatewayResource}})
-		form := url.Values{"grant_type": {"authorization_code"}, "client_id": {client}, "code": {code}, "redirect_uri": {"http://127.0.0.1/callback"}, "code_verifier": {testVerifier}}
-		r := httptest.NewRequest(http.MethodPost, severalPublic+"/token", strings.NewReader(form.Encode()))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		w := httptest.NewRecorder()
-		e.public.ServeHTTP(w, r)
-		var body struct {
-			Access string `json:"access_token"`
+		status, body := postForm(e.public, severalPublic+"/token", url.Values{"grant_type": {"authorization_code"}, "client_id": {client}, "code": {code}, "redirect_uri": {"http://127.0.0.1/callback"}, "code_verifier": {testVerifier}})
+		access, _ := body["access_token"].(string)
+		if access == "" {
+			t.Fatalf("token for %s: %d", client, status)
 		}
-		if json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Access == "" {
-			t.Fatalf("token for %s: %d %s", client, w.Code, w.Body)
-		}
-		return body.Access
+		return access
 	}
 	a, b := tokenOf("test-app"), tokenOf("client-b")
 	for _, c := range []struct{ bearer, query string }{{a, "tenant=A"}, {b, "tenant=B&readonly=true"}, {b, ""}, {a, "tenant=A"}} {
-		h := mcpHeader(c.bearer)
-		h.Set("MCP-Protocol-Version", gateway.Version)
-		h.Set("Mcp-Method", "tools/call")
-		h.Set("Mcp-Name", "b_y")
-		w := e.rpcWith(gatewayResource+"?"+c.query, h, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"b_y","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"`+gateway.Version+`"}}}`)
+		w := e.modernAt(gatewayResource+"?"+c.query, c.bearer, "tools/call", nil, map[string]any{"name": "b_y", "arguments": map[string]any{}})
 		if got := readAnswer(t, w); got.Error != nil || got.Result.IsError {
 			t.Fatalf("b_y answered %s", w.Body)
 		}

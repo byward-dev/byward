@@ -1600,13 +1600,16 @@ func TestTheGatewaysOwnRequestsAreMarkedItsOwn(t *testing.T) {
 func TestACallInASharedSessionCarriesItsOwnQueryAndAddress(t *testing.T) {
 	l := &fakelegacy.Upstream{}
 	g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
-	for _, c := range []struct{ query, remote string }{{"a=1", "192.0.2.1:1000"}, {"b=2", "192.0.2.2:2000"}, {"", "192.0.2.1:3000"}} {
-		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}, func(r *http.Request) { r.URL.RawQuery, r.RemoteAddr = c.query, c.remote })
+	for _, c := range []struct {
+		query, remote string
+		bare          bool // a "?" with nothing after it
+	}{{"a=1", "192.0.2.1:1000", false}, {"b=2", "192.0.2.2:2000", false}, {"", "192.0.2.1:3000", true}, {"", "192.0.2.1:3000", false}} {
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}, func(r *http.Request) { r.URL.RawQuery, r.URL.ForceQuery, r.RemoteAddr = c.query, c.bare, c.remote })
 		l.Lock()
 		got := l.Calls[len(l.Calls)-1]
 		l.Unlock()
-		if got.URL.RawQuery != c.query || got.RemoteAddr != c.remote {
-			t.Errorf("a call with %q from %s reached the upstream with %q from %s", c.query, c.remote, got.URL.RawQuery, got.RemoteAddr)
+		if got.URL.RawQuery != c.query || got.URL.ForceQuery != c.bare || got.RemoteAddr != c.remote {
+			t.Errorf("a call with %q (bare ? %v) from %s reached the upstream with %q (%v) from %s", c.query, c.bare, c.remote, got.URL.RawQuery, got.URL.ForceQuery, got.RemoteAddr)
 		}
 	}
 	if l.Lock(); len(l.Inits) != 1 {

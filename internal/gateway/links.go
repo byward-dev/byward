@@ -11,7 +11,7 @@ import (
 // client can read it back (ADR-0036 §6 as amended, #1011): a resources/read's contents[].uri, and a
 // resource_link's uri and an embedded resource's resource.uri in a tools/call's content[] or a
 // prompts/get's messages[].content. A URI that is another upstream's resource as the catalogue
-// names it gets upstream's name before it too, so reading it back asks no other upstream (#1321). Any other URI the
+// names it gets upstream's name before it too, so reading it back reads nothing at the other (#1321). Any other URI the
 // catalogue does not hold for upstream, which a link to an unlisted resource is, and every other field are left
 // as the upstream gave them, as are an error
 // and a result that is not an object. The catalogue is read, and fetched as route fetches it, only
@@ -36,7 +36,7 @@ func (g *Gateway) prefixLinks(req request, k *Kind, upstream string, res respons
 		if p, ok := prefixed[uri]; ok {
 			return p, true
 		}
-		return upstream + Resources.sep + uri, others[uri]
+		return upstream + Resources.sep + uri, others[uri] // named as the catalogue names its own (catalogue.go)
 	})
 	return res
 }

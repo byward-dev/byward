@@ -159,7 +159,7 @@ func (l *upstreamListen) awaitJoin(ctx context.Context, d time.Duration) (joined
 
 // listenUpstream runs l, req's caller's listen to the upstream, until ctx ends (its last stream's
 // release, Close, or shutdown). Each listen carries a token of the caller's streams that byward acts
-// for (acting), and ends at the keepAlive after that token does. While there is none, none is opened,
+// for (acting), and ends within a keepAlive of that token's end (endWith). While there is none, none is opened,
 // and acting is asked again after the backoff, or once a stream joins: those streams end of
 // themselves, and a deny list that could not be read for a moment does not leave the others without a
 // listen. A listen that ends or fails is opened again after a backoff from RetryFirst, doubling up to
@@ -291,28 +291,14 @@ func (st *upstreamState) listenOnce(req request, id resource.Identity, authed bo
 	lctx, cancel := context.WithCancel(wctx)
 	defer cancel()
 	sw, done := st.c.streamed(sub.WithContext(lctx), maxListenBytes)
-	watch := make(chan struct{})
-	go func() { // the deny list is asked every keepAlive while the listen is open, as a client's stream asks it
-		if contain(lctx, st.c.log, st.c.u.Name, func() {
-			t := time.NewTicker(st.keepAlive)
-			defer t.Stop()
-			for {
-				select {
-				case <-watch:
-					return
-				case <-t.C:
-					if authed && resource.Ended(id, st.now(), st.revoked) { // the next listen carries another stream's, if any
-						cancel()
-						return
-					}
-				}
+	if authed {
+		go func() {
+			if contain(lctx, st.c.log, st.c.u.Name, func() { st.endWith(lctx, cancel, id) }) != nil {
+				cancel() // a listen nothing checks any more does not go on
 			}
-		}) != nil {
-			cancel() // a listen nothing checks any more does not go on
-		}
-	}()
+		}()
+	}
 	defer func() {
-		close(watch)
 		sw.abandon()
 		cancel()
 		<-done

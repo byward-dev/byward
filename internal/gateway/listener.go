@@ -19,9 +19,9 @@ const maxListenBytes = 1 << 20
 
 // listen starts s's GET listener, for caller, unless one runs, the upstream offers no GET stream, is
 // stdio, or Close began (ADR-0036 §3 as amended: the core holds one GET listener per legacy upstream session,
-// to hear its list_changed, §10). end and forget stop it; it stops by itself once s is idle, its
-// caller's token is now refused, or the upstream ended s, and the session's next request
-// starts it again. A stdio upstream (no URL) gets none: its GET would lease the process as a stream,
+// to hear its list_changed, §10). end and forget stop it; it stops by itself once s is idle or the
+// upstream ended s. Once its caller's token is refused it only waits for s to be idle (awaitIdle), and
+// the session's next request starts it again. A stdio upstream (no URL) gets none: its GET would lease the process as a stream,
 // which the process caps could not evict while the session lasts (§14), so its list changes reach
 // clients when their lists expire.
 //
@@ -32,8 +32,11 @@ const maxListenBytes = 1 << 20
 func (st *upstreamState) listen(s *legacySession, key, caller string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.shut || s.listener != nil || s.noStream || st.heard == nil || st.c.u.stdio() {
+	if st.shut || s.listener != nil && !s.listener.waits || s.noStream || st.heard == nil || st.c.u.stdio() {
 		return
+	}
+	if s.listener != nil {
+		s.listener.stop() // it only waits for s to be idle (awaitIdle), as the new one will
 	}
 	ctx, cancel := context.WithCancel(own(st.lifetime))
 	l := &listener{stop: cancel}
@@ -45,8 +48,12 @@ func (st *upstreamState) listen(s *legacySession, key, caller string) {
 	})
 }
 
-// listener is a running GET listener of a session.
-type listener struct{ stop context.CancelFunc }
+// listener is a running GET listener of a session. waits is set once it asks for no more GETs and only waits for
+// the session to be idle (awaitIdle), under st.mu.
+type listener struct {
+	stop  context.CancelFunc
+	waits bool
+}
 
 // unlisten stops l, s's listener, or whichever runs when l is nil.
 func (st *upstreamState) unlisten(s *legacySession, l *listener) {
@@ -69,7 +76,10 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 	for {
 		id, until, ok := st.listenable(s, key)
 		if !ok {
-			return
+			if id == nil || !st.awaitIdle(ctx, s, key, id) {
+				return
+			}
+			continue
 		}
 		gctx, cancel := context.WithDeadline(ctx, until)
 		if id != nil {
@@ -128,17 +138,18 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 	}
 }
 
-// endWith cancels ctx, a GET's, once byward no longer acts for id, asked every keepAlive, as listenOnce asks it
-// (upstreamlisten.go; this is the 2nd copy). It returns once ctx ends (#1321).
+// endWith cancels ctx, a GET's or a listen's, once byward no longer acts for id, asked every keepAlive and when its
+// token gets too old (resource.TokenEnd). It returns once ctx ends (#1321). The relay's endWithToken does this for
+// a direct resource's stream; this is the 2nd copy.
 func (st *upstreamState) endWith(ctx context.Context, cancel context.CancelFunc, id resource.Identity) {
-	t := time.NewTicker(st.keepAlive)
-	defer t.Stop()
+	tok := (&resource.TokenEnd{Revoked: st.revoked, Now: st.now, Every: st.keepAlive}).Stream(resource.WithIdentity(ctx, id))
+	defer tok.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			if ended(id, st.now(), st.revoked) { // the next GET carries a newer identity, if any
+		case <-tok.Due():
+			if tok.Ended() { // the next GET or listen carries a newer identity, if any
 				cancel()
 				return
 			}
@@ -147,36 +158,68 @@ func (st *upstreamState) endWith(ctx context.Context, cancel context.CancelFunc,
 }
 
 // listenable reports whether s's listener goes on, with the identity its next GET carries and when
-// it checks again: not once s is no longer st's session under key, nor once s is idle past idleFor,
-// which ends s (as expire ends an idle session, legacyup.go; this is the 2nd copy), nor once its
-// identity (usedBy) has ended (ended). A GET's own identity is checked while it is open (endWith).
+// it checks again: not once s is no longer st's session under key or was idle past idleFor, which ends s
+// (idleAt), nor once its identity (usedBy) has ended (resource.Ended), which it then returns. A GET's own
+// identity is checked while it is open (endWith).
 func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Identity, time.Time, bool) {
+	id, next, ok := st.idleAt(s, key, nil)
+	if !ok {
+		return nil, time.Time{}, false
+	}
+	now := st.now()
+	if id != nil && resource.Ended(*id, now, st.revoked) {
+		return id, time.Time{}, false
+	}
+	if id != nil && !id.End().IsZero() && id.End().Before(next) {
+		next = id.End()
+	}
+	return id, time.Now().Add(next.Sub(now)), true
+}
+
+// awaitIdle waits, for a listener whose caller's identity gone has ended, until s is idle, and ends it: a quiet
+// upstream gets no other request that would notice (expire). It reports whether the listener goes on instead,
+// since s got a request after gone's last. A later one starts another listener in its place (listen).
+func (st *upstreamState) awaitIdle(ctx context.Context, s *legacySession, key string, gone *resource.Identity) bool {
+	for {
+		id, next, ok := st.idleAt(s, key, gone)
+		if !ok {
+			return false
+		}
+		if id != gone {
+			return true
+		}
+		if !pause(ctx, next.Sub(st.now())) {
+			return false
+		}
+	}
+}
+
+// idleAt is when s, st's session under key, is next to be checked for being idle, and its newest identity; not ok
+// when s is no longer held, or was idle and is ended now, as expire ends an idle session (legacyup.go; this is the
+// 2nd copy). While gone is still the newest identity, s's listener is marked as only waiting.
+func (st *upstreamState) idleAt(s *legacySession, key string, gone *resource.Identity) (id *resource.Identity, next time.Time, ok bool) {
 	st.mu.Lock()
 	now := st.now()
 	if st.sessions[key] != s {
 		st.mu.Unlock()
 		return nil, time.Time{}, false
 	}
-	idleAt := s.used.Add(st.idleFor)
-	if s.inUse == 0 && !now.Before(idleAt) {
+	next = s.used.Add(st.idleFor)
+	if s.inUse == 0 && !now.Before(next) {
 		delete(st.sessions, key)
 		st.mu.Unlock()
 		st.closeLater([]*legacySession{s})
 		return nil, time.Time{}, false
 	}
-	id := s.identity
+	id = s.identity
+	if gone != nil && id == gone && s.listener != nil {
+		s.listener.waits = true
+	}
 	st.mu.Unlock()
-	if id != nil && resource.Ended(*id, now, st.revoked) {
-		return nil, time.Time{}, false
-	}
-	next := idleAt
-	if id != nil && !id.End().IsZero() && id.End().Before(next) {
-		next = id.End()
-	}
 	if !next.After(now) { // in use past its idle time: checked again one idle time on
 		next = now.Add(st.idleFor)
 	}
-	return id, time.Now().Add(next.Sub(now)), true
+	return id, next, true
 }
 
 var errGETEnded = errors.New("its GET stream ended")
