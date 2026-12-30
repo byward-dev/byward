@@ -110,11 +110,11 @@ const (
 )
 
 // quotesAnswer are net/http's other wordings that quote what a server answered (#1304): its status line, the
-// length, transfer encoding and trailer names it gives, and over HTTP/2 the reason it closes the
+// length and transfer encoding it gives, and over HTTP/2 the reason it closes the
 // connection with. Their error types are internal to net/http.
 var quotesAnswer = []string{"malformed HTTP response ", "malformed HTTP status code ", "malformed HTTP version ",
 	"bad Content-Length ", "multiple Content-Length headers; got ", "unsupported transfer encoding: ", "too many transfer encodings: ",
-	"bad trailer key ", "http2: server sent GOAWAY and closed the connection; "}
+	"http2: server sent GOAWAY and closed the connection; "}
 
 // unquoted is said, a text of Go's own packages, up to the first thing it quotes.
 func unquoted(said string) string {
