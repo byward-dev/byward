@@ -145,7 +145,6 @@ func TestGoogleRefusesAUserOutsideTheHostedDomainsAtTheGate(t *testing.T) {
 // revoked, and the audit has access_denied with hosted_domain and the grant's ID right after a login
 // the same gate let in: how an IdP that left hd out of its refreshed tokens would show (#1297).
 func TestGoogleHostedDomainsAreCheckedAgainAtARefresh(t *testing.T) {
-	const public = "https://mcp.example.com"
 	for name, tc := range map[string]struct {
 		hd   string // in the refreshed ID token
 		stay bool
@@ -155,23 +154,11 @@ func TestGoogleHostedDomainsAreCheckedAgainAtARefresh(t *testing.T) {
 		"no hosted domain":       {"", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{public + "/callback/google"}}
 			user := fakeidp.User{Subject: "alex-sub", Email: "alex@contoso.example", EmailVerified: true, HostedDomain: "contoso.example"}
-			s := &oidcSession{fake: fakeidp.New(t, fakeidp.Generic, fakeidp.WithClient(app), fakeidp.WithUser(user))}
-			s.cfg = loadOIDC(t, "google", s.fake.Issuer(), app.ID, "BYWARD_GATE_HOSTED_DOMAINS=contoso.example",
-				"BYWARD_OIDC_SCOPES=offline_access") // the fake gives a refresh token for it; Google goes by access_type=offline
 			var logs logsink.Buffer
-			var err error
-			if s.srv, err = New(context.Background(), s.cfg, slog.New(slog.NewJSONHandler(&logs, nil))); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = s.srv.closeStore() })
-			s.h = httptest.NewServer(s.srv.Public.Handler)
-			t.Cleanup(s.h.Close)
-			s.b = newTestBrowser(t, s.h.URL, public)
-			done, _ := url.Parse(s.b.signIn(s.fake, url.Values{"scope": {"mcp offline_access"}}).Header.Get("Location"))
-			s.tokens(t, url.Values{"grant_type": {"authorization_code"}, "code": {done.Query().Get("code")}, "client_id": {"test-app"},
-				"redirect_uri": {"http://127.0.0.1/callback"}, "code_verifier": {testVerifier}})
+			s := signInOIDCAs(t, "google", slog.New(slog.NewJSONHandler(&logs, nil)), []fakeidp.Option{fakeidp.WithUser(user)},
+				"BYWARD_GATE_HOSTED_DOMAINS=contoso.example",
+				"BYWARD_OIDC_SCOPES=offline_access") // the fake gives a refresh token for it; Google goes by access_type=offline
 
 			user = s.fake.User() // with the OID the fake gave it, by which it reissues the current claims
 			user.HostedDomain = tc.hd
@@ -183,10 +170,8 @@ func TestGoogleHostedDomainsAreCheckedAgainAtARefresh(t *testing.T) {
 				}
 				return
 			}
-			res := s.b.send(http.MethodPost, "/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.renewal}, "client_id": {"test-app"}}, nil)
-			var body struct{ Error string }
-			if err := json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != http.StatusBadRequest || body.Error != "invalid_grant" {
-				t.Errorf("refresh: %d %q (%v), want 400 invalid_grant", res.StatusCode, body.Error, err)
+			if status, body := postRefresh(t, s.srv, s.renewal); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
+				t.Errorf("refresh: %d %v, want 400 invalid_grant", status, body["error"])
 			}
 			login := auditRecords(t, logs.String(), audit.Login)
 			if len(login) != 1 || login[0]["outcome"] != "success" || login[0]["grant_id"] == nil {
@@ -326,19 +311,26 @@ func oidcAssertion(t *testing.T, user fakeidp.User, settings ...string) map[stri
 // signs a client in for mcp and offline_access.
 func signInOIDC(t *testing.T, idp []fakeidp.Option, settings ...string) *oidcSession {
 	t.Helper()
+	return signInOIDCAs(t, "oidc", discard, idp, settings...)
+}
+
+// signInOIDCAs is signInOIDC with BYWARD_IDP set to preset, oidc or one of its presets, logging to log.
+func signInOIDCAs(t *testing.T, preset string, log *slog.Logger, idp []fakeidp.Option, settings ...string) *oidcSession {
+	t.Helper()
 	const public = "https://mcp.example.com"
 	s := &oidcSession{up: fakeupstream.New()}
 	t.Cleanup(s.up.Close)
-	app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{public + "/callback/oidc"}}
+	app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{public + "/callback/" + preset}}
 	s.fake = fakeidp.New(t, fakeidp.Generic, append([]fakeidp.Option{fakeidp.WithClient(app)}, idp...)...)
 	var err error
-	if s.cfg, _, err = config.Load([]string{"--dev"}, append(oidcEnv(t, "oidc", s.fake.Issuer(), app.ID, "s3cret", settings...),
+	if s.cfg, _, err = config.Load([]string{"--dev"}, append(oidcEnv(t, preset, s.fake.Issuer(), app.ID, "s3cret", settings...),
 		"BYWARD_PUBLIC_URL="+public+"/mcp", "BYWARD_UPSTREAM_URL="+s.up.URL+"/mcp"), os.ReadFile); err != nil {
 		t.Fatal(err)
 	}
-	if s.srv, err = New(context.Background(), s.cfg, discard); err != nil {
+	if s.srv, err = New(context.Background(), s.cfg, log); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = s.srv.closeStore() })
 	s.h = httptest.NewServer(s.srv.Public.Handler)
 	t.Cleanup(s.h.Close)
 	s.b = newTestBrowser(t, s.h.URL, public)

@@ -69,13 +69,14 @@ issuer too, where hosted domains can't be set: [switch to `google`](upgrade.md#f
 
   ```json
   {"resources": [
-    {"name": "company", "path": "/mcp", "upstream-url": "http://files:9000/mcp", "gate-hosted-domains": ["example.com"]},
-    {"name": "gmail", "path": "/gmail", "upstream-url": "http://files:9000/mcp", "gate-email-domains": ["gmail.com"]}
+    {"name": "company", "path": "/mcp", "upstream-url": "http://files:9000/mcp",
+     "gate-email-domains": ["example.com"], "gate-hosted-domains": ["example.com"]},
+    {"name": "gmail", "path": "/gmail", "scope": "gmail", "upstream-url": "http://files:9000/mcp", "gate-email-domains": ["gmail.com"]}
   ]}
   ```
 
   `BYWARD_GATE_EMAIL_DOMAINS=gmail.com,example.com` stays as the proxy's own gate. Each audience connects to its
-  own URL.
+  own URL. The [scopes differ](several-resources.md), so a client that sends no `resource` parameter can sign in too.
 - **No Google Workspace:** there is no `hd` to check. Use an identity provider the company controls.
 - **An Internal app** (step 1) is limited to your organisation by Google already. Set the hosted domains all the
   same: byward can't see that setting, and the gate then holds if it changes.

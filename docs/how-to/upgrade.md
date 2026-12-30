@@ -398,7 +398,9 @@ a successful `login`, then `access_denied` with `reason` `hosted_domain` and the
 If you see that for users who are in your Workspace:
 
 1. Please [report it](https://github.com/byward-dev/byward/issues).
-2. Until it is fixed, remove `BYWARD_GATE_HOSTED_DOMAINS` and keep `BYWARD_GATE_EMAIL_DOMAINS`. **The risk:** personal
+2. Until it is fixed, remove `BYWARD_GATE_HOSTED_DOMAINS` and keep, or set, `BYWARD_GATE_EMAIL_DOMAINS`. For a resource,
+   do the same with its `gate-hosted-domains` and `gate-email-domains`: a company resource left with neither admits
+   everyone the proxy's own gate does, Gmail users included. **The risk:** personal
    Google Accounts with an address at your domain are let in again, former employees' included. An app whose Audience
    is **Internal** ([step 1](google.md#1-the-oauth-client)) limits sign-in to your organisation at Google meanwhile.
 
