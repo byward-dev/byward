@@ -28,7 +28,8 @@ func awaitExitUnreaped(pid int) error {
 		case errors.Is(err, unix.EINTR):
 			continue
 		case errors.Is(err, unix.ESRCH): // a child that has exited already: a reaped one is no process at all
-			if unix.Kill(pid, 0) != nil { // wait4 cannot ask: on macOS it reaps, whatever WNOWAIT says
+			// EPERM is a child that changed its user. wait4 cannot ask: on macOS it reaps, whatever WNOWAIT says.
+			if errors.Is(unix.Kill(pid, 0), unix.ESRCH) {
 				return unix.ECHILD
 			}
 			return nil
