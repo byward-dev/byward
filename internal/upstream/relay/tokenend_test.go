@@ -20,20 +20,30 @@ import (
 
 // Once a stream's token has ended, a GET stream and a subscriptions/listen end cleanly, an endless busy one
 // too, and the upstream's request with them; a call in flight, its streamed answer included, finishes.
+// A body that byward cannot read as a call for certain, but an upstream may read as a listen, ends as one. So
+// does a call too long to read, but only once its token is revoked.
 func TestAStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 	const listen = `{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{}}`
 	tooLong := strings.Replace(listen, "{}", `{"x":"`+strings.Repeat("x", captureLimit)+`"}`, 1) // to read its method from
 	for name, c := range map[string]struct {
 		method, body, header string
 		quiet, ends          bool
+		good                 bool // its token is never revoked
 	}{
 		"a GET":                                {method: http.MethodGet, ends: true},
 		"a quiet GET":                          {method: http.MethodGet, quiet: true, ends: true},
 		"a listen":                             {method: http.MethodPost, body: listen, header: "subscriptions/listen", ends: true},
 		"a listen without its header":          {method: http.MethodPost, body: listen, ends: true},
 		"a listen under another call's header": {method: http.MethodPost, body: listen, header: "tools/call", ends: true},
-		"a listen known only by its header":    {method: http.MethodPost, body: tooLong, header: "subscriptions/listen", ends: true},
+		"a call under a listen's header":       {method: http.MethodPost, body: toolsCall, header: "subscriptions/listen", ends: true},
+		"a long listen without its header":     {method: http.MethodPost, body: tooLong, ends: true},
+		"a listen after long whitespace":       {method: http.MethodPost, body: strings.Repeat(" ", captureLimit) + listen, ends: true},
+		"a listen with a second method":        {method: http.MethodPost, body: strings.Replace(listen, `"params"`, `"Method":"tools/call","params"`, 1), header: "tools/call", ends: true},
+		"a listen with bytes after it":         {method: http.MethodPost, body: listen + "\n{}", ends: true},
+		"a listen without jsonrpc":             {method: http.MethodPost, body: strings.Replace(listen, `"jsonrpc":"2.0",`, "", 1), ends: true},
 		"a call":                               {method: http.MethodPost, body: toolsCall, header: "tools/call"},
+		"a long call":                          {method: http.MethodPost, body: overCapture, header: "tools/call", good: true},
+		"a long call whose token is revoked":   {method: http.MethodPost, body: overCapture, header: "tools/call", ends: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			up := fakeupstream.New()
@@ -94,7 +104,7 @@ func TestAStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 					}
 				}
 			}
-			revoked.Store(true)
+			revoked.Store(!c.good)
 			last := ""
 			if !c.ends {
 				for range 30 { // over many checks

@@ -341,7 +341,8 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   [#1271](https://github.com/byward-dev/byward/issues/1271)).
 - **A Go SDK client loses its session, or its list changes, after some token lifetimes.** byward ends a
   gateway client's stream when its token expires. The Go SDK (v1.9.1) counts each ended `GET` stream of a
-  2025-11-25 session as a failure, never resets the count, and closes the session at the sixth: after
+  2025-11-25 session as a failure, resets the count only for a new event ID, which byward's own gateway
+  streams don't have, and closes the session at the sixth: after
   about 6 hours with 1-hour tokens (calculated from a run with 5-second tokens). As a 2026-07-28 client
   it keeps its session but doesn't open its `subscriptions/listen` again, so it hears no list changes
   after the first expiry. The SDK's maintainers won't change the count

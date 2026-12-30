@@ -356,12 +356,14 @@ revoked. A gateway resource's streams already ended (ADR-0036).
    streams, the relay and the stdio bridge. It asks the deny list as the validator does, every 15 s and, where
    byward itself writes the stream, at each message. A list too stale to trust counts as revoked.
 2. **A direct resource's streams end on a revocation only, not at expiry.** The Go SDK closes a session once six
-   of its streams have ended (go-sdk#1175), so ending them at expiry would break clients that renew their
+   of its streams without event IDs have ended (go-sdk#1175), so ending them at expiry would break clients that renew their
    tokens. The check goes on after the expiry, so a later revocation still ends the stream.
 3. **A gateway resource's streams still end at expiry,** now at the moment its validator starts to refuse the
    token (`Identity.RefusedFrom`: its expiry and the leeway, or an app-only token's age bound), so a
    client that connects again gets a 401 and refreshes.
 4. **A call in flight finishes.** Cutting it off would lose a result the upstream has already acted on.
+   The relay takes a request for a call only when it has read its whole body as one. Any other, such as one
+   over 64 KiB, may be a listen to a more lenient upstream, so a revocation ends its answer too.
 
 **Considered.** Ending direct streams at expiry: rejected for the reason in 2. Ending them unless the
 sign-in was renewed since: left to #1331, as a replica must first learn of a renewal at another.

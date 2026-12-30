@@ -10,8 +10,8 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 )
 
-// WithTokenEnd ends a GET stream and a subscriptions/listen once end says its token has ended; any other
-// answer finishes. Without it none ends: a gateway resource ends its clients' streams itself, and without
+// WithTokenEnd ends a GET stream and a subscriptions/listen, or what may be one (longLived), once end says
+// its token has ended; a call's answer finishes. Without it none ends: a gateway resource ends its clients' streams itself, and without
 // authentication there is no token.
 func WithTokenEnd(end *resource.TokenEnd) Option {
 	return func(o *options) { o.tokenEnd = end }
@@ -33,7 +33,7 @@ func cancellable(ctx context.Context) (context.Context, context.CancelCauseFunc)
 func endWithToken(res *http.Response, end *resource.TokenEnd) {
 	ctx := res.Request.Context()
 	cancel, ok := ctx.Value(cancelKey{}).(context.CancelCauseFunc)
-	if !ok || !longLived(res.Request) {
+	if end == nil || !ok || !longLived(res.Request) {
 		return
 	}
 	tok := end.Stream(ctx)
@@ -54,20 +54,25 @@ func endWithToken(res *http.Response, end *resource.TokenEnd) {
 	}()
 }
 
-// longLived reports whether r's answer is a stream held open for as long as the client listens: a GET's,
-// or a subscriptions/listen's, by its body or by the header that mirrors it: a client that leaves out
-// the header does not keep its stream. The server's admit, the first copy, needs only the header.
+// longLived reports whether r's answer may be a stream held open for as long as the client listens: a
+// GET's, or a subscriptions/listen's, by the header that mirrors its method or by its body. It fails closed:
+// only a whole body that mcpmessage.Parse accepts and that names another method is a call. Any other, one
+// longer than the capture among them, may be a listen to an upstream that reads it more leniently than
+// byward, so a revocation ends its answer too. The server's admit, the first copy, needs only the header.
 func longLived(r *http.Request) bool {
 	if r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == mcpmessage.MethodListen {
 		return true
 	}
 	c, _ := r.Context().Value(captureKey{}).(*capture)
 	if c == nil {
-		return false
+		return true
 	}
-	body, _ := c.snapshot()
-	req, ok := parseRequest(body)
-	return ok && req.method == mcpmessage.MethodListen
+	body, truncated := c.snapshot()
+	if truncated {
+		return true
+	}
+	_, env, fault := mcpmessage.Parse(body)
+	return fault != nil || env.Method == mcpmessage.MethodListen
 }
 
 // tokenBody is a stream's body, which ends once ctx is cancelled because its token ended.

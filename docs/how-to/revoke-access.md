@@ -24,7 +24,7 @@ the same store:
 | Refresh tokens | with the revocation |
 | New requests with an access token | at the next revocation-list sync, within about 5 seconds |
 | An open stream: a `GET` stream or a `subscriptions/listen` | within about 20 seconds: the sync, then a check of each open stream every 15 seconds. That holds too for a stream whose token has expired by then |
-| A call already running, a streamed answer included | when the call finishes. byward does not cut it off, and nothing limits how long an answer may stream once it has started |
+| A call already running, a streamed answer included | when the call finishes. byward does not cut it off, and nothing limits how long an answer may stream once it has started. The exception: at an HTTP upstream, a call whose body byward can't read as one for certain, such as one over 64 KiB, ends as an open stream does |
 
 To end running calls too, restart byward (every replica), or stop the upstream.
 
