@@ -99,6 +99,29 @@ func TestOnlyAPrimedGETStreamEndsAtItsTokensExpiry(t *testing.T) {
 	}
 }
 
+// A 2025-11-25 client's GET stream gets its event ID as it opens, though the upstream sends nothing, and a
+// revocation ends it.
+func TestAQuietGETStreamIsPrimedAtOnceAndEndsWhenItsTokenIsRevoked(t *testing.T) {
+	b := newBridge(t, nil)
+	revoke := b.endsWithToken(t, often)
+	h := b.srv.Config.Handler
+	b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			r.Header.Set("MCP-Protocol-Version", "2025-11-25")
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(b.srv.Close)
+	stream := b.listen(t, context.Background(), b.initialize(t, "alice"))
+	if got, ok := stream.next(); !ok || got != "" {
+		t.Fatalf("first event %q, %v; want a priming event", got, ok)
+	}
+	revoke()
+	if got := stream.all(); len(got) != 0 || stream.err != nil {
+		t.Fatalf("after the revocation the stream got %q, error %v; want a clean end", got, stream.err)
+	}
+}
+
 // An upstream's request that finds the GET stream's token ended is not passed on, and is answered with an
 // error, so the upstream does not wait for an answer.
 func TestAnUpstreamsRequestAtTheEndOfAStreamsTokenIsAnsweredWithAnError(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
+	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
 // expiring is asAlice (tokenend_test.go) with a token that ends ttl after each arrives.
@@ -109,6 +110,39 @@ func TestOnlyA20251125GETsEventStreamIsPrimedAndEndsAtItsExpiry(t *testing.T) {
 				t.Errorf("answered %q, want %s", got, want)
 			}
 		})
+	}
+}
+
+// A stream gets its event ID as it opens, though the upstream sends nothing, and a revocation ends it before
+// its token expires.
+func TestAQuietStreamIsPrimedAtOnceAndEndsWhenItsTokenIsRevoked(t *testing.T) {
+	up := fakeupstream.New()
+	t.Cleanup(up.Close)
+	up.Handler = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}
+	var revoked atomic.Bool
+	end := &resource.TokenEnd{Now: time.Now, Every: 10 * time.Millisecond, OutlivesExpiry: true, Revoked: func(resource.Identity) bool { return revoked.Load() }}
+	srv := httptest.NewServer(expiring(relayTo(t, up, "/mcp", WithTokenEnd(end)), time.Hour))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	data := ssedata.Read(res.Body)
+	if d, ok := ssedata.Next(t, data, "priming event", 10*time.Second); !ok || d != "" {
+		t.Fatalf("first event %q, %v; want a priming event", d, ok)
+	}
+	revoked.Store(true)
+	if d, ok := ssedata.Next(t, data, "end of the stream", 10*time.Second); ok {
+		t.Errorf("event %q after the revocation, want the stream's end", d)
 	}
 }
 
