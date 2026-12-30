@@ -55,7 +55,7 @@ func Setup(ctx context.Context, getenv func(string) string, version string, log 
 	// The handler goes in before anything can report an error: the first one set is the one OTel's
 	// default handler forwards to for good. settingErrors replaces it only while the SDK reads its
 	// own settings.
-	handler := errorHandler(log, envproxy.SettingMisread())
+	handler := errorHandler(log, envproxy.SettingMisread(), collectorHost(getenv))
 	otel.SetErrorHandler(handler)
 	exp, err := NewExporter(ctx, getenv, log)
 	if err != nil {
@@ -113,14 +113,7 @@ func NewExporter(ctx context.Context, getenv func(string) string, log *slog.Logg
 // variable after the general one, an endpoint that does not parse skipped, "true" in any case the only
 // insecure value. The error names variables, never a value, which can hold a credential.
 func insecureFalseOverHTTP(getenv func(string) string) error {
-	var endpoint, scheme string
-	for _, name := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"} {
-		if v := strings.TrimSpace(getenv(name)); v != "" {
-			if u, err := url.Parse(v); err == nil {
-				endpoint, scheme = name, strings.ToLower(u.Scheme)
-			}
-		}
-	}
+	endpoint, u := otlpEndpoint(getenv)
 	var asksTLS string
 	for _, name := range []string{"OTEL_EXPORTER_OTLP_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_INSECURE"} {
 		if v := strings.TrimSpace(getenv(name)); v != "" {
@@ -130,11 +123,33 @@ func insecureFalseOverHTTP(getenv func(string) string) error {
 			}
 		}
 	}
-	if scheme != "http" || asksTLS == "" {
+	if u == nil || strings.ToLower(u.Scheme) != "http" || asksTLS == "" {
 		return nil
 	}
 	return errors.New(asksTLS + " asks for TLS, but the OTLP exporter sends to an http:// endpoint in plaintext (" +
 		endpoint + "): write https://")
+}
+
+// otlpEndpoint is the OTLP endpoint the environment sets, and the variable that sets it, as the exporters'
+// otlpconfig envconfig.go (v1.48.0) reads them (insecureFalseOverHTTP); nil when none does.
+func otlpEndpoint(getenv func(string) string) (name string, endpoint *url.URL) {
+	for _, n := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"} {
+		if v := strings.TrimSpace(getenv(n)); v != "" {
+			if u, err := url.Parse(v); err == nil {
+				name, endpoint = n, u
+			}
+		}
+	}
+	return name, endpoint
+}
+
+// collectorHost is the host[:port] otlptracehttp sends to: the endpoint's, "" for one without a host (unix://), or
+// its default (otlpconfig options.go, v1.48.0).
+func collectorHost(getenv func(string) string) string {
+	if _, u := otlpEndpoint(getenv); u != nil {
+		return u.Host
+	}
+	return "localhost:4318"
 }
 
 // FileVariables are the variables the OTLP trace exporters read a file from when tracing is on:
@@ -171,14 +186,15 @@ func ClientKeyFiles(lookup func(string) (string, bool)) []KeyFile {
 
 // errorHandler logs OpenTelemetry's errors, as shownError shows them, in place of its default, which prints them to
 // stderr as they are. Through an environment proxy Go misread, an export error quotes the address Go dialled
-// from the setting's credentials, so every error then says only envproxy.Cause.
-func errorHandler(log *slog.Logger, misread bool) otel.ErrorHandlerFunc {
+// from the setting's credentials, so every error then says only envproxy.Cause. collector is the host[:port] the
+// exporter is set to send to over HTTP.
+func errorHandler(log *slog.Logger, misread bool, collector string) otel.ErrorHandlerFunc {
 	return func(err error) {
 		if misread {
 			log.Warn(tracingError, "error", envproxy.Cause)
 			return
 		}
-		log.Warn(tracingError, "error", shownError(err))
+		log.Warn(tracingError, "error", shownError(err, collector))
 	}
 }
 
