@@ -678,8 +678,8 @@ decides something):
         opens, so a caller holds no more upstream listens than client streams; started by the first
         stream and stopped with the last or at shutdown. Each listen carries a token of the caller's
         streams there that byward still acts for, asked before each listen, keeps it when that stream
-        closes while another is open, and ends at the keep-alive after that token expires or is
-        revoked; while there is none, none is open, and it is asked again after the backoff, or
+        closes while another is open, and ends once that token is refused for its age, or at
+        the keep-alive after it is revoked; while there is none, none is open, and it is asked again after the backoff, or
         once a stream joins. It is the caller's request, with byward's own `_meta` and every list
         kind, and counts against the upstream's stream cap (§15). One that ends or fails is opened
         again after the retries' backoff (§5). A token whose request byward answers itself, as

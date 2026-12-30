@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -21,6 +22,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -1517,6 +1519,31 @@ func TestACallItsCallerGaveUpOnIsCancelledAtTheUpstream(t *testing.T) {
 	}
 	if !slices.Contains(owns, "notifications/cancelled") { // so the call's audit record keeps its own assertion (§15)
 		t.Errorf("marked its own: %v, want the cancellation among them", owns)
+	}
+}
+
+// A cancellation byward answered itself did not reach the upstream, and is logged so (#1321).
+func TestACancellationBywardAnsweredIsLoggedAsNotSent(t *testing.T) {
+	hold, entered := make(chan struct{}), make(chan string, 1)
+	t.Cleanup(func() { close(hold) })
+	l := &fakelegacy.Upstream{}
+	logs := &logsink.Buffer{}
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), bywardAnswers(l, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		if !bytes.Contains(body, []byte(`"notifications/cancelled"`)) {
+			return false
+		}
+		answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
+		w.WriteHeader(http.StatusAccepted)
+		return true
+	}), func(c *Config) { c.Log = slog.New(slog.NewTextHandler(logs, nil)) })
+	post(g, "tools/list", "", time.Time{})
+	l.Lock()
+	l.Hold, l.HoldOn, l.Entered = hold, "tools/call", entered
+	l.Unlock()
+	post(g, "tools/call", `"name":"l_x"`, time.Time{}, givenUpOnce(entered))
+	g.states["l"].closing.Wait()
+	if !strings.Contains(logs.String(), "gateway upstream not told of a cancelled request") {
+		t.Errorf("no warning that the upstream was not told:\n%s", logs)
 	}
 }
 

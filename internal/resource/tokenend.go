@@ -6,8 +6,8 @@ import (
 )
 
 // TokenEnd is when byward stops acting for a token it admitted: the one rule for a long-lived stream,
-// which outlives the check Guard made as it was opened. A gateway's client streams, the relay's and
-// the stdio bridge's all end on it.
+// which outlives the check Guard made as it was opened. A gateway's client streams, its own GETs and
+// listens at its upstreams, the relay's streams and the stdio bridge's all end on it.
 type TokenEnd struct {
 	// Revoked reports whether id's token is revoked by now, as its validator's deny-list check would
 	// judge it on its next use; a deny list too stale to read counts as revoked. Nil: never.

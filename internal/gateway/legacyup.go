@@ -69,7 +69,7 @@ type upstreamState struct {
 	maxSessions     int
 	now             func() time.Time
 	// Of the sessions' GET listeners (listener.go): what they hear goes to heard; they back off from
-	// retryFirst up to retryMax, end with lifetime, and stop for a caller revoked by now; contended is
+	// retryFirst up to retryMax, end with lifetime, and ask for no more GETs once their caller's token is refused; contended is
 	// told each GET the upstream refused because another replica holds it.
 	heard                func(caller string, k *Kind)
 	contended            func(upstream string)
@@ -1013,7 +1013,7 @@ func (st *upstreamState) cancelLater(c conn, ctx context.Context, s *legacySessi
 	}
 	st.later(func() {
 		defer cancel()
-		if _, err := c.captured(sub, maxControlBytes); err != nil {
+		if _, err := c.asked(sub); err != nil {
 			c.log.WarnContext(ctx, "gateway upstream not told of a cancelled request", "upstream", c.u.Name, "error", err)
 		}
 	})

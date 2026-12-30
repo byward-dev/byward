@@ -23,7 +23,7 @@ func TestEachCallReachesALegacyUpstreamWithItsOwnQuery(t *testing.T) {
 		status, body := postForm(e.public, severalPublic+"/token", url.Values{"grant_type": {"authorization_code"}, "client_id": {client}, "code": {code}, "redirect_uri": {"http://127.0.0.1/callback"}, "code_verifier": {testVerifier}})
 		access, _ := body["access_token"].(string)
 		if access == "" {
-			t.Fatalf("token for %s: %d", client, status)
+			t.Fatalf("token for %s: %d %v: %v", client, status, body["error"], body["error_description"])
 		}
 		return access
 	}

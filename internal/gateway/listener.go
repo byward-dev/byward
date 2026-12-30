@@ -65,7 +65,8 @@ func (st *upstreamState) unlisten(s *legacySession, l *listener) {
 	}
 }
 
-// listening runs s's GET listener until ctx ends or listenable says it ends: each GET until
+// listening runs s's GET listener until ctx or s ends; once its caller's token is refused it only waits for s to be
+// idle, or for a request with another (awaitIdle). Each GET runs until
 // listenable's next check, then another at once; a GET that fails or ends before it, another after a
 // backoff from RetryFirst, doubling up to RetryMax while GETs fail in a row (backoff). A GET that
 // held for RetryMax was no failure in a row; one another replica holds is asked again after
@@ -170,9 +171,6 @@ func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Ide
 	if id != nil && resource.Ended(*id, now, st.revoked) {
 		return id, time.Time{}, false
 	}
-	if id != nil && !id.End().IsZero() && id.End().Before(next) {
-		next = id.End()
-	}
 	return id, time.Now().Add(next.Sub(now)), true
 }
 
@@ -186,6 +184,11 @@ func (st *upstreamState) awaitIdle(ctx context.Context, s *legacySession, key st
 			return false
 		}
 		if id != gone {
+			st.mu.Lock()
+			if ctx.Err() == nil && s.listener != nil { // else listen put another in its place
+				s.listener.waits = false
+			}
+			st.mu.Unlock()
 			return true
 		}
 		if !pause(ctx, next.Sub(st.now())) {

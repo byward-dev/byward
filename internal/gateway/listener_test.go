@@ -703,7 +703,7 @@ func TestAnOpenGETWhoseTokenIsRevokedIsOpenedAgainWithANewerOne(t *testing.T) {
 		time.Sleep(16 * time.Second)
 		synctest.Wait()
 		if _, tries, open := getState(l); tries != 2 || open != 1 {
-			t.Errorf("after it: %d GETs asked for, %d open; want one more, with the newer token", tries, open)
+			t.Errorf("after it: %d GETs asked for, %d open; want one more", tries, open)
 		}
 	})
 }
@@ -727,6 +727,7 @@ func TestASessionWhoseCallersTokenEndedIsStillEndedOnceIdle(t *testing.T) {
 				})
 				defer func() { _ = g.Close(context.Background()) }()
 				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, first)
+				synctest.Wait() // its GET is open
 				revoked.Store(c.exp == time.Hour)
 				time.Sleep(2 * time.Minute)
 				synctest.Wait()
@@ -742,6 +743,9 @@ func TestASessionWhoseCallersTokenEndedIsStillEndedOnceIdle(t *testing.T) {
 				}
 				time.Sleep(8*time.Minute + time.Second) // 10 minutes after the first request
 				synctest.Wait()
+				if _, tries, _ := getState(l); c.again && tries != 2 {
+					t.Errorf("%d GETs asked for, want the first token's and the newer one's, and none of the listener that waited", tries)
+				}
 				if _, deletes, _ := l.Record(); len(deletes) == 0 != c.again {
 					t.Errorf("DELETEs %v once the first request is 10 minutes old; want one: %v", deletes, !c.again)
 				}
@@ -752,5 +756,86 @@ func TestASessionWhoseCallersTokenEndedIsStillEndedOnceIdle(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A request with a newer token that arrives as the listener finds its token revoked is not missed: the listener goes
+// on with it, and the session is ended once idle (#1321).
+func TestARequestThatArrivesAsItsCallersOlderTokenEndsIsListenedFor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		first := time.Now().Add(time.Hour)
+		var g *Gateway
+		var revoked atomic.Bool
+		var asked atomic.Int64
+		g = legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub()
+			c.Revoked = func(id resource.Identity) bool {
+				if !revoked.Load() || !id.ExpiresAt.Equal(first) {
+					return false
+				}
+				if asked.Add(1) == 2 { // the open GET's check asked first, now the listener's own
+					postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(24*time.Hour))
+				}
+				return true
+			}
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, first)
+		synctest.Wait() // its GET is open
+		revoked.Store(true)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if _, tries, open := getState(l); asked.Load() < 2 || tries != 2 || open != 1 {
+			t.Fatalf("the older token was asked about %d times; %d GETs asked for, %d open; want at least 2, then a second GET, open", asked.Load(), tries, open)
+		}
+		time.Sleep(11 * time.Minute)
+		synctest.Wait()
+		if _, deletes, _ := l.Record(); len(deletes) != 1 {
+			t.Errorf("DELETEs %v once the session is idle, want one", deletes)
+		}
+	})
+}
+
+// A listener that waited for its session to be idle, and goes on since a request came whose client had given up, is a
+// listener like any other: the next request leaves its GET stream open (#1321).
+func TestAListenerThatGoesOnIsNotReplacedByTheNextRequest(t *testing.T) {
+	met := false // the request that was given up on took the session without starting a listener: select's choice, one time in two
+	for range 30 {
+		synctest.Test(t, func(t *testing.T) {
+			l := &fakelegacy.Upstream{Notices: make(chan string)}
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub() })
+			defer func() { _ = g.Close(context.Background()) }()
+			newer := time.Now().Add(24 * time.Hour)
+			call := func(exp time.Time, edit ...func(*http.Request)) {
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, exp, edit...)
+			}
+			gets := func() (tries, open int) {
+				synctest.Wait()
+				_, tries, open = getState(l)
+				return tries, open
+			}
+			call(time.Now().Add(time.Minute))
+			time.Sleep(5 * time.Minute) // its token has expired: the listener waits until the 10th
+			givenUp, cancel := context.WithCancel(context.Background())
+			cancel()
+			call(newer, func(r *http.Request) {
+				*r = *r.WithContext(resource.WithIdentity(givenUp, resource.Identity{Subject: "u1", PrincipalType: "user", ExpiresAt: newer}))
+			})
+			tries, _ := gets()
+			met = met || tries == 1
+			time.Sleep(6 * time.Minute)
+			if tries, open := gets(); tries != 2 || open != 1 {
+				t.Fatalf("%d GETs asked for, %d open; want a second one, open", tries, open)
+			}
+			call(newer)
+			time.Sleep(time.Second)
+			if tries, open := gets(); tries != 2 || open != 1 {
+				t.Errorf("after the next request: %d GETs asked for, %d open; want the second still open", tries, open)
+			}
+		})
+	}
+	if !met {
+		t.Error("no request that was given up on left the listener waiting: this test showed nothing")
 	}
 }
