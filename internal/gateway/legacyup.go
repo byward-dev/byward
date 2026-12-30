@@ -551,7 +551,11 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 		ProtocolVersion string `json:"protocolVersion"`
 	}
 	if err == nil && (json.Unmarshal(res.Result, &r) != nil || r.ProtocolVersion != LegacyVersion) {
-		err = fmt.Errorf("it answered initialize with protocol version %q, not %s", r.ProtocolVersion, LegacyVersion)
+		version := "another protocol version" // not quoted unless it is a date, as MCP's are: it is the upstream's own text (#1304)
+		if _, notDate := time.Parse(time.DateOnly, r.ProtocolVersion); notDate == nil {
+			version = "protocol version " + r.ProtocolVersion
+		}
+		err = fmt.Errorf("it answered initialize with %s, not %s", version, LegacyVersion)
 		if r.ProtocolVersion == Version {
 			st.dropLegacyVerdict()
 			err = fmt.Errorf("%w: version %s", errAnsweredAsVersion, Version)

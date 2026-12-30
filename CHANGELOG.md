@@ -390,6 +390,21 @@ What changed in each byward release, for the operators who run it. The format fo
   replaces the `Content-Type` of Fly's and GRIP's instructions with `application/octet-stream`. `X-Accel-Buffering` still passes, since streaming servers need it. The full list with its
   sources is in [ADR-0018](docs/adr/0018-hardening.md). See
   [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
+- **byward's log no longer quotes an HTTP upstream's unexpected answers** ([#1333](https://github.com/byward-dev/byward/pull/1333), [#1304](https://github.com/byward-dev/byward/issues/1304)).
+  An upstream gets the credential you set for it, and some log lines quoted what it answered, so an upstream that
+  repeats its request could put that credential in the log. byward now logs:
+  - a gateway upstream's error to a `subscriptions/listen` by its code; its content type, and a protocol version
+    that is no date, are not named;
+  - an answer Go can't read as HTTP by what is wrong with it: its status line, length, transfer encoding or
+    trailer line, or the reason an HTTP/2 server closes the connection with, is not quoted;
+  - a certificate it refuses by what is wrong with it, without the names in it;
+  - what a server sends on an idle connection as `Go's standard library logged a warning`. It went to stderr,
+    outside byward's log.
+
+  The last three hold for an IdP too, and in `doctor`. An IdP's `error` value is shown only when it has the form
+  of an OAuth code, and Entra's `trace_id` and `correlation_id` only as GUIDs. On a request to
+  either, an environment proxy that refuses CONNECT is named by its HTTP status. If an upstream or IdP may have repeated a credential, look for it in your
+  stored logs.
 - **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1270](https://github.com/byward-dev/byward/pull/1270), [#1176](https://github.com/byward-dev/byward/issues/1176)).
   With On-Behalf-Of, byward gives an upstream's token only to that upstream's process and its descendants.
   It pinned the process that asks, but not the processes between it and the upstream's: if one of those

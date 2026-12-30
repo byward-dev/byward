@@ -81,7 +81,15 @@ func classify(status int, oauth string, code int) (idp.Class, idp.Alert) {
 	return idp.GenericClass(status, oauth), ""
 }
 
+// newError is Entra's failure. trace and corr are kept only as GUIDs, which Entra's are: they are logged,
+// and any other text is the answer's own (invariant 2, #1304).
 func newError(status int, oauth, description string, codes []int, trace, corr string) *idp.Error {
+	if !idp.IsGUID(trace) {
+		trace = ""
+	}
+	if !idp.IsGUID(corr) {
+		corr = ""
+	}
 	code := codeOf(codes, description)
 	class, alert := classify(status, oauth, code)
 	e := &idp.Error{Class: class, OAuth: oauth, Code: code, Status: status, TraceID: trace, CorrelationID: corr,

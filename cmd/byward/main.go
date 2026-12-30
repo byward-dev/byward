@@ -111,6 +111,7 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 		_, _ = fmt.Fprintf(stderr, "byward: %v\n", err)
 		return exitRuntime
 	}
+	defer logging.TakeStandardLog(logging.New(stderr, "text"))() // a command's; the proxy's own log follows
 	if len(args) > 0 {
 		if c, ok := commands[args[0]]; ok {
 			return c.run(ctx, args[1:], environ, stdout, stderr)
@@ -140,6 +141,7 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 	}
 
 	log := logging.New(stderr, cfg.LogFormat)
+	defer logging.TakeStandardLog(log)()
 	log.Info("starting", "version", buildInfo().Version)
 	for _, v := range cfg.Shown() {
 		log.Info("config", "setting", v.Name, "value", v.Value, "source", v.Source)

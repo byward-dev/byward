@@ -54,6 +54,10 @@ var upstreamListenParams = func() map[string]json.RawMessage {
 // errListenEnded is an upstream listen that ended without an error of its own.
 var errListenEnded = errors.New("its listen ended")
 
+// errNoEventStream is an upstream's answer to a listen or a session's GET that is no event stream. It
+// does not quote the type the upstream gave, which is the upstream's own text (invariant 2, #1304).
+var errNoEventStream = errors.New("its answer is not an event stream")
+
 // holdListens holds req's caller's upstream listens while one of its client streams is open: one to
 // each 2026-07-28 HTTP upstream that serves the caller, started by its first stream and stopped by
 // the last one's release. A caller holds one listen per upstream however many streams it opens.
@@ -330,10 +334,10 @@ func (st *upstreamState) listenOnce(req request, id resource.Identity, authed bo
 		case res.Error == nil: // completed at once, as a server that holds no listen does
 			return false, errListenEnded
 		}
-		return errorCode(res.Error) == mcpmessage.CodeMethodNotFound, fmt.Errorf("it answered the listen with %s", res.Error)
+		return errorCode(res.Error) == mcpmessage.CodeMethodNotFound, fmt.Errorf("it answered the listen with a JSON-RPC error %d", errorCode(res.Error)) // never its message or data: the upstream's own text (#1304)
 	}
 	if ct != "text/event-stream" {
-		return false, fmt.Errorf("it answered the listen with %q, not an event stream", ct)
+		return false, errNoEventStream
 	}
 	err = eachEvent(sw, func(msg []byte) bool {
 		e, err := mcpmessage.ParseEnvelope(msg)

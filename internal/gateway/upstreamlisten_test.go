@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,6 +16,9 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/fakeclock"
+	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -347,6 +351,73 @@ func TestAnUpstreamListenThatFailsOrCompletesIsAskedAgain(t *testing.T) {
 			waitFor(t, func() bool { subjects, _ := c.f.state(); return len(subjects) >= 3 })
 		})
 	}
+}
+
+// What a gateway's upstream says where it should have said something else is never quoted in the log
+// (invariant 2, #1304): its error to a listen, the type of its answer to a listen or to a session's GET,
+// and the version it answers initialize with, unless that is a date, as MCP's versions are.
+func TestAGatewayUpstreamsUnexpectedAnswerIsLoggedWithoutItsText(t *testing.T) {
+	const secret = "canary-op-key"
+	typed := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/"+secret)
+		w.WriteHeader(http.StatusOK)
+	}
+	listen := func(f http.Handler) func(*testing.T, *slog.Logger) {
+		return func(t *testing.T, log *slog.Logger) {
+			_, srv := listenedGateway(t, f, time.Hour, func(c *Config) { c.Log = log })
+			opened(t, srv, "alice")
+		}
+	}
+	legacy := func(l http.Handler) func(*testing.T, *slog.Logger) {
+		return func(t *testing.T, log *slog.Logger) {
+			lifetime, end := context.WithCancel(context.Background()) // ended before Close, which waits for the retry loop
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Changes, c.Log, c.Lifetime = NewHub(), log, lifetime })
+			t.Cleanup(func() { end(); _ = g.Close(context.Background()) })
+			postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+		}
+	}
+	for _, c := range []struct {
+		name string
+		run  func(*testing.T, *slog.Logger)
+		want string
+	}{
+		{"a listen's error", listen(&listenedUpstream{answer: `{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"` + secret + `","data":"` + secret + `"}}`}), "it answered the listen with a JSON-RPC error -32603"},
+		{"the type of a listen's answer", listen(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Mcp-Method") == "subscriptions/listen" {
+				typed(w)
+				return
+			}
+			(&listenedUpstream{}).ServeHTTP(w, r)
+		})), "its answer is not an event stream"},
+		{"the type of a GET's answer", legacy(getAnswer(&fakelegacy.Upstream{}, typed)), "its answer is not an event stream"},
+		{"a version that is no date", legacy(&fakelegacy.Upstream{Version: secret}), "it answered initialize with another protocol version, not 2025-11-25"},
+		{"a version that is a date", legacy(&fakelegacy.Upstream{Version: "2025-06-18"}), "it answered initialize with protocol version 2025-06-18, not 2025-11-25"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var logs logsink.Buffer
+			defer func() {
+				if t.Failed() {
+					t.Logf("want an error %q in the log %s", c.want, logs.String())
+				}
+			}()
+			c.run(t, slog.New(slog.NewJSONHandler(&logs, nil)))
+			waitFor(t, func() bool { return strings.Contains(logs.String(), `"error":"`+c.want+`"`) })
+			if strings.Contains(logs.String(), secret) {
+				t.Errorf("log %s; want none of the upstream's %q", logs.String(), secret)
+			}
+		})
+	}
+}
+
+// getAnswer is l, but that it answers each GET with 200 and what answer writes.
+func getAnswer(l http.Handler, answer func(http.ResponseWriter)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			answer(w)
+			return
+		}
+		l.ServeHTTP(w, r)
+	})
 }
 
 // methodNotFound is a listen's JSON-RPC "Method not found".

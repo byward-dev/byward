@@ -232,7 +232,7 @@ func walkSurfaces(t *testing.T) []walkSurface {
 	revokeEnv, _, _ := operatorEnv(t, proxysStore)
 	revokeEnv = keycloakOperatorEnv(revokeEnv)
 	stdio := without(contexts["stdio"], "BYWARD_UPSTREAM_COMMAND") // the program comes after --
-	return []walkSurface{
+	surfaces := []walkSurface{
 		{"startup log, a free-text setting", "", "", proxy(nil, "BYWARD_OPERATOR_NAME")},
 		{"--print-config, a free-text setting", "", "", proxy([]string{"--print-config"}, "BYWARD_OPERATOR_NAME")},
 		{"--print-config, a URL setting's path", "", "", printConfig("BYWARD_RESOURCE_DOCUMENTATION", "https://docs.example/")},
@@ -277,6 +277,10 @@ func walkSurfaces(t *testing.T) []walkSurface {
 		})},
 		{"a registration's dropped redirect URI, in its path, as the broker logs it", "", "", droppedRedirect},
 	}
+	for _, u := range upstreamTexts(t) { // through the whole program (#1304)
+		surfaces = append(surfaces, walkSurface{"the log, " + u.name, "", "", func(v string) (int, string) { return exitOK, u.log(t, v) }})
+	}
+	return surfaces
 }
 
 // walkNoValue are the commands that print no value they are given, each with the test that shows it.

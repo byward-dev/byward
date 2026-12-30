@@ -116,5 +116,5 @@ func (p *Provider) exchangeHint(ie *idp.Error, audience string) string {
 		return "the IdP refused the token exchange (invalid_request); the causes it reports this way: " + setup +
 			"; or the user's session at the IdP ended (a logout, a disabled user), and the client's next refresh signs them in again"
 	}
-	return "the IdP refused the token exchange (" + ie.OAuth + "): " + setup
+	return "the IdP refused the token exchange (" + ie.ShownOAuth() + "): " + setup
 }

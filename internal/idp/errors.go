@@ -40,7 +40,7 @@ var ErrCredential = errors.New("idp: the client credential could not be made")
 // Error() nor LogAttrs includes it, and no log line or page shows it (ADR-0021 §7).
 type Error struct {
 	Class Class
-	// OAuth is the RFC 6749 error value, if the IdP sent one.
+	// OAuth is the RFC 6749 error value, if the IdP sent one, as it sent it: a log or a page shows ShownOAuth.
 	OAuth string
 	// Code is the IdP's own error code (Entra AADSTS number), 0 if none.
 	Code int
@@ -66,7 +66,7 @@ func (e *Error) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "idp: %s", e.Class)
 	if e.OAuth != "" {
-		fmt.Fprintf(&b, " error=%s", e.OAuth)
+		fmt.Fprintf(&b, " error=%s", e.ShownOAuth())
 	}
 	if e.Code != 0 {
 		fmt.Fprintf(&b, " code=%d", e.Code)
@@ -87,6 +87,17 @@ func (e *Error) Error() string {
 }
 
 func (e *Error) Unwrap() error { return e.Err }
+
+// ShownOAuth is e.OAuth as a log, doctor or a hint may show it: as it is when it has the form of every
+// registered OAuth error code, lower-case letters and _, at most 64 of them, else a fixed text, since the
+// IdP gets byward's credential and could answer with it (invariant 2, #1304). internal/broker's
+// oauthErrorCode is the same rule for the browser's query.
+func (e *Error) ShownOAuth() string {
+	if len(e.OAuth) > 64 || strings.Trim(e.OAuth, "abcdefghijklmnopqrstuvwxyz_") != "" {
+		return "(not shown: no OAuth error code)"
+	}
+	return e.OAuth
+}
 
 // Alert is why an IdP error needs the operator; "" means it does not. The values are metric labels
 // (byward_idp_alerts_total{reason}), so the set stays small.

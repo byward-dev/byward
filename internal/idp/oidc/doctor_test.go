@@ -93,7 +93,7 @@ func TestDoctorTellsARefusedSecretTheIdPMustAllowClientSecretPost(t *testing.T) 
 }
 
 // An IdP's error_description can echo the request, the client secret included, and its error code
-// can carry control characters: doctor shows neither, only the code's plain characters (#288).
+// can be any text: doctor shows neither, the code only when it has an OAuth code's form (#288, #1304).
 func TestDoctorNeverShowsWhatTheIdPEchoes(t *testing.T) {
 	e := newEnv(t, Config{})
 	e.ready(t)
@@ -101,18 +101,8 @@ func TestDoctorNeverShowsWhatTheIdPEchoes(t *testing.T) {
 		body: `{"error":"invalid_client\nPASS  idp  client credential: fine\u001b[2J","error_description":"bad secret ` + secret + ` for code x"}`}}
 	r := e.p.DiagnoseClient(context.Background(), secretDiagnosis)
 	if r.Status != doctor.Warn || strings.Contains(r.Message+r.Fix, secret) || strings.ContainsAny(r.Message, "\n\u001b") ||
-		!strings.Contains(r.Message, "(invalid_clientpassidpclientcredentialfine2j, HTTP 401)") {
-		t.Fatalf("result %+v; want a warning that shows only the code's plain characters, never the description", r)
-	}
-}
-
-// An IdP's error code is shown at most 64 characters long.
-func TestDoctorShowsAtMost64CharactersOfTheIdPsErrorCode(t *testing.T) {
-	e := newEnv(t, Config{})
-	e.ready(t)
-	e.p.fetch.Client = &http.Client{Transport: answering{status: 400, body: `{"error":"` + strings.Repeat("a", 65) + `"}`}}
-	if r := e.p.DiagnoseClient(context.Background(), secretDiagnosis); !strings.Contains(r.Message, "("+strings.Repeat("a", 64)+", HTTP 400)") {
-		t.Fatalf("message %q; want the code cut to 64 characters", r.Message)
+		!strings.Contains(r.Message, "((not shown: no OAuth error code), HTTP 401)") {
+		t.Fatalf("result %+v; want a warning that shows neither the code nor the description", r)
 	}
 }
 

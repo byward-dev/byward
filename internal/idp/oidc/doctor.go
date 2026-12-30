@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/url"
 	"slices"
-	"strings"
 
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/idp"
@@ -115,20 +114,8 @@ func (p *Provider) credentialFix(d Diagnosis, badClient bool) string {
 		d.CredentialSetting, d.ClientIDSetting)
 }
 
-// answer is the IdP's error code, kept to the characters OAuth error codes use and at most 64 of
-// them, and the HTTP status.
-func answer(ie *idp.Error) string {
-	code := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
-			return r
-		}
-		return -1
-	}, strings.ToLower(ie.OAuth))
-	if len(code) > 64 {
-		code = code[:64]
-	}
-	return fmt.Sprintf("%s, HTTP %d", code, ie.Status)
-}
+// answer is the IdP's error code, as it may be shown, and the HTTP status.
+func answer(ie *idp.Error) string { return fmt.Sprintf("%s, HTTP %d", ie.ShownOAuth(), ie.Status) }
 
 // unissued is 16 random bytes in hex: a code and a verifier no IdP has issued.
 func unissued() string {

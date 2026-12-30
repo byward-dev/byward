@@ -65,6 +65,20 @@ func TestErrorStringOmitsDescription(t *testing.T) {
 	}
 }
 
+// The IdP's error value is shown only in the form OAuth's codes have; any other is its own text (#1304).
+func TestAnErrorValueThatIsNoOAuthCodeIsNotShown(t *testing.T) {
+	const hidden = "(not shown: no OAuth error code)"
+	for sent, want := range map[string]string{
+		"invalid_grant": "invalid_grant", strings.Repeat("a", 64): strings.Repeat("a", 64), strings.Repeat("a", 65): hidden,
+		"canary-op-key": hidden, "key7": hidden, "Key": hidden, "a b": hidden, "a\nb": hidden, "é": hidden,
+	} {
+		e := &Error{Class: Fatal, OAuth: sent, Status: 400}
+		if got := e.Error(); e.ShownOAuth() != want || got != "idp: fatal error="+want+" status=400" {
+			t.Errorf("%q is shown as %q, in %q; want %q", sent, e.ShownOAuth(), got, want)
+		}
+	}
+}
+
 // ADR-0021 §7: an operator's log line carries the IdP's error code and trace IDs only when the IdP
 // sent them, and never the error_description.
 func TestLogAttrsAreTheIdentifiersTheIdPSent(t *testing.T) {
