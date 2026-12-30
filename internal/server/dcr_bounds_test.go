@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,23 +46,21 @@ func TestUnusedRegistrationsNeverKeepANewClientOut(t *testing.T) {
 		registration.MaxDCRClients, registered.UnixMicro(), registered.Add(registration.DCRLifetime).UnixMicro())
 	exec("UPDATE clients SET used_at = created_at WHERE id = 'dcr-1'")
 
-	evictions := func(want int) {
+	wantEvicted := func(want ...any) {
 		t.Helper()
-		line := fmt.Sprintf("\nbyward_dcr_registrations_evicted_total %d\n", want)
+		line := fmt.Sprintf("\nbyward_dcr_registrations_evicted_total %d\n", len(want))
 		if m := internalMetrics(t, srv.Internal.Handler); !strings.Contains(m, line) {
 			t.Errorf("the metrics endpoint has no line %q", line)
 		}
 		var ids []any
-		for _, rec := range logsink.Records[map[string]any](t, logs.String()) {
-			if rec["event"] == "client_evicted" {
-				ids = append(ids, rec["client_id"])
-			}
+		for _, rec := range auditRecords(t, logs.String(), "client_evicted") {
+			ids = append(ids, rec["client_id"])
 		}
-		if len(ids) != want || (want == 1 && ids[0] != "dcr-2") {
-			t.Errorf("client_evicted records for %v, want %d, for dcr-2", ids, want)
+		if !slices.Equal(ids, want) {
+			t.Errorf("client_evicted records for %v, want %v", ids, want)
 		}
 	}
-	evictions(0)
+	wantEvicted()
 
 	const body = `{"client_name":"App","redirect_uris":["https://app.example/cb"]}`
 	if rec := registerAt(srv, body); rec.Code != http.StatusCreated {
@@ -73,12 +72,12 @@ func TestUnusedRegistrationsNeverKeepANewClientOut(t *testing.T) {
 			t.Errorf("%s: %d rows (%v), want %d", id, n, err, want)
 		}
 	}
-	evictions(1)
+	wantEvicted("dcr-2")
 	exec("UPDATE clients SET used_at = created_at")
 	if rec := registerAt(srv, body); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("a new client while registrations in use fill the table: %d %s, want 503 with Retry-After", rec.Code, rec.Body)
 	}
-	evictions(1)
+	wantEvicted("dcr-2")
 }
 
 // A registration's keys are bounded through the wired server: an oversized jwks_uri or jwks is

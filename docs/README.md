@@ -57,7 +57,7 @@ Then, for every deployment:
   [run several replicas on PostgreSQL](how-to/postgres.md).
 - [Create and rotate sealing keys](how-to/sealing-keys.md).
 - [Revoke access](how-to/revoke-access.md) for a user, everyone, a client or a headless caller.
-- [Respond to alerts](how-to/respond-to-alerts.md): what each IdP alert and upstream refusal means.
+- [Respond to alerts](how-to/respond-to-alerts.md): what each IdP alert, upstream refusal and full registration table means.
 - [Watch byward in Grafana](how-to/grafana-dashboard.md): the dashboard over its metrics and audit stream.
 - [Serve TLS at the proxy](how-to/tls.md), and [trust a private CA](how-to/private-ca.md).
 - [Present a client certificate to the upstream (mTLS)](how-to/upstream-mtls.md).
