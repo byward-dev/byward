@@ -142,7 +142,8 @@ func transport(o options) *http.Transport {
 }
 
 // New returns a handler relaying each request to target, the upstream's MCP endpoint URL: the
-// request path is replaced by target's path; the query is kept.
+// request path is replaced by target's path; the query is kept, but for a token in it and what
+// requestLineSafe encodes.
 func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 	o := options{strip: map[string]bool{}, proxy: envproxy.Proxy}
 	for _, f := range opts {
@@ -293,7 +294,7 @@ func rewrite(target url.URL, o options) func(*httputil.ProxyRequest) {
 		pr.Out.Header.Del("Upgrade")
 		pr.Out.Header.Del("Connection")
 		// A token in the query never reaches the upstream, with or without authentication.
-		pr.Out.URL.RawQuery = printable(withoutAccessToken(pr.Out.URL.RawQuery))
+		pr.Out.URL.RawQuery = requestLineSafe(withoutAccessToken(pr.Out.URL.RawQuery))
 		// Ours, after the strip: trace context (the body, `params._meta`, is never touched) and the
 		// identity assertion.
 		for _, inject := range o.inject {
@@ -445,7 +446,8 @@ func (l proxyErrorLog) Write(p []byte) (int, error) {
 
 // withoutAccessToken drops every parameter an upstream may read as access_token
 // (resource.NamesAccessToken) and keeps every other byte of the query in its original order:
-// url.Values.Encode would sort and re-escape it (ADR-0003, byte-transparent).
+// url.Values.Encode would sort and re-escape it (ADR-0003, byte-transparent). ReverseProxy has already dropped
+// the parameters that don't decode.
 func withoutAccessToken(raw string) string {
 	parts := strings.Split(raw, "&")
 	kept := parts[:0]
@@ -459,11 +461,11 @@ func withoutAccessToken(raw string) string {
 	return strings.Join(kept, "&")
 }
 
-// printable is the query raw with each byte percent-encoded that can't stand in an HTTP/1.1 request line's
-// target: a space, a control character, a byte that is not ASCII, and a "#", which would end the query. HTTP/2
-// carries them in :path and Go's server accepts them, but the transport writes the query as it is, so a space
-// would split the line the upstream reads (#1321). Every other byte stays.
-func printable(raw string) string {
+// requestLineSafe is the query raw with each byte percent-encoded that would break an HTTP/1.1 request line or
+// end its query: a space, a "#", and any byte that is not printable ASCII. An HTTP/2 client can send a space, a
+// "#" or a non-ASCII byte in :path, which Go's server accepts, and the transport writes the query as it is
+// (#1321). Every other byte stays. internal/server's percentEncode encodes more, for a header's value.
+func requestLineSafe(raw string) string {
 	var b strings.Builder
 	for i := range len(raw) {
 		if c := raw[i]; c <= ' ' || c >= 0x7f || c == '#' {

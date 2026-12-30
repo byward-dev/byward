@@ -269,7 +269,7 @@ const (
 
 // Guard admits requests carrying a valid token in `Authorization: Bearer`: a proxy token, or an
 // app-only token while they are on (v chooses, ADR-0022); an app the app gate refuses gets 403
-// insufficient_scope, every other refusal 401. Tokens in the query string are ignored (the relay removes `access_token` before the upstream sees it); a token sent
+// insufficient_scope, every other refusal 401. Tokens in the query string are ignored (the relay removes `access_token`, under every name NamesAccessToken knows, before the upstream sees it); a token sent
 // both ways gets 400.
 func Guard(m Metadata, v Validator, rec *audit.Log, next http.Handler) http.Handler {
 	challenge := `Bearer resource_metadata="` + m.PathInsertedURL() + `", scope="` + m.Scope + `"`

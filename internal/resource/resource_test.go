@@ -159,10 +159,10 @@ func TestGuardValidTokenReachesNextWithIdentity(t *testing.T) {
 
 func TestGuardTokenSentTwice(t *testing.T) {
 	for _, key := range []string{"access_token", "access.token"} {
-		r := httptest.NewRequest("POST", "/mcp?x=1&"+key+"=q", nil)
+		r := httptest.NewRequest("POST", "/mcp?a=1&b=1&"+key+"=q&c=1&d=1", nil)
 		r.Header.Set("Authorization", "Bearer good")
 		if w := serve(Guard(meta(), fakeValidator{}, nil, reached), r); w.Code != 400 {
-			t.Fatalf("%s: got %d", key, w.Code)
+			t.Fatalf("%s: got %d, want 400", key, w.Code)
 		}
 	}
 	r := httptest.NewRequest("POST", "/mcp", nil)
@@ -173,7 +173,7 @@ func TestGuardTokenSentTwice(t *testing.T) {
 	}
 }
 
-// Each name that PHP, Node's qs, Rack or ASP.NET reads as access_token counts as it, and no other does. The
+// Each name that PHP, Node's qs, Rack or ASP.NET reads as access_token counts as it, and a near miss doesn't. The
 // readings were tried with PHP 8.6.1, qs 6.17.2 and Rack 3.2.9; ASP.NET Core's is from its source.
 func TestEveryNameAnUpstreamReadsAsAccessTokenCounts(t *testing.T) {
 	for key, want := range map[string]bool{

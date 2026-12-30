@@ -149,6 +149,7 @@ func TestAccessTokenIsRemovedWithoutTouchingTheRestOfTheQuery(t *testing.T) {
 		"q=access_token":                            "q=access_token",
 		"plain=1&b=2":                               "plain=1&b=2",
 		"a[]=1&access.token=x&&access_token[]=y&b=": "a[]=1&&b=",
+		"access+token=x&b=1":                        "b=1",
 	} {
 		if got := withoutAccessToken(raw); got != want {
 			t.Errorf("%q: got %q want %q", raw, got, want)
@@ -156,15 +157,16 @@ func TestAccessTokenIsRemovedWithoutTouchingTheRestOfTheQuery(t *testing.T) {
 	}
 }
 
-// A byte that can't stand in a request line reaches the upstream percent-encoded, and every other byte of the
-// query as sent (#1321).
+// A byte that would break the request line reaches the upstream percent-encoded, and every other byte of a query
+// that decodes as sent (#1321).
 func TestAQueryReachesTheUpstreamInAWellFormedRequestLine(t *testing.T) {
 	up := fakeupstream.New()
 	t.Cleanup(up.Close)
 	relay := relayTo(t, up, "/mcp")
 	const kept = `%20+a=~!$'()*,-./:?@[]_"<>\^{|}` + "`"
 	for raw, want := range map[string]string{
-		"a b HTTP/1.1": "a%20b%20HTTP/1.1", "q=\xff\u00e9": "q=%FF%C3%A9", "a#b": "a%23b", "a\x7f": "a%7F", kept: kept,
+		"a b HTTP/1.1": "a%20b%20HTTP/1.1", "q=\xff\u00e9": "q=%FF%C3%A9", "a#b": "a%23b", "a\x7f": "a%7F", "a\tb": "a%09b", kept: kept,
+		"a=1&access_token[%zz]=x": "a=1", // Go can't decode it, but qs reads it
 	} {
 		r := httptest.NewRequest("POST", "/mcp", nil)
 		r.URL.RawQuery = raw
