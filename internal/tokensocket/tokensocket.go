@@ -61,15 +61,18 @@ const (
 	maxTokenRequest  = 4 << 10
 	// refusalWait is how long a refused peer is given to send its request, which is read and
 	// discarded so its write does not fail with EPIPE (#244). It is short: only maxRefusals strangers are
-	// given it at once, and each keeps its place for the whole of it.
+	// given it at once.
 	refusalWait = time.Second
 	// maxAnswers is how many of the upstream's own connections are answered at once; the next one waits.
 	// One that sends nothing or waits for the IdP so delays no other (#1326).
 	maxAnswers = 16
-	// maxRefusals is how many refused peers are given refusalWait at once, and logged. Any more are refused
-	// without either, so strangers take no place of the upstream's own and few descriptors (#1326), and a
-	// flood of them writes at most maxRefusals log lines per refusalWait.
+	// maxRefusals is how many refused peers are given refusalWait at once. Any more are refused without
+	// it, so strangers take no place of the upstream's own and few descriptors (#1326).
 	maxRefusals = 4
+	// loggedRefusals is how many refusals are logged in each refusalLogWindow, so a flood of strangers
+	// does not flood the log. The next line says how many were not.
+	loggedRefusals   = 4
+	refusalLogWindow = time.Second
 	// firstAcceptWait and maxAcceptWait are the first and the longest wait after failed accepts in a row,
 	// each twice the last, as net/http's Server.Serve has them. The gateway (gateway/backoff.go) and
 	// store/postgres (notify.go) wait so too: a min and a select, so not shared.
@@ -101,6 +104,7 @@ type Socket struct {
 	// refusalWait, shorter in tests.
 	timeout, margin, refusalWait time.Duration
 	parentOf                     func(int) (int, error)        // parentOf; tests replace it
+	now                          func() time.Time              // the clock of the refusals' log lines; tests replace it
 	accept                       func() (*net.UnixConn, error) // ln's AcceptUnix; tests replace it
 	closed                       chan struct{}                 // closed by Close, which ends a wait of Serve's
 	closeOnce                    sync.Once
@@ -123,7 +127,7 @@ func Listen(dir string, log *slog.Logger, answer func(context.Context) Downstrea
 		return nil, fmt.Errorf("stdio: token socket: %w", err)
 	}
 	return &Socket{ln: ln, Path: path, log: log, answer: answer, timeout: tokenAnswerTimeout, margin: tokenWriteMargin,
-		refusalWait: refusalWait, parentOf: parentOf, accept: ln.AcceptUnix, closed: make(chan struct{})}, nil
+		refusalWait: refusalWait, parentOf: parentOf, now: time.Now, accept: ln.AcceptUnix, closed: make(chan struct{})}, nil
 }
 
 // Serve answers requests from root (the upstream process) and its descendants until the socket is
@@ -132,23 +136,25 @@ func Listen(dir string, log *slog.Logger, answer func(context.Context) Downstrea
 // tells whether it has been reaped, which its PID cannot (#1269).
 func (s *Socket) Serve(root *os.Process) {
 	answers, refusals := make(chan struct{}, maxAnswers), make(chan struct{}, maxRefusals)
+	logged := logging.NewLimiter(loggedRefusals, refusalLogWindow, 1, s.now)
 	for {
 		c, ok := s.next()
 		if !ok {
 			return // closed when the process has exited
 		}
 		if peer, ok, err := peerIsDescendant(c, root, s.parentOf); !ok {
+			code := TokenRefused
+			if outOfDescriptors(err) { // byward's fault, not the peer's, which may be root: it can ask again
+				code = downstream.Unavailable
+			}
+			if ok, suppressed := logged.Allow(""); ok {
+				s.logRefusal(code, peer, err, suppressed)
+			}
 			select {
 			case refusals <- struct{}{}:
-				s.logRefusal(peer, err)
-				go func() {
-					over := time.After(s.refusalWait) // the place's, also when the peer is gone sooner
-					s.refuse(c, s.refusalWait)
-					<-over
-					<-refusals
-				}()
+				go func() { defer func() { <-refusals }(); s.refuse(c, code, s.refusalWait) }()
 			default:
-				s.refuse(c, 0)
+				s.refuse(c, code, 0)
 			}
 			continue
 		}
@@ -192,26 +198,40 @@ func (s *Socket) Close() {
 	_ = s.ln.Close()
 }
 
-// logRefusal logs a peer that may not ask, with why where err says it.
-func (s *Socket) logRefusal(peer int, err error) {
-	attrs := []any{"reason", "token_peer_refused", "peer_process", peer}
+// outOfDescriptors reports whether err, the peer check's, says only that byward or the host had no file
+// descriptor left to check with. Nothing is known of the peer then, so it gets no token either.
+func outOfDescriptors(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
+}
+
+// logRefusal logs a peer that gets no token, answered with code: why, where err says it, and how many
+// before it were not logged.
+func (s *Socket) logRefusal(code string, peer int, err error, suppressed int) {
+	msg, reason := "token socket: the peer is not the upstream process or one of its descendants", "token_peer_refused"
+	if code != TokenRefused {
+		msg, reason = "token socket: too few file descriptors to check the peer; it was told to ask again", "token_peer_unchecked"
+	}
+	attrs := []any{"reason", reason, "peer_process", peer}
 	if err != nil {
 		attrs = append(attrs, "error", err)
 	}
-	s.log.Warn("token socket: the peer is not the upstream process or one of its descendants", attrs...)
+	if suppressed > 0 {
+		attrs = append(attrs, "suppressed", suppressed)
+	}
+	s.log.Warn(msg, attrs...)
 }
 
-// refuse answers a peer that may not ask, and closes c. Its request is read first: a peer whose write found
+// refuse answers a peer that gets no token with code, and closes c. Its request is read first: a peer whose write found
 // the connection already closed would get EPIPE, not the refusal (#244). The read takes at most wait
 // and maxRefusedRequest, so a silent or flooding stranger is soon rid of; with no wait nothing is read.
-func (s *Socket) refuse(c *net.UnixConn, wait time.Duration) {
+func (s *Socket) refuse(c *net.UnixConn, code string, wait time.Duration) {
 	defer func() { _ = c.Close() }()
 	if wait > 0 {
 		_ = c.SetReadDeadline(time.Now().Add(wait))
 		discardLine(c, maxRefusedRequest)
 	}
 	_ = c.SetWriteDeadline(time.Now().Add(s.margin)) // a new connection's buffer takes the line at once
-	reply(c, tokenAnswer{Error: TokenRefused})
+	reply(c, tokenAnswer{Error: code})
 }
 
 // reply writes v as one line.
@@ -232,6 +252,12 @@ func (s *Socket) handle(c *net.UnixConn) {
 	if err != nil || json.Unmarshal(line, &req) != nil || req == nil {
 		fail(TokenBadRequest)
 		return
+	}
+	select {
+	case <-s.closed: // the upstream process ended after c was admitted, so it is refused as a later one would be
+		fail(TokenRefused)
+		return
+	default:
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline.Add(-s.margin))
 	defer cancel()
@@ -288,8 +314,8 @@ func peerIsDescendant(c *net.UnixConn, root *os.Process, parent func(int) (int, 
 	// The ancestry was read from the process table after the peer connected. Where the kernel pins
 	// the peer (a pidfd), check it is still the same process, so a peer that exited and whose PID
 	// was reused inside the upstream's tree is not taken for its successor.
-	if !cred.stillSame() {
-		return cred.pid, false, errors.New("the peer exited while it was checked")
+	if err := cred.stillSame(); err != nil {
+		return cred.pid, false, err
 	}
 	// The socket closes only after root is reaped, so a connection can be checked when root's PID is
 	// already another process's, which would pass as root (#1269). On Linux the os package knows: it

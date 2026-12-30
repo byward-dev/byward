@@ -31,7 +31,7 @@ func readPeerCred(fd int) (peerCred, error) {
 
 func (peerCred) release() {}
 
-func (peerCred) stillSame() bool { return true }
+func (peerCred) stillSame() error { return nil }
 
 // parentOf reads pid's parent from the kernel's process table.
 func parentOf(pid int) (int, error) {

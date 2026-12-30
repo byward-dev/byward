@@ -28,6 +28,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/testutil/faketokensocket"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
 // guard bounds every wait on the socket, so a hang fails the test instead of the run; a copy of
@@ -96,6 +97,7 @@ type refusal struct {
 	Msg         string
 	Reason      string
 	PeerProcess int `json:"peer_process"`
+	Suppressed  int
 }
 
 // serveFor serves a token socket in a fresh directory for root, answering with k.
@@ -161,6 +163,16 @@ func wantRefused(t *testing.T, c net.Conn) {
 	t.Helper()
 	if line := answerTo(t, c); line != `{"error":"refused"}` {
 		t.Fatalf("answer %q, want the error %s", line, TokenRefused)
+	}
+}
+
+// await waits for c, which what names, at most guard.
+func await(t *testing.T, c <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(guard):
+		t.Fatal("timed out waiting for " + what)
 	}
 }
 
@@ -459,13 +471,14 @@ func TestARefusedPeerThatWritesLateStillReadsTheRefusal(t *testing.T) {
 	log := logsink.NewWatch(func(line []byte) bool { return bytes.Contains(line, []byte(refusalMsg)) }, func() { close(refused) })
 	c := connect(t, serveFor(t, stranger(t), &tokens{}, log))
 	// The refusal's log record is the one point a peer can see that comes after byward decided;
-	// writing only then is what a slow peer does. An answer sent without reading would already
-	// have closed the connection by the time the record shows.
-	select {
-	case <-refused:
-	case <-time.After(guard):
-		t.Fatal("timed out waiting for byward to refuse the peer")
+	// writing only then is what a slow peer does. byward must still be waiting for the request then: an
+	// answer sent without reading would come at once.
+	await(t, refused, "byward to refuse the peer")
+	_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if n, err := c.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("before the request the peer read %d bytes, %v; want byward to wait for it", n, err)
 	}
+	_ = c.SetReadDeadline(time.Now().Add(guard))
 	send(t, c, `{}`)
 	wantRefused(t, c)
 }
@@ -483,21 +496,22 @@ func TestARefusedPeerThatSendsNothingIsAnsweredSoonAndClosed(t *testing.T) {
 	t.Cleanup(s.Close)
 	// Only a few strangers are given the wait at once, so it must stay short next to a legitimate process's
 	// bound; the test then shortens it.
-	if s.refusalWait != refusalWait || refusalWait > tokenAnswerTimeout/10 {
-		t.Fatalf("a refused peer is given %v to send its request, want refusalWait (%v), at most a tenth of %v",
-			s.refusalWait, refusalWait, tokenAnswerTimeout)
+	if s.refusalWait != time.Second {
+		t.Fatalf("a refused peer is given %v to send its request, want the documented second", s.refusalWait)
 	}
 	s.refusalWait = 200 * time.Millisecond
 	go s.Serve(stranger(t))
 	start := time.Now()
-	c := connect(t, s.Path)
-	wantRefused(t, c) // no request at all
+	answer, err := io.ReadAll(connect(t, s.Path)) // no request at all; until the connection is closed
+	if err != nil {
+		t.Fatalf("reading the answer: %v, want it and then the connection closed", err)
+	}
 	// A stranger must give up its place soon, not at the 40 s a legitimate process has.
 	if took := time.Since(start); took >= 4*s.refusalWait {
-		t.Fatalf("answered after %v, want within about %v", took, s.refusalWait)
+		t.Fatalf("answered and closed after %v, want within about %v", took, s.refusalWait)
 	}
-	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-		t.Fatalf("after the answer: %v, want the connection closed", err)
+	if string(answer) != `{"error":"refused"}`+"\n" {
+		t.Fatalf("answer %q, want one line with the error %s", answer, TokenRefused)
 	}
 }
 
@@ -550,12 +564,69 @@ func TestASilentConnectionDoesNotDelayTheNextOnesToken(t *testing.T) {
 	}
 }
 
+// An answer that waits for the IdP does not delay the next one either (#1326).
+func TestATokenThatWaitsForTheIdPDoesNotDelayTheNextOne(t *testing.T) {
+	var asks atomic.Int32
+	waits, idp := make(chan struct{}), make(chan struct{})
+	s, err := Listen(faketokensocket.Dir(t), slog.New(slog.DiscardHandler), func(context.Context) DownstreamToken {
+		n := asks.Add(1)
+		if n == 1 {
+			close(waits)
+			<-idp
+		}
+		return DownstreamToken{AccessToken: "tok-" + strconv.Itoa(int(n))}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	go s.Serve(self(t))
+	first := connect(t, s.Path)
+	send(t, first, `{}`)
+	await(t, waits, "the first request to reach the token source")
+	if tok, _, code := answerOf(t, ask(t, s.Path, `{}`)); tok != "tok-2" {
+		t.Fatalf("beside an answer that waits: token %q, error %q; want tok-2", tok, code)
+	}
+	close(idp)
+	if tok, _, code := answerOf(t, answerTo(t, first)); tok != "tok-1" {
+		t.Fatalf("the answer that waited: token %q, error %q; want tok-1", tok, code)
+	}
+}
+
+// A peer that byward has no file descriptor to check gets no token, and is told to ask again, not that it
+// may not ask (#1289). Any other failed check refuses it.
+func TestAPeerThatCannotBeCheckedForLackOfDescriptorsIsToldToAskAgain(t *testing.T) {
+	const unchecked, refused = "token_peer_unchecked", "token_peer_refused"
+	for _, tc := range []struct {
+		err          error
+		code, reason string
+	}{
+		{&os.PathError{Op: "open", Path: "/proc/1/stat", Err: syscall.EMFILE}, "unavailable", unchecked},
+		{&os.PathError{Op: "open", Path: "/proc/1/stat", Err: syscall.ENFILE}, "unavailable", unchecked},
+		{&os.PathError{Op: "open", Path: "/proc/1/stat", Err: syscall.EACCES}, "refused", refused},
+		{&os.PathError{Op: "open", Path: "/proc/1/stat", Err: syscall.ENOENT}, "refused", refused},
+		{syscall.ENOMEM, "refused", refused},
+	} {
+		t.Run(tc.err.Error(), func(t *testing.T) {
+			log, k := &logsink.Buffer{}, &tokens{}
+			s := listen(t, k, log)
+			s.parentOf = func(int) (int, error) { return 0, tc.err }
+			go s.Serve(stranger(t))
+			if line := ask(t, s.Path, `{}`); line != `{"error":"`+tc.code+`"}` || k.count() != 0 {
+				t.Fatalf("answer %q after %d asks of the token source; want only the error %s", line, k.count(), tc.code)
+			}
+			recs := logsink.Records[refusal](t, log.String())
+			if len(recs) != 1 || recs[0].Reason != tc.reason || (recs[0].Msg == refusalMsg) != (tc.reason == refused) {
+				t.Fatalf("log %s, want one record with reason %s", log.String(), tc.reason)
+			}
+		})
+	}
+}
+
 // Strangers take none of the places of the upstream's own connections, however many come: with 4 given time
-// to send a request, any more are refused at once, without a log line each, and the process still has its
-// 16 places (#1326).
+// to send a request, any more are refused at once, and the process still has its 16 places (#1326).
 func TestStrangersDoNotDelayTheProcesssToken(t *testing.T) {
-	log := &logsink.Buffer{}
-	s := listen(t, &tokens{}, log)
+	s := listen(t, &tokens{}, io.Discard)
 	s.refusalWait = 2 * guard // a stranger that waited for it would fail the test
 	root := stranger(t)
 	var own atomic.Bool
@@ -566,16 +637,18 @@ func TestStrangersDoNotDelayTheProcesssToken(t *testing.T) {
 		return 1, nil
 	}
 	go s.Serve(root)
-	for i := range 4 {
-		if c := connect(t, s.Path); i == 0 {
-			_ = c.Close() // one that leaves at once keeps its place all the same, or a flood of them would fill the log
-		}
+	var given []net.Conn
+	for range 4 {
+		given = append(given, connect(t, s.Path))
 	}
 	for range 20 {
 		wantRefused(t, connect(t, s.Path))
 	}
-	if n := len(refusals(t, log.String())); n != 4 {
-		t.Fatalf("%d refusals logged for 24 strangers, want the 4 that were given time", n)
+	for i, c := range given {
+		_ = c.SetReadDeadline(time.Now().Add(10 * time.Millisecond))
+		if n, err := c.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("stranger %d of the first 4 read %d bytes, %v; want it still given time", i+1, n, err)
+		}
 	}
 	own.Store(true) // every stranger has been checked: the last one's answer has come
 	for range 15 {
@@ -586,17 +659,51 @@ func TestStrangersDoNotDelayTheProcesssToken(t *testing.T) {
 	}
 }
 
-// A stranger's place is free again once its time is over, for a later one to be given time and logged.
-func TestAStrangersPlaceIsFreeAgain(t *testing.T) {
+// A stranger's place is free again once it is answered: after 5 that asked and left, one that writes late
+// still reads the refusal (#244), though a place could be kept for the whole of guard.
+func TestAStrangersPlaceIsFreeAgainOnceItIsAnswered(t *testing.T) {
+	s := listen(t, &tokens{}, io.Discard)
+	s.refusalWait = 2 * guard
+	go s.Serve(stranger(t))
+	for range 5 {
+		if line := ask(t, s.Path, `{}`); line != `{"error":"refused"}` {
+			t.Fatalf("answer %q, want the error %s", line, TokenRefused)
+		}
+	}
+	// The last one's place can be freed just after its answer is read, so one of the next ones is given time.
+	poll.Until(t, "a stranger to be given time to send its request", guard, 10*time.Millisecond, func() bool {
+		c := connect(t, s.Path)
+		defer func() { _ = c.Close() }()
+		_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		if _, err := c.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+			return false // refused at once
+		}
+		_ = c.SetReadDeadline(time.Now().Add(guard))
+		send(t, c, `{}`)
+		wantRefused(t, c)
+		return true
+	})
+}
+
+// However many strangers come, 4 refusals are logged a second; the first of the next second says how many
+// were not.
+func TestAFloodOfStrangersDoesNotFloodTheLog(t *testing.T) {
 	log := &logsink.Buffer{}
 	s := listen(t, &tokens{}, log)
-	s.refusalWait = 20 * time.Millisecond
+	var second atomic.Int64
+	s.now = func() time.Time { return time.Unix(second.Load(), 0) }
 	go s.Serve(stranger(t))
-	for deadline := time.Now().Add(guard); len(refusals(t, log.String())) <= 4; {
-		if time.Now().After(deadline) {
-			t.Fatalf("no more than 4 strangers were ever given time to send a request; log %s", log.String())
-		}
-		wantRefused(t, connect(t, s.Path))
+	for range 24 {
+		ask(t, s.Path, `{}`)
+	}
+	second.Add(1)
+	ask(t, s.Path, `{}`)
+	var suppressed []int
+	for _, r := range refusals(t, log.String()) {
+		suppressed = append(suppressed, r.Suppressed)
+	}
+	if want := []int{0, 0, 0, 0, 20}; !slices.Equal(suppressed, want) {
+		t.Fatalf("the refusals logged for 24 strangers and one a second later say %v were not, want %v", suppressed, want)
 	}
 }
 
@@ -653,14 +760,6 @@ func TestTheWaitsAfterFailedAcceptsDoubleUpToASecond(t *testing.T) {
 // Closing the socket ends Serve wherever it waits: for a connection, without a warning, as every upstream
 // process's end closes it; after a failed accept; and for a place to answer, whose connection it closes.
 func TestClosingTheSocketEndsAWaitingServe(t *testing.T) {
-	await := func(t *testing.T, c <-chan struct{}, what string) {
-		t.Helper()
-		select {
-		case <-c:
-		case <-time.After(guard):
-			t.Fatal("timed out waiting for " + what)
-		}
-	}
 	served := func(t *testing.T, s *Socket) (ended chan struct{}) {
 		ended = make(chan struct{})
 		root := self(t)
@@ -708,4 +807,19 @@ func TestClosingTheSocketEndsAWaitingServe(t *testing.T) {
 			t.Fatalf("the connection that waited for a place: %v, want it closed", err)
 		}
 	})
+}
+
+// A connection admitted before the upstream process ended gets no token once it has, whenever it asks.
+func TestAConnectionThatAsksAfterTheCloseGetsNoToken(t *testing.T) {
+	k := &tokens{}
+	s := listen(t, k, io.Discard)
+	go s.Serve(self(t))
+	early := connect(t, s.Path)
+	ask(t, s.Path, `{}`) // answered, so the earlier connection has been admitted
+	s.Close()
+	send(t, early, `{}`)
+	wantRefused(t, early)
+	if k.count() != 1 {
+		t.Fatalf("the token source was asked %d times, want only before the close", k.count())
+	}
 }

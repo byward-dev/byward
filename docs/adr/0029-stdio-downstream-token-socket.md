@@ -43,11 +43,14 @@ code that calls a socket (#181).
    - 2026-12-30 (#1326): it answers up to 16 connections at once, and the next one waits. It served one at a
      time, so one that sent nothing kept the next one waiting for up to 40 s. The peers are still checked one by one
      (§4), which waits for nothing they send. A refused peer takes no such place: up to 4 of them at once are given
-     1 s to send a request and are logged, and any more are refused without either, so a flood of them fills
-     neither the places nor the log.
+     1 s to send a request, and any more are refused without it. At most 4 refusals a second are logged; the next
+     line says how many were not (`suppressed`).
    - 2026-12-30 (#1289): an accept that fails while the socket is open, as when byward is out of file
      descriptors, no longer ends it. byward warns once and accepts again, after 5 ms and then twice as long
-     each time, up to 1 s.
+     each time, up to 1 s. When the accept works but the check of the peer (§4) finds no descriptor
+     (`EMFILE`, `ENFILE`), the peer gets `unavailable` and no token, and the log says why; every other failed
+     check refuses.
+   - 2026-12-30 (#1326): a connection that was admitted but asks only after the socket is closed is `refused`.
 2. **Which user, which grant.** The token is for the process's user, exchanged for the stored IdP
    token of the grant whose request the process served last, from the same cache as an HTTP
    upstream's. An app-only caller acts for no user: `no_user`. An expired, revoked or signed-out
@@ -93,7 +96,7 @@ code that calls a socket (#181).
        leaves a gap of that length, for development only.
    - Any other peer gets `refused`, logged with its process ID. Its request is read (at most 1 s
      and 64 KiB) before the answer, so its write does not fail with a broken pipe (#244), unless 4 others
-     were refused within the last second (§1).
+     are being read. Both limits are in §1.
 5. **`byward downstream-token [--json]`** is the credential command (#181). It reads only
    `BYWARD_DOWNSTREAM_TOKEN_SOCKET`, loads no configuration and logs nothing. It prints the token
    alone on stdout (with `--json`, the token and `expires_at`); on an error answer, the code alone on
