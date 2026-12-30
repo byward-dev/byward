@@ -160,7 +160,8 @@ func (m *movedKeys) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // #1337: an IdP that moves its keys to another URL is followed without a restart, whether its old URL
 // is gone or still serves the old keys: the new key works at the first token that names it, and a
-// withdrawn one is refused once the keys byward has are an hour old.
+// withdrawn one is refused once the keys byward has are an hour old. The steps in the middle are the
+// second copy of TestAKeyTheIdPWithdrewIsRefusedAnHourAfterTheLastLoad's.
 func TestKeysTheIdPMovedToAnotherURLAreFollowed(t *testing.T) {
 	for name, old := range map[string]func(oldKeys string) (int, string){
 		"the old URL is gone":                   func(string) (int, string) { return http.StatusNotFound, "" },

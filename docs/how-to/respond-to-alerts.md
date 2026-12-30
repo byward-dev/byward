@@ -136,11 +136,11 @@ part of `/readyz`. Refreshes answer `503 temporarily_unavailable` and keep the g
 When only the signing keys can't be fetched, sign-ins, app-only tokens and ID-JAGs keep working for a day after
 the last successful load, with the keys byward has. Each failed try logs the warning `reloading the IdP's signing
 keys failed`, whose `reason` says until when. An OIDC IdP may move its keys or endpoints: byward reads its
-discovery document again before each load of the keys, and once an hour while in use. If that fails, or the document
+discovery document again before it loads the keys, and once an hour while in use. If that fails, or the document
 names another issuer or lacks an endpoint, byward keeps the old one and logs `reading the IdP's discovery document
-again failed`. When it takes a changed one, it logs `the IdP's discovery document changed` with what changed. If
-nobody announced that change, ask the IdP's administrators: byward sends its client credential to the token
-endpoint named there.
+again failed`. Don't leave that warning standing: a key the IdP withdraws can stay trusted meanwhile. When it takes a changed one, it logs `the IdP's discovery document changed` with what changed. If
+nobody announced that change, ask the IdP's administrators: byward sends its client credential and users'
+tokens to the token endpoint named there.
 
 **What to do.**
 

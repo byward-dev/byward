@@ -13,9 +13,9 @@ import (
 )
 
 // document is one issuer's discovery document and the key set at its jwks_uri (ADR-0011, second amendment
-// of 2026-12-30, #1337). It is read at first use and again once it is idp.JWKSReloadAge old, at its next
-// use, and before each load of the keys, at most once per idp.MinJWKSRefresh. A read that fails, or
-// brings a document the first read would refuse, leaves the old one in use.
+// of 2026-12-30, #1337). It is read at first use. It is read again once it is idp.JWKSReloadAge old, at
+// its next use, and before a load of the keys: at most once per idp.MinJWKSRefresh for both. A read that
+// fails, or brings a document the first read would refuse, leaves the old one in use, for any time.
 type document struct {
 	issuer string
 	// read reads and checks the document with f: Provider.fetchMetadata.
@@ -61,7 +61,7 @@ func (d *document) current(ctx context.Context) (*metadata, error) {
 		return old, nil
 	}
 	wait := d.tried.Before(due) || now.Sub(d.tried) >= idp.JWKSReloadAge
-	running := d.readAgain(ctx, now)
+	running := d.startReread(ctx, now)
 	d.mu.Unlock()
 	if running == nil || !wait {
 		return old, nil
@@ -98,7 +98,7 @@ func (d *document) first(ctx context.Context) (*metadata, error) {
 // are asked for only after current gave a document.
 func (d *document) jwksURI(ctx context.Context) string {
 	d.mu.Lock()
-	running := d.readAgain(ctx, d.now())
+	running := d.startReread(ctx, d.now())
 	d.mu.Unlock()
 	if running != nil {
 		<-running // idp.DefaultTimeout at most
@@ -108,9 +108,10 @@ func (d *document) jwksURI(ctx context.Context) string {
 	return d.meta.JWKSURI
 }
 
-// readAgain starts reading the document again and returns what is closed when that ends: the read in
-// flight when one is, nil when the last one is too recent. Caller holds d.mu.
-func (d *document) readAgain(ctx context.Context, now time.Time) chan struct{} {
+// startReread starts reading the document again and returns what is closed when that ends: the read in
+// flight when one is, nil when the last one is too recent, as KeySet.Key does for a load of the keys.
+// Caller holds d.mu.
+func (d *document) startReread(ctx context.Context, now time.Time) chan struct{} {
 	if d.running == nil && now.Sub(d.tried) >= idp.MinJWKSRefresh {
 		d.running = make(chan struct{})
 		// Detached from cancellation so a departing caller cannot abort the shared read.
@@ -158,22 +159,23 @@ func (d *document) safeRead(ctx context.Context) (m *metadata, err error) {
 	return d.read(ctx, &idp.Fetcher{Client: d.fetch.Client}, d.issuer)
 }
 
-// changes says for the log what a new document changes of what byward goes by while it runs.
-func changes(old, now *metadata) []string {
+// changes says for the log what the next document changes of what byward goes by while it runs.
+func changes(old, next *metadata) []string {
 	var c []string
-	for _, e := range []struct{ name, old, now string }{
-		{"authorization_endpoint", old.AuthorizationEndpoint, now.AuthorizationEndpoint},
-		{"token_endpoint", old.TokenEndpoint, now.TokenEndpoint},
-		{"jwks_uri", old.JWKSURI, now.JWKSURI},
-	} {
-		if e.old != e.now {
-			c = append(c, e.name+" is now "+logging.URL(e.now))
+	was := old.endpoints()
+	for i, e := range next.endpoints() {
+		switch shown := logging.URL(e.url); {
+		case e.url == was[i].url:
+		case shown == logging.URL(was[i].url): // logs show no query
+			c = append(c, e.name+" has another query, still at "+shown)
+		default:
+			c = append(c, e.name+" is now "+shown)
 		}
 	}
 	switch {
-	case bool(old.IssParameterSupported && !now.IssParameterSupported):
+	case bool(old.IssParameterSupported && !next.IssParameterSupported):
 		c = append(c, "authorization_response_iss_parameter_supported is no longer true, so a callback without iss is accepted")
-	case bool(!old.IssParameterSupported && now.IssParameterSupported):
+	case bool(!old.IssParameterSupported && next.IssParameterSupported):
 		c = append(c, "authorization_response_iss_parameter_supported is now true, so a callback without iss is refused")
 	}
 	return c

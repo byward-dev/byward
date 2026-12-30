@@ -145,7 +145,7 @@ func (p *Provider) idjagKeySet(ctx context.Context, issuer string) (*idp.KeySet,
 		p.mu.Lock()
 		if p.idjagDoc == nil {
 			p.idjagDoc = p.newDocument(issuer)
-			p.idjagDoc.logTo(p.keyLog)
+			p.idjagDoc.logTo(p.log)
 		}
 		d = p.idjagDoc
 		p.mu.Unlock()

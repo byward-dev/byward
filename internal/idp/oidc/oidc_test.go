@@ -980,7 +980,7 @@ func TestADiscoveredEndpointWithAZoneIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = p.Ready(context.Background())
-			if want := "oidc discovery: endpoint: " + logging.URL(zoned) + " has an IPv6 zone"; idp.ClassOf(err) != idp.Fatal || err == nil || !strings.Contains(err.Error(), want) {
+			if want := "oidc discovery: " + field + ": " + logging.URL(zoned) + " has an IPv6 zone"; idp.ClassOf(err) != idp.Fatal || err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("Ready = %v (class %v), want a fatal refusal containing %q", err, idp.ClassOf(err), want)
 			}
 		})
@@ -1003,7 +1003,7 @@ func TestADiscoveredEndpointThatBreaksTheRuleMakesTheProviderNotReady(t *testing
 				t.Fatal(err)
 			}
 			err = p.Ready(context.Background())
-			if idp.ClassOf(err) != idp.Fatal || err == nil || !strings.Contains(err.Error(), "oidc discovery: endpoint: "+bad) {
+			if idp.ClassOf(err) != idp.Fatal || err == nil || !strings.Contains(err.Error(), "oidc discovery: token_endpoint: "+bad) {
 				t.Fatalf("Ready = %v (class %v), want a fatal refusal naming %s", err, idp.ClassOf(err), bad)
 			}
 		})

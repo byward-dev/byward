@@ -2,9 +2,12 @@ package oidc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,35 +19,86 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/poll"
+	"github.com/byward-dev/byward/internal/testutil/roundtrip"
 )
 
-// agedEnv is newEnv whose adapter's clock can move on, and whose log is kept.
+// agedEnv is newEnv whose adapter's clock can move on, whose requests are seen, and whose log is kept.
 type agedEnv struct {
 	*env
 	clock *fakeclock.Clock
 	logs  *logsink.Buffer
+	idp   *watchedIdP
+}
+
+// watchedIdP passes byward's requests on to the fake and notes them.
+type watchedIdP struct {
+	mu    sync.Mutex
+	down  bool     // no request gets through
+	reads int      // of the discovery document
+	posts []string // where token requests went
+}
+
+func (w *watchedIdP) RoundTrip(r *http.Request) (*http.Response, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, "/openid-configuration") {
+		w.reads++
+	}
+	if r.Method == http.MethodPost {
+		w.posts = append(w.posts, r.URL.String())
+	}
+	if w.down {
+		return nil, fmt.Errorf("no route to %s", r.URL.Host)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func (w *watchedIdP) setDown(down bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.down = down
+}
+
+// seen returns the reads of the document and the token requests so far, and starts again at none.
+func (w *watchedIdP) seen() (reads int, posts []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	reads, posts = w.reads, w.posts
+	w.reads, w.posts = 0, nil
+	return reads, posts
 }
 
 func newAgedEnv(t *testing.T, opts ...fakeidp.Option) *agedEnv {
 	t.Helper()
-	clock, logs := fakeclock.New(now()), &logsink.Buffer{}
-	e := newEnv(t, Config{Now: clock.Now}, opts...)
+	clock, logs, w := fakeclock.New(now()), &logsink.Buffer{}, &watchedIdP{}
+	e := newEnv(t, Config{Now: clock.Now, HTTPClient: &http.Client{Transport: w}}, opts...)
 	e.fake.Set(fakeidp.WithClock(clock.Now))
 	e.p.fetch.Backoff = 0
 	e.p.LogFailedKeyReloads(slog.New(slog.NewJSONHandler(logs, nil)))
 	e.ready(t)
-	return &agedEnv{env: e, clock: clock, logs: logs}
+	w.seen()
+	return &agedEnv{env: e, clock: clock, logs: logs, idp: w}
 }
 
 // logged waits for a line with want in it: it is written after the callers are served.
-func (e *agedEnv) logged(t *testing.T, want string) {
+func logged(t *testing.T, logs *logsink.Buffer, want string) {
 	t.Helper()
-	poll.Until(t, "the log to say "+want, 5*time.Second, time.Millisecond, func() bool { return strings.Contains(e.logs.String(), want) })
+	poll.Until(t, "the log to say "+want, 5*time.Second, time.Millisecond, func() bool { return strings.Contains(logs.String(), want) })
 }
 
-func (e *agedEnv) authURL(t *testing.T) string {
+// onlyChange waits for the log to say the document changed, and checks that it says that alone.
+func onlyChange(t *testing.T, e *agedEnv, want string) {
 	t.Helper()
-	u, err := e.p.AuthCodeURL(context.Background(), idp.Login{State: "s", Nonce: "n", CodeVerifier: fakeidp.NewGUID() + fakeidp.NewGUID()})
+	logged(t, e.logs, "the IdP's discovery document changed")
+	lines := logsink.Records[map[string]any](t, e.logs.String())
+	if len(lines) != 1 || lines[0]["level"] != "INFO" || lines[0]["reason"] != "the document of "+e.fake.Issuer()+": "+want {
+		t.Errorf("logged:\n%s\nwant one INFO line: %s", e.logs.String(), want)
+	}
+}
+
+func authURL(t *testing.T, p *Provider) string {
+	t.Helper()
+	u, err := p.AuthCodeURL(context.Background(), login)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,101 +106,102 @@ func (e *agedEnv) authURL(t *testing.T) string {
 	return base
 }
 
-// An IdP that moves its endpoints is followed once the document byward has is an hour old, and a
-// sign-in started before then finishes at the new token endpoint.
-func TestTheSignInEndpointsFollowAChangedDocumentAfterAnHour(t *testing.T) {
-	e := newAgedEnv(t)
-	before := e.authURL(t)
-	moved := e.fake.Issuer() + "/moved/authorize"
-	e.fake.Set(fakeidp.WithDiscoveryMember("authorization_endpoint", moved))
-	tokenURL := e.fake.TokenURL("") + "?moved=1"
-	e.fake.Set(fakeidp.WithDiscoveryMember("token_endpoint", tokenURL))
-	e.clock.Advance(time.Hour - time.Second)
-	if got := e.authURL(t); got != before {
-		t.Fatalf("just under an hour after the read: %s, want %s still", got, before)
+// An IdP that moves its endpoints is followed once the document byward has is an hour old, by whichever
+// request comes first then; a sign-in under way finishes at the new token endpoint.
+func TestTheEndpointsFollowAChangedDocumentAfterAnHour(t *testing.T) {
+	ctx := context.Background()
+	for name, first := range map[string]func(e *agedEnv, back url.Values, held idp.Tokens) error{
+		"a sign-in's start": func(e *agedEnv, _ url.Values, _ idp.Tokens) error { _, err := e.p.AuthCodeURL(ctx, login); return err },
+		"a callback": func(e *agedEnv, back url.Values, _ idp.Tokens) error {
+			_, _, err := e.p.Callback(ctx, back, login)
+			return err
+		},
+		"a refresh": func(e *agedEnv, _ url.Values, held idp.Tokens) error {
+			_, _, err := e.p.Refresh(ctx, held.RefreshToken)
+			return err
+		},
+		"a token exchange": func(e *agedEnv, _ url.Values, held idp.Tokens) error {
+			_, _ = e.p.TokenExchange(ctx, "user", held.AccessToken, downstreamAPI) // only where it goes matters here
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAgedEnv(t, fakeidp.WithIssParameter(true))
+			_, held, err := e.p.Callback(ctx, signIn(t, e.env, login), login)
+			if err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			before, moved, tokenURL := authURL(t, e.p), e.fake.Issuer()+"/moved/authorize", e.fake.TokenURL("")+"?moved=1"
+			e.fake.Set(fakeidp.WithDiscoveryMember("authorization_endpoint", moved+"?moved=1"), fakeidp.WithDiscoveryMember("token_endpoint", tokenURL))
+			e.clock.Advance(time.Hour - time.Second)
+			if got := authURL(t, e.p); got != before {
+				t.Fatalf("just under an hour after the read: %s, want %s still", got, before)
+			}
+			back := signIn(t, e.env, login)
+			e.idp.seen()
+			e.clock.Advance(time.Second)
+			if err := first(e, back, held); err != nil {
+				t.Errorf("%v", err)
+			}
+			if _, posts := e.idp.seen(); name != "a sign-in's start" && !slices.Equal(posts, []string{tokenURL}) {
+				t.Errorf("it went to %v, want %s", posts, tokenURL)
+			}
+			if got := authURL(t, e.p); got != moved {
+				t.Errorf("a sign-in then starts at %s, want %s", got, moved)
+			}
+			onlyChange(t, e, "authorization_endpoint is now "+moved+"; token_endpoint has another query, still at "+e.fake.TokenURL("")) // logs show no query
+		})
 	}
-	login := idp.Login{State: "s", Nonce: "n", CodeVerifier: fakeidp.NewGUID() + fakeidp.NewGUID()}
-	back := signIn(t, e.env, login)
-	e.clock.Advance(time.Second)
-	var asked []string
-	e.p.fetch.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodPost {
-			asked = append(asked, r.URL.String())
-		}
-		return http.DefaultTransport.RoundTrip(r)
-	})}
-	if _, _, err := e.p.Callback(context.Background(), back, login); err != nil {
-		t.Fatalf("the sign-in started before the change: %v", err)
-	}
-	if len(asked) != 1 || asked[0] != tokenURL {
-		t.Errorf("the code went to %v, want %s", asked, tokenURL)
-	}
-	if got := e.authURL(t); got != moved {
-		t.Errorf("an hour after the read: %s, want %s", got, moved)
-	}
-	e.logged(t, "authorization_endpoint is now "+moved+"; token_endpoint is now "+e.fake.TokenURL(""))
 }
-
-type roundTrip func(*http.Request) (*http.Response, error)
-
-func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // A document byward would refuse at the first read, or can't read, leaves the old one in use as a
 // whole, says so in the log, and is asked for again a minute later.
 func TestARefusedOrUnreadableDocumentLeavesTheOldOneInUse(t *testing.T) {
 	for name, tc := range map[string]struct {
 		member string
-		value  any
+		value  any // nil leaves the member out
 		down   bool
 		want   string // in the warning
 	}{
 		"another issuer":                     {member: "issuer", value: "https://other.example", want: "does not match configured"},
-		"no authorization endpoint":          {member: "authorization_endpoint", want: "endpoint"},
-		"no token endpoint":                  {member: "token_endpoint", want: "endpoint"},
-		"no jwks_uri":                        {member: "jwks_uri", want: "endpoint"},
-		"a token endpoint over http":         {member: "token_endpoint", value: "http://idp.example/token", want: "must use https"},
-		"a token endpoint with a user in it": {member: "token_endpoint", value: "https://u:p@idp.example/token", want: "endpoint"},
-		"an answer that is no document":      {member: "issuer", value: 1, want: "oidc discovery"},
-		"an IdP that does not answer":        {down: true, want: "oidc discovery"},
+		"no authorization endpoint":          {member: "authorization_endpoint", want: "authorization_endpoint is missing"},
+		"no token endpoint":                  {member: "token_endpoint", want: "token_endpoint is missing"},
+		"no jwks_uri":                        {member: "jwks_uri", want: "jwks_uri is missing"},
+		"a token endpoint over http":         {member: "token_endpoint", value: "http://idp.example/token", want: "token_endpoint: http://idp.example/token must use https"},
+		"a token endpoint with a user in it": {member: "token_endpoint", value: "https://u:p@idp.example/token", want: "holds a user name or password"},
+		"an issuer that is no string":        {member: "issuer", value: 1, want: "wrong JSON type"},
+		"an IdP that does not answer":        {down: true, want: "no route to"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newAgedEnv(t)
-			before, moved := e.authURL(t), e.fake.Issuer()+"/moved/authorize"
+			before, moved := authURL(t, e.p), e.fake.Issuer()+"/moved/authorize"
 			if tc.member != "authorization_endpoint" { // the good part of a refused document is not taken either
 				e.fake.Set(fakeidp.WithDiscoveryMember("authorization_endpoint", moved))
 			}
 			if tc.member != "" {
 				e.fake.Set(fakeidp.WithDiscoveryMember(tc.member, tc.value))
 			}
-			reads := 0
-			up := e.p.fetch.Client
-			e.p.fetch.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-				reads++
-				if tc.down {
-					return nil, fmt.Errorf("no route to %s", r.URL.Host)
-				}
-				return http.DefaultTransport.RoundTrip(r)
-			})}
+			e.idp.setDown(tc.down)
 			e.clock.Advance(time.Hour)
 			for range 3 {
-				if got := e.authURL(t); got != before {
+				if got := authURL(t, e.p); got != before {
 					t.Fatalf("%s, want the old document's %s", got, before)
 				}
 			}
-			if reads != 1 {
+			logged(t, e.logs, "stays in use, unless a later try succeeds")
+			if reads, _ := e.idp.seen(); reads != 1 {
 				t.Errorf("%d reads within a minute, want 1", reads)
 			}
-			e.logged(t, "stays in use, unless a later try succeeds")
 			lines := logsink.Records[map[string]any](t, e.logs.String())
 			if len(lines) != 1 || lines[0]["level"] != "WARN" || !strings.Contains(fmt.Sprint(lines[0]["error"]), tc.want) || !strings.Contains(fmt.Sprint(lines[0]["reason"]), "read 1h0m0s ago") {
 				t.Errorf("want one warning with the age and %q:\n%s", tc.want, e.logs.String())
 			}
 			// A good document is taken at the next try, which nobody waits for after a failure.
-			e.p.fetch.Client = up
+			e.idp.setDown(false)
 			e.fake.Set(fakeidp.WithDiscoveryMember("issuer", e.fake.Issuer()), fakeidp.WithDiscoveryMember("authorization_endpoint", moved),
 				fakeidp.WithDiscoveryMember("token_endpoint", e.fake.TokenURL("")), fakeidp.WithDiscoveryMember("jwks_uri", e.fake.JWKSURL("")))
 			e.clock.Advance(time.Minute)
-			poll.Until(t, "the good document to be taken", 5*time.Second, time.Millisecond, func() bool { return e.authURL(t) == moved })
+			poll.Until(t, "the good document to be taken", 5*time.Second, time.Millisecond, func() bool { return authURL(t, e.p) == moved })
 		})
 	}
 }
@@ -165,7 +220,6 @@ func TestTheIssPromiseFollowsTheDocumentAndTheLogSaysSo(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newAgedEnv(t, fakeidp.WithIssParameter(true), fakeidp.WithDiscoveryMember(member, tc.was))
 			callback := func(iss string) error {
-				login := idp.Login{State: "s", Nonce: "n", CodeVerifier: fakeidp.NewGUID() + fakeidp.NewGUID()}
 				back := signIn(t, e.env, login)
 				back.Del("iss")
 				if iss != "" {
@@ -174,20 +228,24 @@ func TestTheIssPromiseFollowsTheDocumentAndTheLogSaysSo(t *testing.T) {
 				_, _, err := e.p.Callback(context.Background(), back, login)
 				return err
 			}
-			if err := callback(""); (err != nil) != tc.was {
+			if err := callback(""); refusedForIss(err) != tc.was || err != nil && !tc.was {
 				t.Fatalf("before the change, a callback without iss: %v; want it refused: %v", err, tc.was)
 			}
 			e.fake.Set(fakeidp.WithDiscoveryMember(member, tc.is))
 			e.clock.Advance(time.Hour)
-			if err := callback(""); (err != nil) != tc.is {
+			if err := callback(""); refusedForIss(err) != tc.is || err != nil && !tc.is {
 				t.Errorf("after the change, a callback without iss: %v; want it refused: %v", err, tc.is)
 			}
-			if err := callback("https://other.example"); err == nil {
-				t.Error("after the change, a callback with another issuer's iss is accepted")
+			if err := callback("https://other.example"); !refusedForIss(err) {
+				t.Errorf("after the change, a callback with another issuer's iss: %v, want it refused", err)
 			}
-			e.logged(t, tc.log)
+			onlyChange(t, e, tc.log)
 		})
 	}
+}
+
+func refusedForIss(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "iss mismatch")
 }
 
 // The ID-JAG issuer's own document (okta preset) is read again as the configured issuer's is, so keys
@@ -198,7 +256,7 @@ func TestTheIDJAGIssuersMovedKeysAreFollowed(t *testing.T) {
 	var mu sync.Mutex
 	keys := first
 	clock, logs := fakeclock.New(now()), &logsink.Buffer{}
-	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+	client := &http.Client{Transport: roundtrip.Func(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.URL.Path {
@@ -237,9 +295,7 @@ func TestTheIDJAGIssuersMovedKeysAreFollowed(t *testing.T) {
 	if err := verify(first); err == nil {
 		t.Error("a token signed by a key only the old URL has is accepted")
 	}
-	poll.Until(t, "the change to be logged", 5*time.Second, time.Millisecond, func() bool {
-		return strings.Contains(logs.String(), "jwks_uri is now "+origin+"/second")
-	})
+	logged(t, logs, "jwks_uri is now "+origin+"/second")
 }
 
 func get(ctx context.Context, u string) *http.Request {
@@ -247,7 +303,8 @@ func get(ctx context.Context, u string) *http.Request {
 	return r
 }
 
-// slowIdP is an IdP in memory, for tests on synctest's clock. Its fields are set between calls.
+// slowIdP is an IdP in memory, for tests on synctest's clock, as jwksTransport in internal/idp is a JWKS
+// (inSlowIdP is the second copy of inKeySet there). Its fields are set between calls.
 type slowIdP struct {
 	document, keys time.Duration // how long each answer takes
 	panics         bool          // reading the document panics
@@ -333,7 +390,7 @@ func TestCallersShareOneReadOfADueDocumentAndWaitForIt(t *testing.T) {
 
 // An IdP whose document hangs costs callers one wait of 5 s, not one per try, until none was tried for
 // an hour.
-func TestAHangingDocumentDelaysCallersOnce(t *testing.T) {
+func TestAHangingDocumentDelaysCallersOncePerQuietHour(t *testing.T) {
 	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
 		s.document = time.Hour
 		time.Sleep(time.Hour)
@@ -364,9 +421,64 @@ func TestAHangingDocumentDelaysCallersOnce(t *testing.T) {
 	})
 }
 
+// While the document can't be read, the keys are loaded from the URL the old one names, and the old one
+// serves sign-ins, for longer than the day an old key set is used.
+func TestAnUnreadableDocumentStopsNeitherTheKeysNorSignIns(t *testing.T) {
+	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
+		s.document = time.Hour
+		time.Sleep(25 * time.Hour)
+		if got := authURL(t, p); got != slowIssuer+"/a" {
+			t.Errorf("a sign-in starts at %s, want the old document's endpoint", got)
+		}
+		time.Sleep(time.Minute)
+		if _, err := p.doc.keys.Key(t.Context(), "k"); !errors.Is(err, idp.ErrUnknownKey) {
+			t.Errorf("a key: %v, want it unknown in the keys just loaded", err)
+		}
+	})
+}
+
+// A load of the keys can read the document in vain just before it is an hour old. A sign-in within the
+// minute after that finds it due, with no read to wait for.
+func TestADocumentTriedJustBeforeItIsDueDelaysNoCaller(t *testing.T) {
+	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
+		s.document = time.Hour
+		time.Sleep(59*time.Minute + 30*time.Second)
+		_, _ = p.doc.keys.Key(t.Context(), "k") // its read ends 5 s later
+		time.Sleep(40 * time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if d := waited(t, ctx, p); d != 0 {
+			t.Errorf("waited %v, want 0", d)
+		}
+	})
+}
+
+// An unchanged document is not logged, and each failed read is.
+func TestTheLogTellsOfEachFailedReadAndOfNoUnchangedDocument(t *testing.T) {
+	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
+		logs := &logsink.Buffer{}
+		p.LogFailedKeyReloads(slog.New(slog.NewJSONHandler(logs, nil)))
+		time.Sleep(time.Hour)
+		waited(t, t.Context(), p)
+		synctest.Wait()
+		if s.documentReads() != 2 || logs.String() != "" {
+			t.Errorf("after reading the same document again (%d reads):\n%s", s.documentReads(), logs.String())
+		}
+		s.document = time.Hour
+		time.Sleep(time.Hour)
+		for range 3 {
+			waited(t, t.Context(), p)
+			time.Sleep(time.Minute + 5*time.Second)
+		}
+		if n := strings.Count(logs.String(), "reading the IdP's discovery document again failed"); n != 3 {
+			t.Errorf("%d warnings for 3 failed reads:\n%s", n, logs.String())
+		}
+	})
+}
+
 // A caller that leaves gets the old document, and the read it shared goes on: the next try is an hour away,
 // not a minute.
-func TestACallerWhoseContextEndsDuringAReadGetsTheOldDocumentAndTheReadGoesOn(t *testing.T) {
+func TestACallerWhoseContextEndsDuringAReadIsServedAndTheReadGoesOn(t *testing.T) {
 	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
 		s.document = 3 * time.Second
 		time.Sleep(time.Hour)
@@ -386,15 +498,18 @@ func TestACallerWhoseContextEndsDuringAReadGetsTheOldDocumentAndTheReadGoesOn(t 
 
 func TestAPanicWhileReadingTheDocumentAgainLeavesTheOldOneInUse(t *testing.T) {
 	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
+		before := authURL(t, p)
 		s.panics = true
 		time.Sleep(time.Hour)
-		waited(t, t.Context(), p)
+		if got := authURL(t, p); got != before || s.documentReads() != 2 {
+			t.Errorf("%s after %d reads, want %s after a second read", got, s.documentReads(), before)
+		}
 	})
 }
 
 // The longest a token can wait for the IdP's keys is the 23 s ADR-0011 gives: one try for the document
 // and three for the keys, all hanging.
-func TestTheLongestWaitForTheKeysIsTheDocumentedOne(t *testing.T) {
+func TestAWaitForTheKeysTakesAtMost23Seconds(t *testing.T) {
 	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
 		_, _ = p.doc.keys.Key(t.Context(), "k")
 		s.document, s.keys = time.Hour, time.Hour

@@ -15,7 +15,8 @@ import (
 
 const (
 	// MinJWKSRefresh is the shortest interval between two fetches of a JWKS, for an unknown `kid` or for
-	// its age (ADR-0011 §7: rate-limited, unlike go-oidc's RemoteKeySet).
+	// its age (ADR-0011 §7: rate-limited, unlike go-oidc's RemoteKeySet). An OIDC IdP's discovery document
+	// goes by it and by JWKSReloadAge too.
 	MinJWKSRefresh = time.Minute
 	// JWKSReloadAge is the age at which a JWKS is loaded again though it has the key asked for, so a key
 	// the IdP withdrew stops being accepted, and MaxJWKSAge is how long after its last successful load a

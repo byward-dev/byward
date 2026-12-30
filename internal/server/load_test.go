@@ -24,6 +24,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/mcpsession"
+	"github.com/byward-dev/byward/internal/testutil/roundtrip"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -178,7 +179,7 @@ func loadProxy(t *testing.T, upstream string, extra time.Duration) (*httptest.Se
 // serveLoadProxy is loadProxy for any upstream cfg configures (the sizing run's stdio one too).
 func serveLoadProxy(t *testing.T, cfg *config.Config, extra time.Duration) (*httptest.Server, []string) {
 	t.Helper()
-	useIdPClient(t, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	useIdPClient(t, &http.Client{Transport: roundtrip.Func(func(r *http.Request) (*http.Response, error) {
 		t.Errorf("the load test reached the IdP: %s", r.URL.Host)
 		return nil, errors.New("no IdP in the load test")
 	})})
@@ -215,10 +216,6 @@ func serveLoadProxy(t *testing.T, cfg *config.Config, extra time.Duration) (*htt
 	}
 	return srv, tokens
 }
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func loadClient() *http.Client {
 	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{MaxIdleConns: 1000, MaxIdleConnsPerHost: 1000, IdleConnTimeout: time.Minute}}

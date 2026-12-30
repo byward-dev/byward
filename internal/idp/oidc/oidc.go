@@ -87,8 +87,8 @@ type Provider struct {
 	// idjagDoc is the ID-JAG issuer's document when that issuer is not the configured one (ADR-0034
 	// §2, the okta preset); nil until first needed.
 	idjagDoc *document
-	// keyLog is what both documents log to; nil for nothing.
-	keyLog *slog.Logger
+	// log is what both documents and their key sets log to; nil for nothing.
+	log *slog.Logger
 }
 
 // metadata is the discovery document. The endpoints and issuer sign-in needs fail discovery when
@@ -102,6 +102,13 @@ type metadata struct {
 	IssParameterSupported    optionalBool `json:"authorization_response_iss_parameter_supported"`
 	GrantTypesSupported      optionalList `json:"grant_types_supported"`
 	TokenEndpointAuthMethods optionalList `json:"token_endpoint_auth_methods_supported"` // only doctor reads it (#929)
+}
+
+// endpoint is a URL the document must name.
+type endpoint struct{ name, url string }
+
+func (m *metadata) endpoints() []endpoint {
+	return []endpoint{{"authorization_endpoint", m.AuthorizationEndpoint}, {"token_endpoint", m.TokenEndpoint}, {"jwks_uri", m.JWKSURI}}
 }
 
 // optionalBool is an optional boolean member: only the JSON boolean true is true (RFC 9207 §3:
@@ -199,7 +206,7 @@ func (p *Provider) discover(ctx context.Context) (*metadata, error) { return p.d
 func (p *Provider) LogFailedKeyReloads(log *slog.Logger) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.keyLog = log
+	p.log = log
 	p.doc.logTo(log)
 }
 
@@ -216,9 +223,12 @@ func (p *Provider) fetchMetadata(ctx context.Context, f *idp.Fetcher, issuer str
 		return nil, &idp.Error{Class: idp.Fatal, OperatorHint: "set the issuer exactly as the IdP's discovery document states it",
 			Err: fmt.Errorf("oidc discovery: issuer %q does not match configured %q", m.Issuer, issuer)}
 	}
-	for _, e := range []string{m.AuthorizationEndpoint, m.TokenEndpoint, m.JWKSURI} {
-		if err := checkURL(e, issuer, p.cfg.AllowLoopbackHTTP); err != nil {
-			return nil, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc discovery: endpoint: %w", err)}
+	for _, e := range m.endpoints() {
+		if e.url == "" {
+			return nil, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc discovery: %s is missing", e.name)}
+		}
+		if err := checkURL(e.url, issuer, p.cfg.AllowLoopbackHTTP); err != nil {
+			return nil, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc discovery: %s: %w", e.name, err)}
 		}
 	}
 	return &m, nil

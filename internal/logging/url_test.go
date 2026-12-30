@@ -28,6 +28,7 @@ import (
 	"golang.org/x/net/http2/hpack"
 
 	"github.com/byward-dev/byward/internal/testutil/rawanswer"
+	"github.com/byward-dev/byward/internal/testutil/roundtrip"
 	"github.com/byward-dev/byward/internal/testutil/testcert"
 )
 
@@ -350,7 +351,7 @@ func TestAnAnswerQuotedAtAClientTimeoutIsNotShown(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct {
-		rt   roundTrip
+		rt   roundtrip.Func
 		path string // where the client says the timeout came
 		show func(error) error
 		want string
@@ -387,10 +388,6 @@ type timeoutText string
 func (e timeoutText) Error() string { return string(e) }
 func (timeoutText) Timeout() bool   { return true }
 func (timeoutText) Temporary() bool { return true }
-
-type roundTrip func(*http.Request) (*http.Response, error)
-
-func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // BodyError replaces an error that holds a refused line, by its type or, once Go's client kept only
 // its text, by any of textproto's wordings, with one that names the failure without the line and is a
