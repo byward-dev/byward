@@ -55,6 +55,8 @@ func TestARecordShowsASecretShapedNameRedactedAndAnInvisibleOneEscaped(t *testin
 		"a Bearer credential in a resource path":  {"resources/read", sentinel("https://files.example/Bearer abcdef"), "[REDACTED]", "abcdef"},
 		"a Bearer credential, escaped, in a path": {"resources/read", "https://files.example/Bearer%20abcdef", "[REDACTED]", "abcdef"},
 		"a resource's password, dropped":          {"resources/read", "https://ann:pw@files.example/r", "https://files.example/r", ":pw"},
+		"a resource path over the limit decoded":  {"resources/read", "https://files.example/" + strings.Repeat("a", 2048), "[REDACTED]", "aaa"},
+		"a resource path over the limit as shown": {"resources/read", "https://files.example/" + strings.Repeat("%20", 700), "[REDACTED]", "%20"},
 		"a plain resource path, shown escaped":    {"resources/read", sentinel("https://files.example/r a"), "https://files.example/r%20a", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
