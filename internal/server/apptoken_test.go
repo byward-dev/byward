@@ -105,8 +105,8 @@ func (p *appProxy) metric(t *testing.T, line string) bool {
 	return strings.Contains(internalMetrics(t, p.internal), line)
 }
 
-// An app-only token is read up to 16 KiB (#1344): one near it, valid and with many roles, is let in, and a
-// valid one just over it is refused before anything of it is parsed, in the client's words invalid.
+// An app-only token may have 16 KiB (#1344): a valid one just within it is let in, and a valid one just over
+// it is refused as too long, and the client is told invalid_token.
 func TestAnAppTokenOver16KiBIsRefused(t *testing.T) {
 	p := newAppProxy(t, nil)
 	withPadding := func(n int) string {
@@ -132,7 +132,7 @@ func TestAnAppTokenOver16KiBIsRefused(t *testing.T) {
 		t.Errorf("a token of %d bytes: %d %q, want 401 invalid_token", len(over), res.StatusCode, res.Header.Get("WWW-Authenticate"))
 	}
 	if l := p.logs.String(); !strings.Contains(l, `"event":"app_token_rejected"`) || !strings.Contains(l, `"reason":"too_long"`) || strings.Contains(l, over) {
-		t.Errorf("want an app_token_rejected record with reason too_long, and no token:\n%.2000s", l)
+		t.Errorf("want an app_token_rejected record with reason too_long, and no token:\n%s", l[max(0, len(l)-2000):])
 	}
 	if !p.metric(t, `byward_app_tokens_total{outcome="too_long"} 1`) {
 		t.Error("the refusal is not counted")

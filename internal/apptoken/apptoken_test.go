@@ -1,6 +1,7 @@
 package apptoken
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -95,6 +96,7 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 		return verifier{app: a}
 	}
 	for name, tc := range map[string]struct {
+		raw     string // "jwt" when empty
 		ver     verifier
 		deny    denyList
 		want    error
@@ -105,6 +107,7 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 		"a delegated token":                {ver: verifier{err: idp.ErrNotAppOnly}, want: resource.ErrInvalid, outcome: Delegated},
 		"the keys unavailable":             {ver: verifier{err: fmt.Errorf("x: %w", idp.ErrKeysUnavailable)}, want: resource.ErrInvalid, outcome: KeysUnavailable},
 		"a bad signature":                  {ver: verifier{err: errors.New("idp: JWT signature")}, want: resource.ErrInvalid, outcome: Invalid},
+		"too long, though valid":           {raw: strings.Repeat("x", 16385), ver: verifier{app: app}, want: resource.ErrInvalid, outcome: "too_long"},
 		"at the age bound":                 {ver: with(longLived(store.AppTokenMaxAge)), want: resource.ErrInvalid, outcome: TooOld, named: true},
 		"too old before revoked":           {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{cutoffs: map[string]time.Time{app.Key(): t0}}, want: resource.ErrInvalid, outcome: TooOld, named: true},
 		"too old before a stale deny list": {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{err: errors.New("stale")}, want: resource.ErrInvalid, outcome: TooOld, named: true},
@@ -117,7 +120,7 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, tc.ver, tc.deny)
-			_, err := f.v.Validate(context.Background(), "jwt")
+			_, err := f.v.Validate(context.Background(), cmp.Or(tc.raw, "jwt"))
 			var rej *resource.Rejection
 			if !errors.As(err, &rej) || !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want a rejection with %v", err, tc.want)
