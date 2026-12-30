@@ -186,7 +186,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Changed
 
-- **Gateway mode is no longer a preview** ([#1177](https://github.com/byward-dev/byward/issues/1177)).
+- **Gateway mode is no longer a preview** ([#1360](https://github.com/byward-dev/byward/pull/1360), [#1177](https://github.com/byward-dev/byward/issues/1177)).
   From this release, a change to a gateway resource's keys in the resources file (`upstreams`, `tools`
   and the rest) that can stop a working deployment is listed as Breaking, as for any other setting.
   Tool groups (`"merged-addons": ["groups"]`) stay a preview: they follow a draft MCP extension. See the
