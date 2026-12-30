@@ -107,7 +107,7 @@ type Config struct {
 	PickupWait, RelayPoll time.Duration
 	// AskRefused is told each request an upstream sent during a call, or on a session's GET stream,
 	// that byward refused, by method (one of the spec's, or "" for another) and reason (AskNotDeclared,
-	// AskParkCap, AskNoCall, AskUnsupported): audited and counted. r is the request the call is bound
+	// AskParkCap, AskNoCall, AskAmbiguous, AskUnsupported): audited and counted. r is the request the call is bound
 	// to, or the GET, which carries the caller's identity.
 	AskRefused func(r *http.Request, upstream, method, reason string)
 	// Omitted is told each upstream left out of a list of k, and why (§5: audited and counted).
@@ -352,11 +352,10 @@ func (g *Gateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if g.c.Read != nil {
 		g.c.Read(r, env.Method, bodyName(env.Method, p.Params))
 	}
-	version, ok := located(msg, mcpmessage.PathVersion)
-	if !ok { // a value the gateway decides on is never guessed at (§4): no key in two cases on its path
-		writeJSON(w, http.StatusBadRequest, answer.Error(env.ID, mcpmessage.CodeInvalidRequest, "Invalid Request: ambiguous message"))
+	if refusedAmbiguous(w, env, msg, g.modernPaths()...) {
 		return
 	}
+	version := versionOf(p.Params)
 	if version != Version {
 		data := map[string]any{"supported": []string{Version}, "requested": version}
 		writeJSON(w, http.StatusBadRequest, answer.ErrorWithData(env.ID, codeUnsupportedVersion, "Unsupported protocol version: this gateway resource serves "+Version+" only", data))
@@ -366,12 +365,7 @@ func (g *Gateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, answer.Error(env.ID, mcpmessage.CodeHeaderMismatch, "Header mismatch: "+err.Error()))
 		return
 	}
-	optIn, ok := g.optIns(msg)
-	if !ok { // which tools a list shows is decided on too: never guessed at (§4)
-		writeJSON(w, http.StatusBadRequest, answer.Error(env.ID, mcpmessage.CodeInvalidRequest, "Invalid Request: ambiguous message"))
-		return
-	}
-	g.dispatch(w, request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version, optIn: optIn, lift: w.unbounded})
+	g.dispatch(w, request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version, optIn: g.optIns(msg), lift: w.unbounded})
 }
 
 // dispatch serves req, a request in the core's 2026-07-28 terms, whichever era's client sent it: a
@@ -457,19 +451,13 @@ func bodyName(method string, params map[string]json.RawMessage) string {
 	return name
 }
 
-// located is the string at path in msg, "" when there is none or it is not a string; ok is false
-// for a message where another reader could find another value there (mcpmessage.Locate). The stdio
-// bridge's readMeta reads the version the same way, among other paths in one Locate.
-func located(msg []byte, path mcpmessage.Path) (string, bool) {
-	at, err := mcpmessage.Locate(msg, path)
-	if err != nil {
-		return "", false
-	}
+// versionOf is the protocol version params' _meta names, "" when there is none or it is not a string.
+func versionOf(params map[string]json.RawMessage) string {
+	var meta map[string]json.RawMessage
+	_ = json.Unmarshal(params["_meta"], &meta)
 	var v string
-	if at[0] != nil {
-		_ = json.Unmarshal(at[0].Value(msg), &v)
-	}
-	return v, true
+	_ = json.Unmarshal(meta[metaPrefix+"protocolVersion"], &v)
+	return v
 }
 
 // callerOf keys r's caller: the principal type and the subject (§20; the proxy has one IdP), so one

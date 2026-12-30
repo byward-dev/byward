@@ -17,7 +17,8 @@
   2026-12-27 (#1053: §14, a cap refusal's reason is `busy`); amended 2026-12-27 (#1122: §10, the
   core's listens to 2026-07-28 upstreams); amended 2026-12-28 (#1184: §15, a refused
   `requestState` is audited as a failure); amended 2026-12-29 (#1252, #1261: §15, a call
-  that is answered unavailable, or by byward in its upstream's place, is audited as a failure)
+  that is answered unavailable, or by byward in its upstream's place, is audited as a failure); amended
+  2026-12-30 (#1299: §§3, 4, a key given twice or in another case)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -316,7 +317,8 @@ decides something):
      - **Every request of an upstream's that byward refuses during a call is audited and counted**
        (`upstream_request_refused`): `not_declared`, `park_cap`, or `unsupported` for sampling, roots
        and any other method. One it sends on a session's GET listener is audited and counted alike,
-       with `no_call` for an elicitation (amended 2026-12-18, #1089).
+       with `no_call` for an elicitation (amended 2026-12-18, #1089). One during a call that the client
+       could read otherwise than byward gets `-32600`, reason `ambiguous` (amended 2026-12-30, #1299; §4).
    - _Amended 2026-12-17 (#978, the last build step: requests of a legacy upstream to a legacy
      client)._
      - **In a sealed session, the upstream is offered `elicitation` as the client declared it** (its
@@ -397,6 +399,13 @@ decides something):
      resource no rule allows. An upstream with no rules exposes everything to everyone the gate admits,
      as a direct resource does today. Why one default for all three kinds: per-kind defaults would leave
      resources open in silence after a rule that names only tools.
+   - **A value byward decides on is never guessed at** (amended 2026-12-30, #1299). JSON readers differ on
+     a key given twice, and on one given in another case. A message with either, on the way to a value the
+     gateway decides on, is refused before anything is decided, by one rule
+     (`mcpmessage.Unambiguous`) for both protocol versions and both directions. A client's gets HTTP
+     400 and `-32600`; an upstream's request during a call gets `-32600` and never reaches the client; a
+     listed item whose name or URI is given so is left out of the list. Keys byward does not decide on,
+     such as those inside a tool's arguments, are passed on as they are.
    - **Lists are filtered by the same rule as calls,** and a hidden name answers exactly as a missing one
      (§11). Both read the caller's visible catalogue (§20).
    - A caller set a rule names but `callers` does not define refuses startup; one that no rule uses

@@ -87,18 +87,14 @@ func (g *Gateway) topLevel(req request, cat *catalogue) []*entry {
 
 // pathExtensions is where a 2026-07-28 request names the extensions its client supports, an object by
 // extension key (ClientCapabilities' extensions).
-var pathExtensions = mcpmessage.Path{"params", "_meta", "io.modelcontextprotocol/clientCapabilities", "extensions"}
+var pathExtensions = pathClientCaps.To("extensions")
 
 // optIns are the add-on extensions msg, a 2026-07-28 request, opts into: each a key of its client's
-// declared extensions, with an object as its settings. ok is false for a message where another reader
-// could find other extensions, as for its version: Locate, through a key no message has, checks every
-// object on the way for a repeated key or one in another case; the keys are then read exactly.
-func (g *Gateway) optIns(msg []byte) (map[string]bool, bool) {
+// declared extensions, with an object as its settings. msg has passed refusedAmbiguous, so another
+// reader finds the same ones; the keys are read exactly.
+func (g *Gateway) optIns(msg []byte) map[string]bool {
 	if g.extensions() == nil {
-		return nil, true
-	}
-	if _, err := mcpmessage.Locate(msg, append(slices.Clone(pathExtensions), "\x00")); err != nil {
-		return nil, false
+		return nil
 	}
 	exts := exactly(msg, pathExtensions)
 	out := map[string]bool{}
@@ -107,7 +103,7 @@ func (g *Gateway) optIns(msg []byte) (map[string]bool, bool) {
 			out[ext] = true
 		}
 	}
-	return out, true
+	return out
 }
 
 // exactly is the object at path in msg, by its keys exactly as given; nil when there is none.

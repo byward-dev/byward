@@ -315,13 +315,20 @@ func (g *Gateway) readList(req request, k *Kind, u Upstream) ([]item, error) {
 			NextCursor string `json:"nextCursor"`
 		}
 		var fields map[string]json.RawMessage
-		var defs []map[string]json.RawMessage
+		var defs []json.RawMessage
 		if json.Unmarshal(res.Result, &page) != nil || json.Unmarshal(res.Result, &fields) != nil || !unmarshalIfSet(fields[k.field], &defs) {
 			return nil, failed(OmittedInvalid, fmt.Errorf("its %s result is not a list of %ss", k.list, k.Noun))
 		}
-		for _, d := range defs {
+		for _, raw := range defs {
+			var d map[string]json.RawMessage
+			if json.Unmarshal(raw, &d) != nil {
+				return nil, failed(OmittedInvalid, fmt.Errorf("its %s result is not a list of %ss", k.list, k.Noun))
+			}
 			var name string
 			if json.Unmarshal(d[k.key()], &name) != nil || name == "" {
+				continue
+			}
+			if !mcpmessage.Unambiguous(raw, mcpmessage.Path{k.key()}) { // a client could read another name than the one byward prefixes and permits (§4)
 				continue
 			}
 			items = append(items, item{name: name, def: d})

@@ -372,6 +372,14 @@ What changed in each byward release, for the operators who run it. The format fo
   byward warns at startup, in `byward check` and in `byward doctor` when the list has a domain other than
   `gmail.com` and no hosted domains are set, with `BYWARD_IDP=oidc` and Google's issuer too; it still starts. See
   [upgrading](docs/how-to/upgrade.md#v010-google-use-hosted-domains-for-a-company).
+- **A gateway resource refuses a message that gives a key it decides on twice, or in another case** (PRLINK, [#1299](https://github.com/byward-dev/byward/issues/1299)).
+  JSON readers differ on which of two spellings counts. A user of a 2025-11-25 client could name an item their
+  tool permissions deny beside one they allow, and an upstream that reads keys without case could run
+  the denied one. A 2025-11-25 upstream could send the client a request byward read as a form
+  elicitation and the client as sampling, roots or an elicitation mode it never declared. byward now
+  refuses both, with the rule it already had for 2026-07-28 clients: the client gets HTTP 400 and
+  `-32600`; the upstream gets `-32600`, audited and counted with the new reason `ambiguous`. A
+  listed item whose name or URI is given so is left out of the list. Direct resources were not affected.
 - **On-Behalf-Of no longer uses an IdP access token the access gate has not let in** ([#1281](https://github.com/byward-dev/byward/pull/1281), [#1247](https://github.com/byward-dev/byward/issues/1247)).
   When the access gate could not decide during a refresh, byward stored the IdP's new access token all
   the same, and On-Behalf-Of or a token exchange could present it. byward now keeps only the IdP's new

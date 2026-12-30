@@ -53,6 +53,7 @@ type Upstream struct {
 	Burst   bool                      // its first ask comes with a second one in the same write, which it never waits for
 	ListAsk bool                      // tools/list asks Ask too, once, before it lists
 	FailAck int                       // when set, the status the proxy's answers to its requests get, unread by the call
+	RawAsk  string                    // each ask's message as sent, in place of the one built of Ask, Mode and its ID: give AskID the ID in it
 	AskID   string                    // its first ask's ID, raw JSON; up-1 when "". Set, an answer that comes before its ask is held for it
 	Version string                    // what initialize answers; Version when ""
 	Prefix  string                    // of the session IDs it gives: "<Prefix>s<n>"
@@ -445,6 +446,9 @@ func (f *Upstream) waitOn(raw string) chan string {
 
 // askEvent is the SSE event of ask, request id (a string, or raw JSON) of round, in f.Mode.
 func (f *Upstream) askEvent(id any, ask string, round int) string {
+	if f.RawAsk != "" {
+		return "event: message\ndata: " + f.RawAsk + "\n\n"
+	}
 	params := map[string]any{"message": fmt.Sprint("round ", round)}
 	if f.Mode != "" {
 		params["mode"] = f.Mode

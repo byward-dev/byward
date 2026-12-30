@@ -14,6 +14,9 @@ import (
 // Path is a path of object keys from the root of a JSON-RPC message.
 type Path []string
 
+// To is the path of keys below p.
+func (p Path) To(keys ...string) Path { return append(slices.Clone(p), keys...) }
+
 // Span is where a scalar value sits in a message: msg[Start:End].
 type Span struct{ Start, End int }
 
@@ -25,7 +28,19 @@ var ErrAmbiguous = errors.New("mcpmessage: ambiguous JSON-RPC message")
 
 // Locate walks msg, which must be one JSON object, and returns where each path's value is: nil for
 // a path that is not present.
-func Locate(msg []byte, paths ...Path) ([]*Span, error) {
+func Locate(msg []byte, paths ...Path) ([]*Span, error) { return walk(msg, true, paths) }
+
+// Unambiguous reports whether every reader of msg finds the same value at each path, or none: it is
+// Locate's rule, for a value of any kind. A gateway resource asks it of each message it decides on, a
+// client's or an upstream's, before it reads the values as encoding/json does (ADR-0036 §4). What a
+// value holds is not looked at, unless another path goes on through it.
+func Unambiguous(msg []byte, paths ...Path) bool {
+	_, err := walk(msg, false, paths)
+	return err == nil
+}
+
+// walk is Locate; without scalars, a targeted value may be an object or an array too, and has no span.
+func walk(msg []byte, scalars bool, paths []Path) ([]*Span, error) {
 	type frame struct {
 		object    bool
 		expectKey bool
@@ -94,7 +109,7 @@ func Locate(msg []byte, paths ...Path) ([]*Span, error) {
 		}
 		switch d, _ := tok.(json.Delim); d {
 		case '{', '[':
-			if at != nil && target(at) >= 0 {
+			if scalars && at != nil && target(at) >= 0 {
 				return nil, ErrAmbiguous // targeted values are scalars
 			}
 			f := &frame{object: d == '{', expectKey: d == '{'}
