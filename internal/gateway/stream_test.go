@@ -33,6 +33,7 @@ func streamServer(t *testing.T, g http.Handler, ttl time.Duration) *httptest.Ser
 	return serveAs(t, g, tokenSubject{ttl: ttl})
 }
 
+// serveAs is streamServer with v validating the tokens.
 func serveAs(t *testing.T, g http.Handler, v tokenSubject) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(guardedBy(g, v))
@@ -46,6 +47,7 @@ func guarded(g http.Handler, ttl time.Duration) http.Handler {
 	return guardedBy(g, tokenSubject{ttl: ttl})
 }
 
+// guardedBy is guarded with v validating the tokens.
 func guardedBy(g http.Handler, v tokenSubject) http.Handler {
 	return resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, v, nil, typed(g))
 }

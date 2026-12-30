@@ -19,12 +19,18 @@ import (
 func (b *bridgeHarness) endsWithToken(t *testing.T, every time.Duration) (revoke func()) {
 	t.Helper()
 	var revoked atomic.Bool
-	b.bridge.c.TokenEnd = &resource.TokenEnd{Now: time.Now, Every: every, Revoked: func(id resource.Identity) bool { return id.Subject == "alice" && revoked.Load() }}
+	b.endsOnce(t, every, revoked.Load)
+	return func() { revoked.Store(true) }
+}
+
+// endsOnce is endsWithToken with revoked, asked at each check, saying whether alice's token is revoked.
+func (b *bridgeHarness) endsOnce(t *testing.T, every time.Duration, revoked func() bool) {
+	t.Helper()
+	b.bridge.c.TokenEnd = &resource.TokenEnd{Now: time.Now, Every: every, Revoked: func(id resource.Identity) bool { return id.Subject == "alice" && revoked() }}
 	b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b.bridge.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice"})))
 	}))
 	t.Cleanup(b.srv.Close)
-	return func() { revoked.Store(true) }
 }
 
 const (
@@ -110,5 +116,33 @@ func TestAListenEndsWithItsTokenAndACallFinishes(t *testing.T) {
 				t.Fatalf("the call in flight got %s for %s, want its result", res, id)
 			}
 		})
+	}
+}
+
+// A listen whose token has ended passes on nothing more, a message already queued for it neither.
+func TestAListenWhoseTokenEndedPassesOnNoQueuedMessage(t *testing.T) {
+	b := newModernBridge(t, nil)
+	var revoked atomic.Bool
+	checking, queued := make(chan struct{}), make(chan struct{})
+	b.endsOnce(t, never, func() bool {
+		if !revoked.Load() {
+			return false
+		}
+		close(checking)
+		<-queued
+		return true
+	})
+	ev := b.listenModern(t, context.Background(), `"L"`)
+	revoked.Store(true)
+	readEvents(t, b.modern(t, "alice", modernBody(`1`, "notify", "", "")))
+	select {
+	case <-checking:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the token was not checked at the first message")
+	}
+	readEvents(t, b.modern(t, "alice", modernBody(`2`, "notify", "", ""))) // its notification is queued before its answer
+	close(queued)
+	if got := ev.all(); len(got) != 1 || strings.Contains(got[0], "list_changed") {
+		t.Fatalf("the listen got %q, want its completion result only", got)
 	}
 }

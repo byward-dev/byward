@@ -32,9 +32,7 @@ func (o oneShot) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestAnOperatorRevocationOutlivesTheAppTokensItCutOff(t *testing.T) {
 	app := fakeidp.NewGUID()
 	fake := fakeidp.New(t, fakeidp.Entra, fakeidp.WithTenantID(fixtureTenant), fakeidp.WithClient(fakeidp.Client{ID: fixtureClientID}))
-	orig := idpHTTPClient
-	idpHTTPClient = &http.Client{Transport: oneShot{fake.Transport()}}
-	t.Cleanup(func() { idpHTTPClient = orig })
+	useIdPClient(t, &http.Client{Transport: oneShot{fake.Transport()}})
 	for name, revoke := range operatorRevocations(fixtureTenant + ":" + app) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

@@ -85,7 +85,8 @@ func (p streamProxy) open(t *testing.T, name, method, tok, session, body string)
 	return s
 }
 
-// tryOpen is open, or the status that is not 200.
+// tryOpen is open, or the status that is not 200. Its requests are openStream's and openListen's
+// (gateway_legacy_test.go), at another address.
 func (p streamProxy) tryOpen(t *testing.T, name, method, tok, session, body string) (heldStream, int) {
 	t.Helper()
 	h := mcpHeader(tok)
@@ -124,7 +125,7 @@ func ends(t *testing.T, streams ...heldStream) {
 			select {
 			case _, open = <-s.events:
 			case <-deadline:
-				t.Fatalf("%s: still open %v after its token ended", s.name, streamsEndWithin)
+				t.Fatalf("%s: still open %v after its token was revoked", s.name, streamsEndWithin)
 			}
 		}
 	}
@@ -162,13 +163,12 @@ func streamUser(n string) string { return fixtureTenant + ":11111111-1111-1111-1
 // revokeUser revokes user n as the command does. A cut-off covers the tokens issued up to its second.
 func (p streamProxy) revokeUser(t *testing.T, n string) {
 	t.Helper()
-	time.Sleep(1100 * time.Millisecond)
 	if _, _, err := RevokeUser(context.Background(), p.cfg, discard, streamUser(n)); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// userToken makes user n's access tokens as the broker sealed them an hour ago, for its grant n, each
+// userToken makes, as sealAccessFor does ones that last, user n's access tokens as the broker sealed them an hour ago, for its grant n, each
 // refused for its expiry from at.
 func (p streamProxy) userToken(t *testing.T, n string) func(at time.Time) string {
 	return func(at time.Time) string {
@@ -339,14 +339,12 @@ func TestADirectResourcesStreamsEndWhenTheIdPRefusesTheirUsersRefresh(t *testing
 	p.refusedRefreshEndsStreams(t, p.running.s)
 }
 
-// An app-only caller has no grant: a direct HTTP resource's streams of its outlive its token's expiry and byward's
+// An app-only caller has no grant: its streams at a direct HTTP resource outlive its token's expiry and byward's
 // age bound on it, and revoke-user with its key, or revoke-all, ends them.
 func TestAnAppOnlyCallersStreamsEndWhenItIsRevokedEvenOnceItsTokenExpired(t *testing.T) {
 	first, second := fakeidp.NewGUID(), fakeidp.NewGUID()
 	fake := fixtureEntra(t)
-	orig := idpHTTPClient
-	idpHTTPClient = fake.HTTPClient()
-	t.Cleanup(func() { idpHTTPClient = orig })
+	useIdPClient(t, fake.HTTPClient())
 	p := startStreamProxy(t, nil, append(authEnv(t), "BYWARD_UPSTREAM_URL="+pushing(t, nil).URL+"/mcp", "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=MCP.Invoke"))
 	// Each app has a token refused for its exp, and one refused for its age, long before its exp.
 	streams := func(how, app string) []heldStream {
@@ -380,19 +378,18 @@ func TestADirectStdioResourcesStreamsEndWhenTheirTokenIsRevokedEvenOnceExpired(t
 	}
 	for name, c := range map[string]struct {
 		flag string
-		// opener readies the upstream process with fresh, a token that lasts, since its start can be slow.
+		// opener may first ready the upstream process, whose start can be slow, with fresh, a token that lasts.
 		opener func(t *testing.T, p streamProxy, fresh string) opener
 	}{
 		"2025-11-25 GET": {"-mcp", func(t *testing.T, p streamProxy, fresh string) opener {
 			res := p.do(t, http.MethodPost, "/mcp", mcpHeader(fresh), initializeBody)
 			_, _ = io.Copy(io.Discard, res.Body)
 			session := res.Header.Get("Mcp-Session-Id")
-			return func(t *testing.T, p streamProxy, tok string) ([]heldStream, bool) {
-				h := mcpHeader(fresh)
-				h.Set("Mcp-Session-Id", session)
-				_, _ = io.Copy(io.Discard, p.do(t, http.MethodPost, "/mcp", h, `{"jsonrpc":"2.0","id":1,"method":"announce"}`).Body)
-				return one("GET", http.MethodGet, session, "")(t, p, tok)
-			}
+			h := mcpHeader(fresh)
+			h.Set("Mcp-Session-Id", session)
+			// Queued until a GET opens, for its first event: once, however many tokens are tried.
+			_, _ = io.Copy(io.Discard, p.do(t, http.MethodPost, "/mcp", h, `{"jsonrpc":"2.0","id":1,"method":"announce"}`).Body)
+			return one("GET", http.MethodGet, session, "")
 		}},
 		"2026-07-28 listen": {"-modern", func(*testing.T, streamProxy, string) opener {
 			return one("listen", http.MethodPost, "", toolsListen)

@@ -122,7 +122,7 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 	})
 
 	t.Run("a refresh the IdP refuses on one replica ends the streams on the other", func(t *testing.T) {
-		every := streamTokenCheck
+		every := streamTokenCheck // shortened as startStreamProxy does
 		streamTokenCheck = 100 * time.Millisecond
 		t.Cleanup(func() { streamTokenCheck = every })
 		cfg, _, err := config.Load(nil, postgresEnv(t, srv.DSN(srv.NewDatabase(t)), pushing(t, nil).URL+"/mcp"), os.ReadFile)

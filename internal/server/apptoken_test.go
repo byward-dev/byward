@@ -54,9 +54,7 @@ func newAppProxy(t *testing.T, settings func(*appProxy) []string) *appProxy {
 		fakeidp.WithClient(p.withRole), fakeidp.WithClient(p.noRole))
 	p.withRole, _ = p.fake.Client(p.withRole.ID)
 	p.noRole, _ = p.fake.Client(p.noRole.ID)
-	orig := idpHTTPClient
-	idpHTTPClient = p.fake.HTTPClient()
-	t.Cleanup(func() { idpHTTPClient = orig })
+	useIdPClient(t, p.fake.HTTPClient())
 	p.up = fakeupstream.New()
 	t.Cleanup(p.up.Close)
 	upstream := p.up.URL + "/mcp"

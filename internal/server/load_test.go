@@ -178,12 +178,10 @@ func loadProxy(t *testing.T, upstream string, extra time.Duration) (*httptest.Se
 // serveLoadProxy is loadProxy for any upstream cfg configures (the sizing run's stdio one too).
 func serveLoadProxy(t *testing.T, cfg *config.Config, extra time.Duration) (*httptest.Server, []string) {
 	t.Helper()
-	orig := idpHTTPClient
-	idpHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	useIdPClient(t, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		t.Errorf("the load test reached the IdP: %s", r.URL.Host)
 		return nil, errors.New("no IdP in the load test")
-	})}
-	t.Cleanup(func() { idpHTTPClient = orig })
+	})})
 	s, err := New(context.Background(), cfg, discard)
 	if err != nil {
 		t.Fatal(err)

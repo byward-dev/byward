@@ -349,21 +349,23 @@ func TestRetriesDefaultToOneSecondDoublingUpToThirty(t *testing.T) {
 }
 
 // The retries stop when no caller has found the upstream out for CacheFor, when the caller they list
-// for has an expired or revoked token, and when the gateway's lifetime ends.
+// for has a token now refused, for its age or as revoked, and when the gateway's lifetime ends.
 func TestRetriesStop(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		exp    time.Duration // the caller's token, from the start; 0 for none
+		leeway time.Duration // how long that token is accepted past exp
 		revoke time.Duration // the caller's revocation, from the start; 0 for none
 		end    time.Duration // the lifetime's end, from the start; 0 for none
 		want   []time.Duration
 	}{
-		{"no caller found it out for CacheFor", 0, 0, 0, []time.Duration{0, 1 * time.Second, 3 * time.Second, 7 * time.Second, 11 * time.Second, 15 * time.Second,
+		{"no caller found it out for CacheFor", 0, 0, 0, 0, []time.Duration{0, 1 * time.Second, 3 * time.Second, 7 * time.Second, 11 * time.Second, 15 * time.Second,
 			19 * time.Second, 23 * time.Second, 27 * time.Second, 31 * time.Second, 35 * time.Second, 39 * time.Second, 43 * time.Second, 47 * time.Second,
 			51 * time.Second, 55 * time.Second, 59 * time.Second}},
-		{"its caller's token expired", 2 * time.Second, 0, 0, []time.Duration{0, 1 * time.Second}},
-		{"its caller was revoked", 0, 2 * time.Second, 0, []time.Duration{0, 1 * time.Second}},
-		{"the gateway's lifetime ended", 0, 0, 2 * time.Second, []time.Duration{0, 1 * time.Second}},
+		{"its caller's token expired", 2 * time.Second, 0, 0, 0, []time.Duration{0, 1 * time.Second}},
+		{"its caller's token expired and is refused later", 2 * time.Second, 4 * time.Second, 0, 0, []time.Duration{0, 1 * time.Second, 3 * time.Second}},
+		{"its caller was revoked", 0, 0, 2 * time.Second, 0, []time.Duration{0, 1 * time.Second}},
+		{"the gateway's lifetime ended", 0, 0, 0, 2 * time.Second, []time.Duration{0, 1 * time.Second}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -374,11 +376,12 @@ func TestRetriesStop(t *testing.T) {
 					cut := time.Now().Add(c.revoke)
 					g.c.Revoked = func(id resource.Identity) bool { return id.Subject == "tid:oid" && !time.Now().Before(cut) }
 				}
-				exp := time.Time{}
+				id := resource.Identity{Subject: "tid:oid", PrincipalType: "user"}
 				if c.exp > 0 {
-					exp = time.Now().Add(c.exp)
+					id.ExpiresAt = time.Now().Add(c.exp)
+					id.RefusedFrom = id.ExpiresAt.Add(c.leeway)
 				}
-				post(g, "tools/list", "", exp)
+				postID(g, id, "tools/list", "")
 				if c.end > 0 {
 					time.Sleep(c.end)
 					end()

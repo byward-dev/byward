@@ -62,8 +62,8 @@ func TestAStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 			end := &resource.TokenEnd{Now: time.Now, Every: 10 * time.Millisecond, Revoked: func(id resource.Identity) bool { return id.Subject == "alice" && revoked.Load() }}
 			h := relayTo(t, up, "/mcp", WithTokenEnd(end))
 			cut := make(chan logging.CutOff, 1)
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				logging.Observe(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice"})), h, func(_ int, c logging.CutOff) { cut <- c })
+			srv := httptest.NewServer(asAlice(func(w http.ResponseWriter, r *http.Request) {
+				logging.Observe(w, r, h, func(_ int, c logging.CutOff) { cut <- c })
 			}))
 			t.Cleanup(srv.Close)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -132,9 +132,16 @@ func TestAStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 	}
 }
 
+// asAlice serves h's requests as signed-in user alice's.
+func asAlice(h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice"})))
+	})
+}
+
 // A token revoked while the upstream withholds its headers ends the stream as they arrive, not one check
 // later.
-func TestAStreamRevokedBeforeItsHeadersEndsAsTheyArrive(t *testing.T) {
+func TestAStreamWhoseTokenIsRevokedBeforeItsHeadersEndsAsTheyArrive(t *testing.T) {
 	up := fakeupstream.New()
 	t.Cleanup(up.Close)
 	asked, headers := make(chan struct{}), make(chan struct{})
@@ -151,9 +158,7 @@ func TestAStreamRevokedBeforeItsHeadersEndsAsTheyArrive(t *testing.T) {
 	}
 	var revoked atomic.Bool
 	h := relayTo(t, up, "/mcp", WithTokenEnd(&resource.TokenEnd{Now: time.Now, Every: time.Hour, Revoked: func(resource.Identity) bool { return revoked.Load() }}))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice"})))
-	}))
+	srv := httptest.NewServer(asAlice(h.ServeHTTP))
 	t.Cleanup(srv.Close)
 	go func() {
 		<-asked
@@ -189,9 +194,9 @@ func TestAStreamsTokenIsNotCheckedOnceItsClientLeft(t *testing.T) {
 	var checks atomic.Int64
 	h := relayTo(t, up, "/mcp", WithTokenEnd(&resource.TokenEnd{Now: time.Now, Every: 5 * time.Millisecond, Revoked: func(resource.Identity) bool { checks.Add(1); return false }}))
 	left := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(asAlice(func(w http.ResponseWriter, r *http.Request) {
 		defer close(left)
-		h.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice"})))
+		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
 	res, err := srv.Client().Get(srv.URL)

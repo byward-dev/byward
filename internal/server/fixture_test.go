@@ -235,6 +235,14 @@ func useFakeEntra(t testing.TB, fake *fakeidp.IdP, app fakeidp.Client) {
 	t.Cleanup(func() { newEntraProvider = orig })
 }
 
+// useIdPClient makes the wired proxy reach the IdP through c until the test ends.
+func useIdPClient(t testing.TB, c *http.Client) {
+	t.Helper()
+	orig := idpHTTPClient
+	idpHTTPClient = c
+	t.Cleanup(func() { idpHTTPClient = orig })
+}
+
 // serveCIMDFrom makes the wired CIMD registry fetch client documents and their keys from served
 // until the test ends.
 func serveCIMDFrom(t testing.TB, served *clientdocs.Server) {
