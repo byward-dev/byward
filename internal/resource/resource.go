@@ -322,20 +322,26 @@ func Guard(m Metadata, v Validator, rec *audit.Log, next http.Handler) http.Hand
 	})
 }
 
+// phpName writes a query parameter's name as PHP reads it, which turns a ".", a space and a "[" that nothing
+// closes into "_".
+var phpName = strings.NewReplacer(".", "_", " ", "_", "[", "_")
+
 // NamesAccessToken reports whether an upstream may read key, a query parameter's decoded name, as
-// access_token (#1321). PHP turns a ".", a space and a "[" that nothing closes into "_", skips leading
-// spaces and ends a name at a NUL; PHP, Node's qs and Rack read access_token[…] as an array of that name;
-// qs reads [access_token] as it; and ASP.NET ignores letter case.
+// access_token (#1321). PHP reads it as phpName does, skips leading spaces and ends a name at a NUL; PHP, Node's qs
+// and Rack read access_token[…] as an array of that name; qs reads [access_token] as it, and Rack 2.2 any name
+// whose first characters that are no bracket are it; and ASP.NET ignores letter case, for which ſ counts as an s.
 func NamesAccessToken(key string) bool {
 	const name = "access_token"
 	key, _, _ = strings.Cut(strings.TrimLeft(key, " "), "\x00")
-	if inner, ok := strings.CutPrefix(key, "["); ok {
-		key, _, _ = strings.Cut(inner, "]")
-	}
-	if len(key) < len(name) || len(key) > len(name) && key[len(name)] != '[' {
+	key = strings.ReplaceAll(strings.TrimLeft(key, "[]"), "ſ", "s")
+	if len(key) < len(name) {
 		return false
 	}
-	return strings.EqualFold(strings.NewReplacer(".", "_", " ", "_", "[", "_").Replace(key[:len(name)]), name)
+	key, rest := key[:len(name)], key[len(name):]
+	if rest != "" && rest[0] != '[' && (rest[0] != ']' || strings.Contains(key, "[")) { // access[token] is an array named access
+		return false
+	}
+	return strings.EqualFold(phpName.Replace(key), name)
 }
 
 func bearer(auth []string) (string, bool) {

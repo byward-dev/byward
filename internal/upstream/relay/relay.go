@@ -464,7 +464,8 @@ func withoutAccessToken(raw string) string {
 // requestLineSafe is the query raw with each byte percent-encoded that would break an HTTP/1.1 request line or
 // end its query: a space, a "#", and any byte that is not printable ASCII. An HTTP/2 client can send a space, a
 // "#" or a non-ASCII byte in :path, which Go's server accepts, and the transport writes the query as it is
-// (#1321). Every other byte stays. internal/server's percentEncode encodes more, for a header's value.
+// (#1321). Every other byte stays, here; ReverseProxy encodes a query anew that holds a ";", a bad escape or over
+// 10,000 parameters. internal/server's percentEncode encodes more, for a header's value.
 func requestLineSafe(raw string) string {
 	var b strings.Builder
 	for i := range len(raw) {
