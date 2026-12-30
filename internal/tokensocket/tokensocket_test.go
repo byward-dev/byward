@@ -98,6 +98,7 @@ type refusal struct {
 	Reason      string
 	PeerProcess int `json:"peer_process"`
 	Suppressed  int
+	Error       string
 }
 
 // serveFor serves a token socket in a fresh directory for root, answering with k.
@@ -660,7 +661,7 @@ func TestStrangersDoNotDelayTheProcesssToken(t *testing.T) {
 }
 
 // A stranger's place is free again once it is answered: after 5 that asked and left, one that writes late
-// still reads the refusal (#244), though a place could be kept for the whole of guard.
+// still reads the refusal (#244), though a place could be kept for twice guard.
 func TestAStrangersPlaceIsFreeAgainOnceItIsAnswered(t *testing.T) {
 	s := listen(t, &tokens{}, io.Discard)
 	s.refusalWait = 2 * guard
@@ -690,13 +691,18 @@ func TestAStrangersPlaceIsFreeAgainOnceItIsAnswered(t *testing.T) {
 func TestAFloodOfStrangersDoesNotFloodTheLog(t *testing.T) {
 	log := &logsink.Buffer{}
 	s := listen(t, &tokens{}, log)
-	var second atomic.Int64
-	s.now = func() time.Time { return time.Unix(second.Load(), 0) }
+	if d := time.Since(s.now()); d < 0 || d > guard {
+		t.Fatalf("the refusals' clock is %v behind", d)
+	}
+	var ms atomic.Int64
+	s.now = func() time.Time { return time.UnixMilli(ms.Load()) }
 	go s.Serve(stranger(t))
-	for range 24 {
+	for range 23 {
 		ask(t, s.Path, `{}`)
 	}
-	second.Add(1)
+	ms.Store(999)
+	ask(t, s.Path, `{}`)
+	ms.Store(1000)
 	ask(t, s.Path, `{}`)
 	var suppressed []int
 	for _, r := range refusals(t, log.String()) {
@@ -704,6 +710,36 @@ func TestAFloodOfStrangersDoesNotFloodTheLog(t *testing.T) {
 	}
 	if want := []int{0, 0, 0, 0, 20}; !slices.Equal(suppressed, want) {
 		t.Fatalf("the refusals logged for 24 strangers and one a second later say %v were not, want %v", suppressed, want)
+	}
+}
+
+// Peers that byward cannot check for lack of descriptors use neither the strangers' log lines nor, once the
+// 4 places are taken, their answer: a stranger is still logged beside them.
+func TestAShortageOfDescriptorsHidesNoStranger(t *testing.T) {
+	log := &logsink.Buffer{}
+	s := listen(t, &tokens{}, log)
+	s.refusalWait = 2 * guard
+	s.now = func() time.Time { return time.Unix(0, 0) }
+	var short atomic.Bool
+	short.Store(true)
+	s.parentOf = func(int) (int, error) {
+		if short.Load() {
+			return 0, syscall.EMFILE
+		}
+		return 1, nil
+	}
+	go s.Serve(stranger(t))
+	for range 4 {
+		connect(t, s.Path)
+	}
+	if line := answerTo(t, connect(t, s.Path)); line != `{"error":"unavailable"}` {
+		t.Fatalf("a fifth peer that cannot be checked got %q, want the error unavailable", line)
+	}
+	short.Store(false)
+	wantRefused(t, connect(t, s.Path))
+	recs := logsink.Records[refusal](t, log.String())
+	if len(recs) != 5 || recs[4].Reason != "token_peer_refused" || recs[4].Suppressed != 0 || recs[0].Error != "too many open files" {
+		t.Fatalf("log %s, want 4 records of the shortage, saying why, and then the stranger's", log.String())
 	}
 }
 
@@ -719,20 +755,28 @@ func failingAccepts(s *Socket, fail func(call int) bool) {
 	}
 }
 
-// An accept that fails while the socket is open does not end it: a later request gets its token. The log has
-// one warning for failures in a row, and another once they start again (#1289).
+// An accept that fails while the socket is open does not end it: a later request gets its token. It is
+// logged once a minute, also when accepts fail and work by turns, with how many were not (#1289).
 func TestAFailedAcceptDoesNotEndTheSocket(t *testing.T) {
 	log := &logsink.Buffer{}
 	s := listen(t, &tokens{}, log)
-	failingAccepts(s, func(call int) bool { return call <= 3 || call == 5 })
+	var minute int64
+	s.now = func() time.Time { return time.Unix(60*minute, 0) }
+	failingAccepts(s, func(call int) bool {
+		if call == 6 {
+			minute++
+		}
+		return call <= 3 || call == 5 || call == 6
+	})
 	go s.Serve(self(t))
 	for _, want := range []string{"tok-1", "tok-2"} {
 		if tok, _, code := answerOf(t, ask(t, s.Path, `{}`)); tok != want {
 			t.Fatalf("token %q, error %q; want %s", tok, code, want)
 		}
 	}
-	if n := strings.Count(log.String(), "accepting a connection failed"); n != 2 || !strings.Contains(log.String(), "too many open files") {
-		t.Fatalf("log %s: %d warnings, want 2 for the two runs of failures, saying why", log.String(), n)
+	recs := logsink.Records[refusal](t, log.String())
+	if len(recs) != 2 || recs[0].Suppressed != 0 || recs[1].Suppressed != 3 || !strings.Contains(recs[0].Error, "too many open files") {
+		t.Fatalf("log %s, want a warning for the first failure, saying why, and one a minute later for 3 more", log.String())
 	}
 }
 
@@ -740,7 +784,7 @@ func TestAFailedAcceptDoesNotEndTheSocket(t *testing.T) {
 // once byward has descriptors (ADR-0029 §1).
 func TestTheWaitsAfterFailedAcceptsDoubleUpToASecond(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := &Socket{log: slog.New(slog.DiscardHandler), closed: make(chan struct{})}
+		s := &Socket{log: slog.New(slog.DiscardHandler), now: time.Now, closed: make(chan struct{})}
 		var waits []time.Duration
 		last := time.Now()
 		s.accept = func() (*net.UnixConn, error) {
@@ -750,7 +794,7 @@ func TestTheWaitsAfterFailedAcceptsDoubleUpToASecond(t *testing.T) {
 			}
 			return nil, syscall.EMFILE
 		}
-		s.next()
+		s.Serve(nil)
 		if want := []time.Duration{0, 5, 10, 20, 40, 80, 160, 320, 640, 1000, 1000}; !slices.Equal(waits, want) {
 			t.Fatalf("waited %d ms, want %d", waits, want)
 		}
@@ -809,7 +853,7 @@ func TestClosingTheSocketEndsAWaitingServe(t *testing.T) {
 	})
 }
 
-// A connection admitted before the upstream process ended gets no token once it has, whenever it asks.
+// A connection admitted before the upstream process ended gets no token if it asks only then.
 func TestAConnectionThatAsksAfterTheCloseGetsNoToken(t *testing.T) {
 	k := &tokens{}
 	s := listen(t, k, io.Discard)

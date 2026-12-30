@@ -43,10 +43,10 @@ code that calls a socket (#181).
    - 2026-12-30 (#1326): it answers up to 16 connections at once, and the next one waits. It served one at a
      time, so one that sent nothing kept the next one waiting for up to 40 s. The peers are still checked one by one
      (§4), which waits for nothing they send. A refused peer takes no such place: up to 4 of them at once are given
-     1 s to send a request, and any more are refused without it. At most 4 refusals a second are logged; the next
-     line says how many were not (`suppressed`).
+     1 s to send a request, and any more are refused without it. At most 4 refusals a second are logged, and as many
+     `unavailable` answers (#1289, below); the next line of the kind says how many were not (`suppressed`).
    - 2026-12-30 (#1289): an accept that fails while the socket is open, as when byward is out of file
-     descriptors, no longer ends it. byward warns once and accepts again, after 5 ms and then twice as long
+     descriptors, no longer ends it. byward warns, at most once a minute, and accepts again, after 5 ms and then twice as long
      each time, up to 1 s. When the accept works but the check of the peer (§4) finds no descriptor
      (`EMFILE`, `ENFILE`), the peer gets `unavailable` and no token, and the log says why; every other failed
      check refuses.

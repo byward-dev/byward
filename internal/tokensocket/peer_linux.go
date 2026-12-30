@@ -26,10 +26,7 @@ func readPeerCred(fd int) (peerCred, error) {
 		return peerCred{}, fmt.Errorf("SO_PEERCRED: %w", err)
 	}
 	pidfd, err := pinPeer(func() (int, error) { return unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_PEERPIDFD) })
-	if err != nil {
-		return peerCred{}, err
-	}
-	return peerCred{pid: int(u.Pid), uid: int(u.Uid), pidfd: pidfd}, nil
+	return peerCred{pid: int(u.Pid), uid: int(u.Uid), pidfd: pidfd}, err // with an error too: the log names the process
 }
 
 // pinPeer gets the peer's pidfd. Only a kernel without SO_PEERPIDFD (before 6.5: ENOPROTOOPT) goes
