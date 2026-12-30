@@ -97,5 +97,4 @@ measure of recall.
 | Date | Commit | Level | Report |
 |---|---|---|---|
 | 2026-12-27 | 2530afd9 | Before this method: area reviewers, then an independent verifier | Findings filed as public issues that cite the run (#268) |
-
-The full run on the v0.10 freeze commit is #1227.
+| 2026-12-30 | 9ebd9461 | Full, on the v0.10 freeze commit (#1227) | [Self-review of v0.10](../security/self-review-v0.10.md) |
