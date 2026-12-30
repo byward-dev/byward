@@ -13,6 +13,12 @@ ID-JAG; byward still runs its own checks and the access gate at every redemption
   than Entra), with `BYWARD_OIDC_SUBJECT_CLAIM` left at `sub`. byward refuses to start with
   `BYWARD_ID_JAG` on and Entra, or with another subject claim: the ID-JAG's `sub` must name the
   user exactly as a sign-in does (ADR-0034 §8).
+- **An ID-JAG issuer that belongs to your organization only.** byward trusts every ID-JAG the issuer
+  signs for it. If the issuer also serves other organizations, their users can get in too, unless the
+  [access gate](access-gate.md) stops them, and two of them with the same `sub` are one user to byward.
+  byward refuses an ID-JAG with a `tenant` claim, which the ID-JAG draft requires of such an issuer.
+  **It cannot detect a shared issuer that sends no `tenant`**: check this at the IdP. With Descope the
+  issuer is the project, for all its tenants: use a project whose tenants are all yours.
 - **The IdP's `sub` for a user must be the same for every client**, a public subject identifier,
   not a pairwise one. With pairwise `sub`s, the agent's client at the IdP and byward's own app see
   different `sub`s for one user: the ID-JAG's user is then a different user to byward, with no
@@ -68,7 +74,8 @@ it. Doctor also warns for each resource that refuses ID-JAGs (below).
 
 - The ID-JAG: `typ` `oauth-id-jag+jwt`, the signature by the ID-JAG issuer's keys, `iss` that
   issuer, `aud` byward's issuer only, `exp` at most an hour ahead, no `iat` in the future, `jti`,
-  `sub` and `client_id` present, no `cnf` (byward cannot verify a sender binding), `scope` a string.
+  `sub` and `client_id` present, no `cnf` (byward cannot verify a sender binding), no `tenant` (it cannot
+  tell an issuer's organizations apart), `scope` a string.
 - The client: it authenticates with its own secret or key, and its ID is the ID-JAG's `client_id`.
 - Each ID-JAG is redeemed once, by its issuer and `jti`, until it expires.
 - The access gate and the client denylist, as at a sign-in.
@@ -83,6 +90,9 @@ new ID-JAG when the token expires. The `token_issued` audit record has `grant_or
 | The access gate refuses the user, or the resource needs a sign-in (below) | `access_denied` |
 | The ID-JAG names two resources | `invalid_grant` |
 | The ID-JAG issuer's keys cannot be fetched | 503 with `Retry-After` |
+
+For a failed check on the ID-JAG, the audit record is `token_rejected` with `reason` `invalid_grant`. The
+log line `an ID-JAG was refused` says which check failed, with the same `request_id`.
 
 ## Resources that refuse ID-JAGs
 

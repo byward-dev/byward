@@ -28,8 +28,8 @@ func (p *Provider) IDJAGIssuer() string {
 
 // VerifyIDJAG checks an ID-JAG (ADR-0034 §1-§3): typ, signature with the keys of the ID-JAG
 // issuer's discovery document, iss, aud exactly audience (the broker's issuer), exp at most
-// idp.IDJAGMaxAhead ahead, iat (if present) not in the future, jti, sub and client_id present, no cnf or
-// authorization_details. It maps the claims to the user as an ID token's are (§5) and returns the
+// idp.IDJAGMaxAhead ahead, iat (if present) not in the future, jti, sub and client_id present, no cnf,
+// tenant or authorization_details. It maps the claims to the user as an ID token's are (§5) and returns the
 // rest for the broker to judge. An error is an *idp.Error: Unavailable when the keys cannot be
 // fetched for now, else Fatal.
 func (p *Provider) VerifyIDJAG(ctx context.Context, raw, audience string) (idp.Identity, idp.IDJAG, error) {
@@ -78,6 +78,10 @@ func idjagOf(c map[string]any, issuer, audience string, now time.Time) (idp.IDJA
 	case c["cnf"] != nil:
 		// A sender-constrained ID-JAG: byward has no DPoP or mTLS binding to verify it with (D8).
 		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has cnf, a binding this proxy cannot verify")
+	case c["tenant"] != nil:
+		// A multi-tenant issuer's: sub is unique only within the tenant, and byward trusts no tenant (D3).
+		// aud_tenant names a tenant of the authorization server's, not the issuer's, and is ignored.
+		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has a tenant claim, which this proxy cannot check: the issuer must belong to one organization")
 	case c["scope"] != nil && !scopeIsString:
 		return idp.IDJAG{}, errors.New("oidc: the ID-JAG's scope is not a space-separated string")
 	case c["authorization_details"] != nil:
