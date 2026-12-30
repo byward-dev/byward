@@ -1644,3 +1644,16 @@ func TestACallInASharedSessionCarriesItsOwnQueryAndAddress(t *testing.T) {
 	}
 	l.Unlock()
 }
+
+// A "#" in a call's query, which an HTTP/2 client can send, does not cut the query a 2026-07-28 upstream gets, as it
+// does not at a direct resource (#1321).
+func TestACallKeepsItsQueryPastANumberSign(t *testing.T) {
+	a := &fakeUpstream{name: "a", tools: []string{"x"}}
+	g, _ := newGateway(t, time.Now, a, &fakeUpstream{name: "b", tools: []string{"y"}})
+	postAs(g, "user", "u1", "tools/call", `"name":"a_x"`, time.Time{}, func(r *http.Request) { r.URL.RawQuery = "a=1#b&c=2" })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if got := a.got[len(a.got)-1].URL; got.RawQuery != "a=1#b&c=2" || got.Fragment != "" {
+		t.Errorf("the upstream got the query %q and the fragment %q, want the query whole", got.RawQuery, got.Fragment)
+	}
+}

@@ -119,6 +119,7 @@ func (c conn) request(req request, method string, params map[string]json.RawMess
 	if err != nil {
 		return nil, err
 	}
+	sub.URL.RawQuery, sub.URL.Fragment, sub.URL.RawFragment = req.r.URL.RawQuery, "", "" // a "#" in the query, which HTTP/2 lets through, began a fragment
 	sub.Host, sub.RemoteAddr = req.r.Host, req.r.RemoteAddr
 	sub.Header.Set("Content-Type", "application/json")
 	sub.Header.Set("Accept", "application/json, text/event-stream")
