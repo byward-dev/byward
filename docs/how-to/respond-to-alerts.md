@@ -141,7 +141,7 @@ An OIDC IdP may move its keys or endpoints, so byward reads its discovery docume
 and once an hour while in use:
 
 - **`reading the IdP's discovery document again failed`** means that byward keeps the old document, because the new one
-  can't be read, names another issuer or lacks an endpoint. Alert on a single line within an hour: it repeats
+  can't be read, names another issuer or lacks a valid endpoint. Alert on a single line within an hour: it repeats
   at most once a minute, and only while requests need the document. Don't leave it standing: a key the IdP
   withdraws can stay trusted meanwhile.
 - **`the IdP's discovery document changed`** names what changed. If nobody announced it, ask the IdP's

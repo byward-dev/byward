@@ -186,8 +186,8 @@ ID-JAG issuer of its own (ADR-0034 §2):
    URL. A refused or unreadable one leaves the old one in use, for any time: byward goes on
    loading the keys from the URL it names. A warning says so at each failed read. So while no new
    document is taken and the old URL still serves a key the IdP withdrew, that key is accepted, with no limit
-   of a day: each load succeeds. Once one is taken, the key is refused at the next load, which point 1 makes
-   due. A limit there would end every sign-in when only the document fails.
+   of a day: each load succeeds. A limit there would end every sign-in when only the document fails.
+   Once a new document is taken, the key is refused at the next load, which point 1 makes due.
 5. **byward sends its client credential to a token endpoint that changed while it runs,** and with it
    authorization codes, users' refresh tokens and, for a token exchange, their IdP access tokens. Before, that
    took a restart. Accepted: the document comes from the issuer over `https`, as at start, and

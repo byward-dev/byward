@@ -328,6 +328,7 @@ type slowIdP struct {
 
 	mu    sync.Mutex
 	reads int // of the document
+	loads int // of the keys
 }
 
 const slowIssuer = "https://idp.example"
@@ -349,9 +350,18 @@ func (s *slowIdP) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, r.Context().Err()
 	}
 	if !strings.HasSuffix(r.URL.Path, "/openid-configuration") {
+		s.mu.Lock()
+		s.loads++
+		s.mu.Unlock()
 		return jsonResponse(r, cmp.Or(s.sets[r.URL.Path], `{"keys":[]}`)), nil
 	}
 	return jsonResponse(r, `{"issuer":"`+slowIssuer+`","authorization_endpoint":"`+slowIssuer+`/a","token_endpoint":"`+slowIssuer+`/t","jwks_uri":"`+slowIssuer+cmp.Or(s.jwksPath, "/keys")+`"}`), nil
+}
+
+func (s *slowIdP) keyLoads() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loads
 }
 
 func (s *slowIdP) documentReads() int {
@@ -526,6 +536,35 @@ func TestAMoveMissedByTheHourlyLoadIsFollowedOnceTheDocumentIsTaken(t *testing.T
 		}
 		if err := key("new"); err != nil {
 			t.Errorf("the new key: %v", err)
+		}
+	})
+}
+
+// An unchanged document read again on its own, after a failed read, brings no load of the keys.
+func TestAnUnchangedDocumentLeavesTheKeysAsTheyAre(t *testing.T) {
+	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
+		s.sets = map[string]string{"/keys": setOf(t, "k")}
+		key := func() {
+			t.Helper()
+			if _, err := p.doc.keys.Key(t.Context(), "k"); err != nil {
+				t.Errorf("the key: %v", err)
+			}
+			synctest.Wait()
+		}
+		key()
+		s.document = time.Hour
+		time.Sleep(time.Hour)
+		waited(t, t.Context(), p) // the document's one try fails
+		key()                     // so the hourly load does without it
+		s.document = 0
+		time.Sleep(time.Minute)
+		waited(t, t.Context(), p)
+		synctest.Wait()
+		key()
+		time.Sleep(time.Minute)
+		key()
+		if r, l := s.documentReads(), s.keyLoads(); r != 3 || l != 2 {
+			t.Errorf("%d reads of the document and %d loads of the keys, want 3 and 2: the first and the hourly one", r, l)
 		}
 	})
 }

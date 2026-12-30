@@ -388,6 +388,23 @@ func TestAMovedSetIsReloadedAtItsNextUse(t *testing.T) {
 	})
 }
 
+// A set already due, whose reload has just failed, is no more due for a move: callers have had their wait.
+func TestAMoveAfterAFailedReloadBringsNoSecondWait(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		u.down, u.delay = true, 2*time.Second
+		time.Sleep(time.Hour)
+		for i, want := range []time.Duration{2 * time.Second, 0} {
+			start := time.Now()
+			if _, err := ks.Key(t.Context(), "a"); err != nil || time.Since(start) != want {
+				t.Errorf("caller %d: %v after %v, want the old key after %v", i+1, err, time.Since(start), want)
+			}
+			time.Sleep(time.Second)
+			ks.MovedTo("https://idp.example/moved")
+			time.Sleep(time.Minute)
+		}
+	})
+}
+
 // A load from the old URL that ends after the keys moved does not count as a load of the moved set.
 func TestALoadFromTheOldURLThatEndsAfterTheMoveLeavesTheSetDue(t *testing.T) {
 	const old, moved = "https://idp.example/keys", "https://idp.example/moved"

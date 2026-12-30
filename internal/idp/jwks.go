@@ -37,8 +37,8 @@ var ErrKeysUnavailable = errors.New("idp: JWKS unavailable")
 // not fetched again within MinJWKSRefresh.
 var ErrUnknownKey = errors.New("idp: unknown key id")
 
-// KeySet caches a JWKS. It is loaded again for an unknown kid and once it is JWKSReloadAge old, at
-// most once per MinJWKSRefresh for both together; the last good set stays in use when a reload fails,
+// KeySet caches a JWKS. It is loaded again for an unknown kid, once it is JWKSReloadAge old and once it
+// moved (MovedTo), at most once per MinJWKSRefresh for all together; the last good set stays in use when a reload fails,
 // until it is MaxJWKSAge old. The refetch runs once at a time in the background, detached from any
 // caller's context, so a caller that goes away neither cancels it nor uses up the interval; lookups
 // of a cached key wait for it only as awaitReload says.
@@ -70,8 +70,8 @@ func NewKeySet(f *Fetcher, url string, now func() time.Time) *KeySet {
 }
 
 // NewLocatedKeySet caches the JWKS at the URL locate gives, which each load asks for first: an OIDC
-// IdP's discovery document names it and may move it (#1337). locate bounds its own time, which comes
-// on top of the Fetcher's budget, and is called by one load at a time.
+// IdP's discovery document names it and may move it (#1337). locate has to end by itself, as its time
+// comes on top of the Fetcher's budget and its context has no deadline. One load at a time calls it.
 func NewLocatedKeySet(f *Fetcher, locate func(context.Context) string, now func() time.Time) *KeySet {
 	return &KeySet{fetch: f, locate: locate, now: now}
 }
