@@ -67,6 +67,9 @@ func TestEachFuzzRuleFailsTheColumnThatBreaksIt(t *testing.T) {
 		{"a host that is not UTF-8 has no written form", Column{Judge: passes("\xb6")}, bare, nil, "\xb6", ""},
 		{"a host Split refuses has no written form", Column{Judge: passes("[a")}, bare, nil, "[a", ""},
 		{"a host with white space at an end has no written form", Column{Judge: passes(" ::1")}, bare, nil, " ::1", ""},
+		{"a list of hosts has no written form", Column{Judge: passes(",::")}, bare, nil, ",::", ""},
+		{"a list check passes a list that holds an unlisted host", Column{Lists: true, Judge: passes("mcp.example.com,evil.example")}, bare, []string{"mcp.example.com"}, "mcp.example.com,evil.example",
+			`c passes "mcp.example.com,evil.example", which testdata/hostdecisions.allowed lists in no letter case (a widening)`},
 		{"an IPv6 address without brackets in a URL has no written form", Column{Judge: passes("https://::1/x")}, inURL, nil, "::1", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

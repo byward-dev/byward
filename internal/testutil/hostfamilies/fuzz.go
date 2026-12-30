@@ -97,14 +97,14 @@ func (z fuzzer) writtenForm(at [2]string, h string) (string, bool) {
 }
 
 // hasWrittenForm reports whether h, split into host, has a form browsers write to compare: it is
-// ASCII, with no white space at either end (a list parser trims it, so the form would not be h's),
-// and, in a URL, an IPv6 address is in brackets (without them it is no host a browser reads). A
-// non-ASCII h has none: Serialize lower-cases with strings.ToLower and maps nothing as UTS 46 does,
-// so its form is no browser's (it folds İ to i where a browser writes i and U+0307, and leaves
-// bücher.example as it is where a browser writes xn--bcher-kva.example), and a byte that is not
-// UTF-8 becomes U+FFFD.
+// ASCII, with no white space at either end (a list parser trims it, so the form would not be h's) and
+// no comma (a list setting reads several hosts there, and the form is of one), and, in a URL, an IPv6
+// address is in brackets (without them it is no host a browser reads). A non-ASCII h has none:
+// Serialize lower-cases with strings.ToLower and maps nothing as UTS 46 does, so its form is no
+// browser's (it folds İ to i where a browser writes i and U+0307, and leaves bücher.example as it is
+// where a browser writes xn--bcher-kva.example), and a byte that is not UTF-8 becomes U+FFFD.
 func hasWrittenForm(h, host string, inURL bool) bool {
-	return isASCII(h) && strings.TrimSpace(h) == h && (!inURL || strings.HasPrefix(h, "[") || !strings.Contains(host, ":"))
+	return isASCII(h) && strings.TrimSpace(h) == h && !strings.Contains(h, ",") && (!inURL || strings.HasPrefix(h, "[") || !strings.Contains(host, ":"))
 }
 
 // isASCII reports whether s holds only ASCII bytes.
