@@ -32,6 +32,7 @@ func TestAStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 	}{
 		"a GET":                                {method: http.MethodGet, ends: true},
 		"a quiet GET":                          {method: http.MethodGet, quiet: true, ends: true},
+		"a GET with a call's body":             {method: http.MethodGet, body: toolsCall, ends: true},
 		"a listen":                             {method: http.MethodPost, body: listen, header: "subscriptions/listen", ends: true},
 		"a listen without its header":          {method: http.MethodPost, body: listen, ends: true},
 		"a listen under another call's header": {method: http.MethodPost, body: listen, header: "tools/call", ends: true},
@@ -44,6 +45,8 @@ func TestAStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 		"a call":                               {method: http.MethodPost, body: toolsCall, header: "tools/call"},
 		"a long call":                          {method: http.MethodPost, body: overCapture, header: "tools/call", good: true},
 		"a long call whose token is revoked":   {method: http.MethodPost, body: overCapture, header: "tools/call", ends: true},
+		"a call padded past the capture":       {method: http.MethodPost, body: padded, header: "tools/call", ends: true},
+		"a call as long as the capture":        {method: http.MethodPost, body: toolsCall + strings.Repeat(" ", captureLimit-len(toolsCall)), header: "tools/call"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			up := fakeupstream.New()

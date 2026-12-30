@@ -362,8 +362,9 @@ revoked. A gateway resource's streams already ended (ADR-0036).
    token (`Identity.RefusedFrom`: its expiry and the leeway, or an app-only token's age bound), so a
    client that connects again gets a 401 and refreshes.
 4. **A call in flight finishes.** Cutting it off would lose a result the upstream has already acted on.
-   The relay takes a request for a call only when it has read its whole body as one. Any other, such as one
-   over 64 KiB, may be a listen to a more lenient upstream, so a revocation ends its answer too.
+   At a direct resource, the relay takes a request for a call only when it has read its whole body as one.
+   Any other, such as one over 64 KiB, may be a listen to a more lenient upstream, so a revocation ends its
+   answer too.
 
 **Considered.** Ending direct streams at expiry: rejected for the reason in 2. Ending them unless the
 sign-in was renewed since: left to #1331, as a replica must first learn of a renewal at another.

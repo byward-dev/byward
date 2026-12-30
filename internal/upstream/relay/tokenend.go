@@ -56,9 +56,10 @@ func endWithToken(res *http.Response, end *resource.TokenEnd) {
 
 // longLived reports whether r's answer may be a stream held open for as long as the client listens: a
 // GET's, or a subscriptions/listen's, by the header that mirrors its method or by its body. It fails closed:
-// only a whole body that mcpmessage.Parse accepts and that names another method is a call. Any other, one
-// longer than the capture among them, may be a listen to an upstream that reads it more leniently than
-// byward, so a revocation ends its answer too. The server's admit, the first copy, needs only the header.
+// only a body within the capture that mcpmessage.Parse accepts and that names another method is a call. Any
+// other may be a listen to an upstream that reads it more leniently than byward, so a revocation ends its
+// answer too. The body is what was sent on when the answer began, not waited for to its end: an upstream can
+// answer a call on its last byte. The server's admit, the first copy, needs only the header.
 func longLived(r *http.Request) bool {
 	if r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == mcpmessage.MethodListen {
 		return true
