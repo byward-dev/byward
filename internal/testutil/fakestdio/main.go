@@ -103,6 +103,17 @@ func main() {
 		if v, ok := strings.CutPrefix(a, "-readn="); ok {
 			readN(v)
 		}
+		if v, ok := strings.CutPrefix(a, "-joingroup="); ok { // leaves the group byward started it in for v
+			pgid, err := strconv.Atoi(v)
+			if err == nil {
+				err = syscall.Setpgid(0, pgid)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "joingroup: "+err.Error())
+				os.Exit(1)
+			}
+			continue
+		}
 		if v, ok := strings.CutPrefix(a, "-version="); ok {
 			version = v
 			continue
