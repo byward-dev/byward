@@ -42,7 +42,7 @@ Anyone with a Google account can sign in to Google, so an empty access gate refu
 `BYWARD_GATE_ALLOW_EMPTY=true`). Choose one:
 
 - **A company on Google Workspace: `BYWARD_GATE_HOSTED_DOMAINS`**, its Workspace domains (the `hd` claim).
-  With one domain, Google also shows only that Workspace's accounts. A user outside them gets "You don't
+  With one domain in this setting, Google also shows only that Workspace's accounts. A user outside them gets "You don't
   have access to this server." and the audit records `access_denied` with `reason` `hosted_domain`.
 - **Gmail accounts: `BYWARD_GATE_EMAIL_DOMAINS=gmail.com`**, which admits everyone with a Gmail address. A
   user outside it is refused with `reason` `email_domain`.
@@ -59,9 +59,13 @@ at the company's domain, and it stays verified when its owner leaves the company
   ([verify the ID token](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token))
 
 byward warns at every start, and `byward check` and `byward doctor` report it, when the list has a domain other
-than `gmail.com` and no hosted domains are set. It still starts. When both lists are set, a user must pass
-both, so one gate can't admit a Workspace's users and Gmail users. A company without Google Workspace has
-no `hd` to check: use an identity provider the company controls.
+than `gmail.com` and no hosted domains are set. It still starts. It warns with `BYWARD_IDP=oidc` and Google's
+issuer too, where hosted domains can't be set: [switch to `google`](upgrade.md#from-byward_idpoidc-with-googles-issuer).
+
+- **Both lists set:** a user must pass both, so one gate can't admit a Workspace's users and Gmail users.
+- **No Google Workspace:** there is no `hd` to check. Use an identity provider the company controls.
+- **An Internal app** (step 1) is limited to your organisation by Google already. Set the hosted domains all the
+  same: byward can't see that setting, and the gate then holds if it changes.
 
 Google has no roles or groups claims for this; use the domain gates.
 

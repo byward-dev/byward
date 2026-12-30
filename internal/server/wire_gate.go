@@ -57,17 +57,24 @@ func gateResources(cfg *config.Config) []gate.Resource {
 // personal Google Account can have a verified address at any domain, and Google is authoritative only
 // for gmail.com and for accounts with an hd claim, so its ID token guide says to check hd instead
 // (developers.google.com/identity/openid-connect/openid-connect, "An ID token's payload", 2026-12-30).
+// Google is the google preset, or plain oidc with Google's issuer, which has no hosted domains to set:
+// its fix is the preset. The issuer is compared as given, since discovery refuses any other spelling.
 // The proxy's list is named alone when it is at fault: hosted domains beside it cover every resource.
 func googleEmailWarnings(cfg *config.Config) []Warning {
-	if len(cfg.GateHostedDomains) > 0 {
+	plain := cfg.IdP == "oidc" && cfg.OIDCIssuer == config.OIDCDefaultIssuers["google"]
+	if cfg.IdP != "google" && !plain || len(cfg.GateHostedDomains) > 0 {
 		return nil
 	}
 	company := func(domains []string) bool {
 		return slices.ContainsFunc(domains, func(d string) bool { return !strings.EqualFold(d, "gmail.com") })
 	}
 	warning := func(v *config.Values) Warning {
+		fix := "set " + v.Named("gate-hosted-domains") + " to the company's Google Workspace domain (docs/how-to/google.md)"
+		if plain {
+			fix = "register the redirect URI " + config.RedirectURL(cfg.PublicURL, "google") + " at Google, then switch to " + cfg.Values.Named("idp") + "=google and " + fix
+		}
 		return Warning{Message: "an email domain does not limit Google sign-in to a company's Workspace accounts: a personal Google Account can have a verified address there",
-			Setting: v.Named("gate-email-domains"), Fix: "set " + v.Named("gate-hosted-domains") + " to the company's Google Workspace domain (docs/how-to/google.md)"}
+			Setting: v.Named("gate-email-domains"), Fix: fix}
 	}
 	var w []Warning
 	for i := range cfg.Resources {

@@ -207,9 +207,7 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	for i := range cfg.Resources {
 		p.warnings = append(p.warnings, resourceWarnings(cfg, &cfg.Resources[i], p.idp.gateIdP == gate.Entra)...)
 	}
-	if p.idp.gateIdP == gate.Google {
-		p.warnings = append(p.warnings, googleEmailWarnings(cfg)...)
-	}
+	p.warnings = append(p.warnings, googleEmailWarnings(cfg)...)
 	if cfg.AppTokens == "entra" {
 		if p.idp.appTokens == nil {
 			return nil, fmt.Errorf("%s=entra needs %s=entra", cfg.Values.NameAsGiven("app-tokens"), cfg.Values.NameAsGiven("idp")) // defensive: config refuses it first

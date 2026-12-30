@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -18,56 +17,67 @@ import (
 const googleEmailWarning = "an email domain does not limit Google sign-in to a company's Workspace accounts: a personal Google Account can have a verified address there"
 
 // With Google, a list of email domains that is not limited by hosted domains is warned of once, by the
-// setting or the resource's key at fault, unless it holds only gmail.com (#1297).
+// setting or the resource's key at fault, unless it holds only gmail.com (#1297). Plain oidc with
+// Google's issuer cannot set hosted domains, so its fix is the google preset.
 func TestGoogleEmailDomainsAloneAreWarnedOf(t *testing.T) {
 	const (
-		flat     = "BYWARD_GATE_EMAIL_DOMAINS"
-		email    = "BYWARD_GATE_EMAIL_DOMAINS=corp.example"
-		hosted   = "BYWARD_GATE_HOSTED_DOMAINS=corp.example"
-		resource = "BYWARD_RESOURCES_FILE: resource a: gate-email-domains"
+		google    = "https://accounts.google.com"
+		email     = "BYWARD_GATE_EMAIL_DOMAINS=corp.example"
+		hosted    = "BYWARD_GATE_HOSTED_DOMAINS=corp.example"
+		emailKey  = `"gate-email-domains":["corp.example"]`
+		hostedKey = `"gate-hosted-domains":["corp.example"]`
+		to        = " to the company's Google Workspace domain (docs/how-to/google.md)"
+		preset    = "register the redirect URI https://mcp.example.com/callback/google at Google, then switch to BYWARD_IDP=google and "
 	)
+	flat := Warning{googleEmailWarning, "BYWARD_GATE_EMAIL_DOMAINS", "set BYWARD_GATE_HOSTED_DOMAINS" + to}
+	flatPlain := Warning{googleEmailWarning, flat.Setting, preset + flat.Fix}
+	resource := func(name, before string) Warning {
+		return Warning{googleEmailWarning, "BYWARD_RESOURCES_FILE: resource " + name + ": gate-email-domains",
+			before + "set BYWARD_RESOURCES_FILE: resource " + name + ": gate-hosted-domains" + to}
+	}
 	for name, tc := range map[string]struct {
-		idp       string
-		env       []string
-		resources []string // each resource's gate keys, a, b, …; nil for the flat settings
-		want      []string // the settings warned of
+		idp, issuer string
+		env         []string
+		resources   []string // each resource's gate keys, a, b, …; nil for the flat settings
+		want        []Warning
 	}{
-		"a company domain":                                   {"google", []string{email}, nil, []string{flat}},
-		"a company domain beside gmail.com":                  {"google", []string{"BYWARD_GATE_EMAIL_DOMAINS=gmail.com,corp.example"}, nil, []string{flat}},
-		"gmail.com, in any case":                             {"google", []string{"BYWARD_GATE_EMAIL_DOMAINS=GMail.com"}, nil, nil},
-		"hosted domains beside it":                           {"google", []string{email, hosted}, nil, nil},
-		"hosted domains alone":                               {"google", []string{hosted}, nil, nil},
-		"no gate list":                                       {"google", nil, nil, nil},
-		"another IdP":                                        {"oidc", []string{email}, nil, nil},
-		"one resource's list":                                {"google", nil, []string{`"gate-email-domains":["corp.example"]`, `"gate-email-domains":["gmail.com"]`}, []string{resource}},
-		"a resource's list beside its hosted domains":        {"google", nil, []string{`"gate-email-domains":["corp.example"],"gate-hosted-domains":["corp.example"]`}, nil},
-		"a resource's list under the proxy's hosted domains": {"google", []string{hosted}, []string{`"gate-email-domains":["corp.example"]`}, nil},
-		"the proxy's list and a resource's":                  {"google", []string{email}, []string{`"gate-email-domains":["corp.example"]`}, []string{flat}},
-		"the proxy's list, one resource with hosted domains": {"google", []string{email}, []string{`"gate-hosted-domains":["corp.example"]`, `"scope":"b"`}, []string{flat}},
-		"the proxy's list, each with hosted domains":         {"google", []string{email}, []string{`"gate-hosted-domains":["corp.example"]`}, nil},
+		"a company domain":                                   {"google", google, []string{email}, nil, []Warning{flat}},
+		"a company domain beside gmail.com":                  {"google", google, []string{"BYWARD_GATE_EMAIL_DOMAINS=gmail.com,corp.example"}, nil, []Warning{flat}},
+		"gmail.com, in any case":                             {"google", google, []string{"BYWARD_GATE_EMAIL_DOMAINS=GMail.com"}, nil, nil},
+		"hosted domains beside it":                           {"google", google, []string{email, hosted}, nil, nil},
+		"hosted domains alone":                               {"google", google, []string{hosted}, nil, nil},
+		"no gate list":                                       {"google", google, nil, nil, nil},
+		"one resource's list":                                {"google", google, nil, []string{emailKey, `"gate-email-domains":["gmail.com"]`}, []Warning{resource("a", "")}},
+		"two resources' lists":                               {"google", google, nil, []string{emailKey, emailKey}, []Warning{resource("a", ""), resource("b", "")}},
+		"a resource's list beside its hosted domains":        {"google", google, nil, []string{emailKey + "," + hostedKey}, nil},
+		"a resource's list under the proxy's hosted domains": {"google", google, []string{hosted}, []string{emailKey}, nil},
+		"the proxy's list and a resource's":                  {"google", google, []string{email}, []string{emailKey}, []Warning{flat}},
+		"the proxy's list, two resources without a rule":     {"google", google, []string{email}, []string{`"scope":"a"`, `"scope":"b"`}, []Warning{flat}},
+		"the proxy's list, one resource with hosted domains": {"google", google, []string{email}, []string{hostedKey, `"scope":"b"`}, []Warning{flat}},
+		"the proxy's list, each with hosted domains":         {"google", google, []string{email}, []string{hostedKey}, nil},
+		"plain oidc at Google":                               {"oidc", google, []string{email}, nil, []Warning{flatPlain}},
+		"plain oidc at Google, gmail.com":                    {"oidc", google, []string{"BYWARD_GATE_EMAIL_DOMAINS=gmail.com"}, nil, nil},
+		"plain oidc at Google, a resource's list":            {"oidc", google, nil, []string{emailKey}, []Warning{resource("a", preset)}},
+		"plain oidc at another IdP":                          {"oidc", "https://idp.example.com", []string{email}, nil, nil},
+		"another preset":                                     {"keycloak", "https://idp.example.com/realms/r", []string{email}, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var cfg *config.Config
 			if tc.resources == nil {
-				cfg = loadOIDC(t, tc.idp, "https://idp.example.com", "byward", tc.env...)
+				cfg = loadOIDC(t, tc.idp, tc.issuer, "byward", tc.env...)
 			} else {
 				var rs []string
 				for i, keys := range tc.resources {
 					n := string(rune('a' + i))
 					rs = append(rs, `{"name":"`+n+`","path":"/`+n+`","upstream-url":"http://127.0.0.1:1/`+n+`",`+keys+`}`)
 				}
-				cfg = loadResourcesFile(t, oidcEnv(t, tc.idp, "https://idp.example.com", "byward", "s3cret", tc.env...), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[`+strings.Join(rs, ",")+`]}`, 0o600))
+				cfg = loadResourcesFile(t, oidcEnv(t, tc.idp, tc.issuer, "byward", "s3cret", tc.env...), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[`+strings.Join(rs, ",")+`]}`, 0o600))
 			}
-			warnings, err := checkOffline(cfg)
+			got, err := checkOffline(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var got []string
-			for _, w := range warnings {
-				if w.Message == googleEmailWarning {
-					got = append(got, w.Setting)
-				}
-			}
+			got = slices.DeleteFunc(got, func(w Warning) bool { return w.Message != googleEmailWarning })
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("warned of %q, want %q", got, tc.want)
 			}
@@ -88,11 +98,7 @@ func TestStartupAndDoctorWarnOfGoogleEmailDomains(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = srv.closeStore() })
 	logged := 0
-	for _, l := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-		var rec struct{ Level, Msg, Setting, Reason string }
-		if err := json.Unmarshal([]byte(l), &rec); err != nil {
-			t.Fatal(err)
-		}
+	for _, rec := range logsink.Records[struct{ Level, Msg, Setting, Reason string }](t, logs.String()) {
 		if rec.Msg == googleEmailWarning && rec.Level == "WARN" && rec.Setting == "BYWARD_GATE_EMAIL_DOMAINS" && rec.Reason == fix {
 			logged++
 		}
@@ -102,7 +108,7 @@ func TestStartupAndDoctorWarnOfGoogleEmailDomains(t *testing.T) {
 	}
 
 	nowhere := &http.Client{Transport: refuse{}}
-	rep, err := Doctor(context.Background(), load(), DoctorOptions{IdP: nowhere, Proxy: nowhere, Internal: nowhere})
+	rep, err := Doctor(context.Background(), load(), DoctorOptions{IdP: &http.Client{Transport: viaHandler{http.NotFoundHandler()}}, Proxy: nowhere, Internal: nowhere})
 	if err != nil {
 		t.Fatal(err)
 	}
