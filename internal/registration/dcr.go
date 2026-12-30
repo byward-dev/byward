@@ -233,7 +233,8 @@ func (c *dcrClient) RecordUse(ctx context.Context, now time.Time) error {
 	return c.clients.UseClient(ctx, c.id, now, now.Add(DCRLifetime), DCRRenewal)
 }
 
-// issuedClientID reports whether id has the form newClientID gives, and gave in every release, as token.HashRefreshToken checks a refresh token's. Any other was never registered, and one that is not
+// issuedClientID reports whether id has the form newClientID gives, and gave in every release;
+// token.HashRefreshToken checks a refresh token the same way. Any other was never registered, and one that is not
 // UTF-8 or holds a NUL makes PostgreSQL refuse the query, which reads as a store failure (#1321).
 func issuedClientID(id string) bool {
 	b, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(id, DCRIDPrefix))

@@ -317,8 +317,10 @@ func brokenClients() *memstore.Store {
 	return s
 }
 
-// storedID is a client ID of the form the registry issues.
-const storedID = DCRIDPrefix + "c3RvcmVkLWNsaWVudC0wMQ"
+// storedID is a client ID of the form every release has issued, v0.1.0 to v0.9.1 too: dcr- and 22 characters of
+// unpadded base64url, whose alphabet has - and _. A client registered with one still resolves after an upgrade, as
+// the tests that store one under it show.
+const storedID = "dcr--_0aZ9bY8cX7dW6eV5fU4g"
 
 // An ID the registry can't have issued is an unknown client, with nothing asked of the store: PostgreSQL refuses a
 // NUL or a byte that is not UTF-8, which would read as a store outage (#1321). A static or CIMD client's ID is one.
@@ -329,19 +331,6 @@ func TestAnIDTheRegistryNeverIssuedIsUnknownWithoutAStoreRead(t *testing.T) {
 		if _, err := r.Client(context.Background(), id); err != ErrUnknownClient {
 			t.Errorf("%q: %v, want the plain ErrUnknownClient without a store call", id, err)
 		}
-	}
-}
-
-// A client registered with any release still resolves after an upgrade: v0.1.0 to v0.9.1 all issued dcr- and 22
-// characters of unpadded base64url, as here, whose alphabet has - and _.
-func TestAClientIDOfAnEarlierReleaseStillResolves(t *testing.T) {
-	c, st := newClock(), memory.New()
-	rec := store.Client{ID: "dcr--_0aZ9bY8cX7dW6eV5fU4g", Metadata: []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"]}`), CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
-	if err := st.CreateClient(context.Background(), rec, 10); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := newDCR(st, c.Now, 0).Client(context.Background(), rec.ID); err != nil {
-		t.Fatal(err)
 	}
 }
 

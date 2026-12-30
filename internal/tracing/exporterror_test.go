@@ -17,6 +17,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/testutil/fakeenvproxy"
 	"github.com/byward-dev/byward/internal/testutil/rerun"
+	"github.com/byward-dev/byward/internal/testutil/silentport"
 )
 
 // A failed export is logged with the collector's scheme and host and what went wrong, never with the endpoint's path,
@@ -38,18 +39,14 @@ func TestAFailedTraceExportIsLoggedWithoutTheEndpointsPathOrTheAnswer(t *testing
 		p := fakeenvproxy.Start(t, 1, func(c net.Conn) { _, _ = io.WriteString(c, "HTTP/1.1 407 canary-proxy\r\nContent-Length: 0\r\n\r\n") })
 		return "http://" + p.Addr
 	}
-	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body) // so the server sees the client leave
-		<-r.Context().Done()
-	}))
-	t.Cleanup(silent.Close)
+	silent := "http://" + silentport.Addr(t)
 	forbidden, busy := answering(http.StatusForbidden), answering(http.StatusServiceUnavailable)
 	plain := strings.Replace(forbidden, "http://", "https://", 1)
 	const hidden = "the reason is not shown, since it can quote what the collector or an environment proxy answered"
 	for _, tc := range []struct{ name, protocol, endpoint, proxy, want string }{
 		{"the collector refuses", "http/protobuf", forbidden, "", "the trace export to " + forbidden + " failed: the answer was HTTP 403"},
 		{"the collector speaks plain HTTP", "http/protobuf", plain, "", "the trace export to " + plain + " failed: the endpoint is https, but the answer was plain HTTP"},
-		{"the collector never answers", "http/protobuf", silent.URL, "", "the trace export to " + silent.URL + " failed: it did not end in time"},
+		{"the collector never answers", "http/protobuf", silent, "", "the trace export to " + silent + " failed: it did not end in time"},
 		{"the collector is busy", "http/protobuf", busy, "", "the trace export failed: the answer was HTTP 429, 502, 503 or 504"},
 		{"a proxy refuses, over HTTP", "http/protobuf", "https://collector.example:4318", refusing(), "the trace export to https://collector.example:4318 failed: " + hidden},
 		{"a proxy refuses, over gRPC", "grpc", "https://collector.example:4317", refusing(), "the trace export failed: gRPC code Unavailable: failed to do connect handshake"},
@@ -88,13 +85,17 @@ func TestATracingErrorIsShownByItsCause(t *testing.T) {
 		"a closed connection":   {post(io.EOF), failed + "the connection was closed before an answer"},
 		"a cut answer":          {post(io.ErrUnexpectedEOF), failed + "the connection was closed before an answer"},
 		"a proxy's certificate": {post(&net.OpError{Op: "proxyconnect", Net: "tcp", Err: &tls.CertificateVerificationError{Err: x509.HostnameError{Host: "proxy.example", Certificate: &x509.Certificate{DNSNames: []string{"canary"}}}}}), failed + "the server's certificate is not valid for proxy.example"},
-		"a timeout":             {post(context.DeadlineExceeded), failed + "it did not end in time"},
-		"an end":                {post(context.Canceled), failed + "it did not end in time"},
-		"anything else":         {post(errors.New("canary")), failed + "the reason is not shown, since it can quote what the collector or an environment proxy answered"},
-		"gRPC, a refusal":       {errors.New("traces export: rpc error: code = PermissionDenied desc = canary"), "the trace export failed: gRPC code PermissionDenied"},
-		"gRPC, no such code":    {errors.New("traces export: rpc error: code = canary desc = x"), "the trace export failed: the reason is not shown, since it can quote what the collector or an environment proxy answered"},
-		"gRPC, no address":      {errors.New("traces export: rpc error: code = Unavailable desc = dial tcp canary: connection refused"), "the trace export failed: gRPC code Unavailable: connection refused"},
-		"gRPC, an address":      {errors.New("traces export: rpc error: code = Unavailable desc = dial tcp [fe80::1%canary]:4317: canary"), "the trace export failed: gRPC code Unavailable dialling [fe80::1]:4317"},
+		"a proxy's unparsable certificate": {post(&net.OpError{Op: "proxyconnect", Net: "tcp", Err: errors.New(`tls: failed to parse certificate from server: x509: cannot parse URI "canary"`)}),
+			failed + "proxyconnect tcp: tls: failed to parse certificate from server: x509: cannot parse URI … (not shown: it quotes what was received)"},
+		"a refusal that speaks of a partial success": {errors.New("traces export: failed to send to " + target + ": 400 Bad Request (body: OTLP partial success)"), failed + "the answer was HTTP 400"},
+		"the exporter's own time limit":              {post(errors.New("exporter export timeout")), failed + "it did not end in time"},
+		"a timeout":                                  {post(context.DeadlineExceeded), failed + "it did not end in time"},
+		"an end":                                     {post(context.Canceled), failed + "it did not end in time"},
+		"anything else":                              {post(errors.New("canary")), failed + "the reason is not shown, since it can quote what the collector or an environment proxy answered"},
+		"gRPC, a refusal":                            {errors.New("traces export: rpc error: code = PermissionDenied desc = canary"), "the trace export failed: gRPC code PermissionDenied"},
+		"gRPC, no such code":                         {errors.New("traces export: rpc error: code = canary desc = x"), "the trace export failed: the reason is not shown, since it can quote what the collector or an environment proxy answered"},
+		"gRPC, no address":                           {errors.New("traces export: rpc error: code = Unavailable desc = dial tcp canary: connection refused"), "the trace export failed: gRPC code Unavailable: connection refused"},
+		"gRPC, an address":                           {errors.New("traces export: rpc error: code = Unavailable desc = dial tcp [fe80::1%canary]:4317: canary"), "the trace export failed: gRPC code Unavailable dialling [fe80::1]:4317"},
 	} {
 		if got := shownError(tc.err); got != tc.want {
 			t.Errorf("%s: got %q, want %q", name, got, tc.want)

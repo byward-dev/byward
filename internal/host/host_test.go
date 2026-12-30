@@ -235,6 +235,7 @@ func TestOriginIsTheCanonicalHostWithoutTheSchemesOwnDefaultPortOnly(t *testing.
 		{"https", "app.example:80", "https://app.example:80"},
 		{"http", "plain.example:443", "http://plain.example:443"},
 		{"https", "app.example:0443", "https://app.example:0443"},
+		{"https", "app.example:8080:443", "https://app.example:8080:443"},
 	} {
 		if got := Origin(tc.scheme, tc.hostport); got != tc.want {
 			t.Errorf("Origin(%q, %q) = %q, want %q", tc.scheme, tc.hostport, got, tc.want)

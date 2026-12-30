@@ -48,7 +48,7 @@ func shownError(err error) string {
 	if !strings.HasPrefix(said, exportFailed) {
 		return said
 	}
-	if strings.Contains(said, "OTLP partial success") {
+	if strings.HasPrefix(said, exportFailed+"OTLP partial success") { // at the start, as httpAnswer
 		return "the collector rejected some spans of a trace export, or answered it with a warning"
 	}
 	to := ""

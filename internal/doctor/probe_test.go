@@ -417,7 +417,7 @@ func TestSelfProbeFollowsDiscoveryToTheAssertionKey(t *testing.T) {
 		"discovery refused":                    {proxy{jwksKey: "k1", misdirect: true}, "answered 421", "HOSTS_SETTING"},
 		"discovery too large":                  {proxy{jwksKey: "k1", hugeMetadata: true}, "larger than", "pass this path through unchanged"},
 		"the JWKS too large":                   {proxy{jwksKey: "k1", hugeJWKS: true}, "larger than", "pass this path through unchanged"},
-		"the JWKS connection broken":           {proxy{jwksKey: "k1", dropJWKS: true}, "cannot reach ", "start the proxy"},
+		"the JWKS connection broken":           {proxy{jwksKey: "k1", dropJWKS: true}, "/.well-known/jwks.json: ", "start the proxy"},
 		"jwks_uri only in RFC 8414's document": {proxy{jwksKey: "k1", noOpenIDJWKS: true}, "does not name the issuer", "pass this path through unchanged"},
 		"jwks_uri logs may not show, moved":    {proxy{jwksKey: "k1", jwksMoved: true}, "/jwks/moved)", "pass this path through unchanged"},
 		"jwks_uri at another address":          {proxy{jwksKey: "k1", jwksURI: "http://127.0.0.1:1/.well-known/jwks.json"}, "names the jwks_uri http://127.0.0.1:1/.well-known/jwks.json, which is not on http://127.0.0.1:", "pass this path through unchanged"},
