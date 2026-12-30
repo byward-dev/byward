@@ -3,13 +3,17 @@ package logging
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -201,12 +205,25 @@ func TestARealTransportsErrorNeverQuotesTheAnswer(t *testing.T) {
 // the names in it, which the server chose (#1304). Go's own verification runs over a real connection; macOS's,
 // which words some errors itself, is made here.
 func TestAnErrorAboutACertificateShowsNoneOfItsNames(t *testing.T) {
+	const hidden = "… (not shown: it quotes what was received)"
+	onMacOS := func(err error) error { return &tls.CertificateVerificationError{Err: err} }
 	cert := testcert.Issue(t, testcert.Options{Hosts: []string{"secret.example"}, Leaf: testcert.Valid(time.Now(), 1)})
 	pair, otherRoot := cert.Pair(t), x509.NewCertPool() // another root of the same name, which did not sign
 	otherRoot.AppendCertsFromPEM(testcert.Root(t))
-	dial := func(roots *x509.CertPool, host string) error {
+	san, err := asn1.Marshal([]asn1.RawValue{{Class: asn1.ClassContextSpecific, Tag: 6, Bytes: []byte("http://secret.example/%zz")}}) // a URI Go can't parse
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: san}}}
+	unparsable, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pair.PrivateKey.(crypto.Signer).Public(), pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := func(pair tls.Certificate, roots *x509.CertPool, host string) error {
 		srv := httptest.NewUnstartedServer(nil)
-		srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+		srv.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { // StartTLS parses one set here
+			return &tls.Config{Certificates: []tls.Certificate{pair}}, nil
+		}}
 		srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the refused handshake
 		srv.StartTLS()
 		defer srv.Close()
@@ -217,11 +234,16 @@ func TestAnErrorAboutACertificateShowsNoneOfItsNames(t *testing.T) {
 		err         error
 		names, want string // what of the certificate Go's error names, and what is shown
 	}{
-		"another host's": {dial(cert.Roots, "upstream.example"), "secret.example", "the server's certificate is not valid for upstream.example"},
-		"an unknown authority's": {dial(otherRoot, "secret.example"), "Test Root",
-			"tls: failed to verify certificate: x509: certificate signed by unknown authority (possibly because of … (not shown: it quotes what was received)"},
-		"expired, on macOS": {&tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Cert: pair.Leaf, Reason: x509.Expired, Detail: "“secret.example” certificate is expired"}}, "secret.example",
-			"tls: failed to verify certificate: x509: certificate has expired or is not yet valid: … (not shown: it quotes what was received)"},
+		"another host's": {dial(pair, cert.Roots, "upstream.example"), "secret.example", "the server's certificate is not valid for upstream.example"},
+		"an unknown authority's": {dial(pair, otherRoot, "secret.example"), "Test Root",
+			"tls: failed to verify certificate: x509: certificate signed by unknown authority (possibly because of " + hidden},
+		"unparsable": {dial(tls.Certificate{Certificate: [][]byte{unparsable}, PrivateKey: pair.PrivateKey}, cert.Roots, "secret.example"), "secret.example",
+			"tls: failed to parse certificate from server: x509: cannot parse URI " + hidden},
+		"expired, on macOS": {onMacOS(x509.CertificateInvalidError{Cert: pair.Leaf, Reason: x509.Expired, Detail: "“secret.example” certificate is expired"}), "secret.example",
+			"tls: failed to verify certificate: x509: certificate has expired or is not yet valid: " + hidden + " certificate is expired"},
+		"untrusted, on macOS, with a quotation mark in its name": {onMacOS(errors.New("x509: “a” secret.example” certificate is not trusted")), "secret.example",
+			"tls: failed to verify certificate: x509: " + hidden + " certificate is not trusted"},
+		"with a name that opens as macOS's do": {onMacOS(errors.New(`x509: “a” is "secret.example"`)), "secret.example", "tls: failed to verify certificate: x509: " + hidden},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tc.err == nil || !strings.Contains(tc.err.Error(), tc.names) {

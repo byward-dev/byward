@@ -118,19 +118,26 @@ const (
 
 // quotesAnswer are net/http's other wordings that quote what a server answered (#1304): its status
 // line, the length and transfer encoding it gives, and over HTTP/2 the reason it closes the connection
-// with; and the protocol a client asks to switch to. Their error types are internal to net/http.
+// with; crypto/tls's for a certificate it can't parse; and the protocol a client asks to switch to. None has an
+// exported error type.
 var quotesAnswer = []string{"malformed HTTP response ", "malformed HTTP status code ", "malformed HTTP version ",
 	"bad Content-Length ", "multiple Content-Length headers; got ", "unsupported transfer encoding: ", "too many transfer encodings: ",
 	"http2: server sent GOAWAY and closed the connection; ",
-	"client tried to switch to invalid protocol "}
+	"tls: failed to parse certificate from server: ", "client tried to switch to invalid protocol "}
 
-// unquoted is said, a text of Go's own packages, up to the first thing it quotes. “ is macOS's quotation mark,
-// around a certificate's name.
+// unquoted is said, a text of Go's own packages, up to the first thing it quotes. macOS puts a certificate's
+// name in “”, before what is wrong with it, so what follows the last ” is kept (the name could hold one too),
+// unless a " follows: Go's own quotes end in one.
 func unquoted(said string) string {
-	if i := strings.IndexAny(said, `"“`); i >= 0 {
-		return said[:i] + "… (not shown: it quotes what was received)"
+	i := strings.IndexAny(said, `"“`)
+	if i < 0 {
+		return said
 	}
-	return said
+	shown, quoted := said[:i]+"… (not shown: it quotes what was received)", said[i:]
+	if end := strings.LastIndex(quoted, "”"); end >= 0 && !strings.Contains(quoted[end:], `"`) {
+		shown += quoted[end+len("”"):]
+	}
+	return shown
 }
 
 // timedOut is a replaced error that was a timeout, so callers still class it as one.

@@ -390,7 +390,7 @@ What changed in each byward release, for the operators who run it. The format fo
     that is no date, are not named;
   - an answer Go can't read as HTTP by what is wrong with it: its status line, length, transfer encoding or
     trailer line, or the reason an HTTP/2 server closes the connection with, is not quoted;
-  - a certificate that is not valid for the host without the names it is valid for;
+  - a certificate it refuses by what is wrong with it, without the names in it;
   - what a server sends on an idle connection as `Go's standard library logged a warning`. It went to stderr,
     outside byward's log.
 
