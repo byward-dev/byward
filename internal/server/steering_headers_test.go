@@ -23,14 +23,19 @@ var steeringHeaders = map[string]string{
 	"ExampleCDN-Cache-Control": "max-age=600", // RFC 9213 §2.2's own example of a cache's own field: any name with that ending
 	"Edge-Control":             "max-age=600", "Cf-Edge-Cache": "cache,platform=wordpress",
 	"X-Accel-Expires": "600", "X-Accel-Redirect": "/internal/x", "X-Accel-Limit-Rate": "1", "X-Accel-Charset": "utf-7",
+	"X-Accel-Example": "x", "X-LIGHTTPD-Example": "x", "X-Reproxy-Example": "x", "X-LiteSpeed-Example": "x", // the whole family, not only the names in use
 	"X-Sendfile": "/srv/x", "X-Sendfile2": "/srv/x 0-1", "X-LIGHTTPD-send-file": "/srv/x", "X-LIGHTTPD-KBytes-per-second": "1",
 	"X-Reproxy-URL": "http://internal.example/x", "X-Reproxy-File": "/srv/x",
 	"X-LiteSpeed-Location": "/internal/x", "X-LiteSpeed-Purge": "*", "X-LiteSpeed-Tag": "t", "X-LiteSpeed-Vary": "cookie=x",
-	"Surrogate-Key": "t", "Cache-Tag": "t", "Edge-Cache-Tag": "t", "Netlify-Cache-Tag": "t", "Vercel-Cache-Tag": "t", "xkey": "t",
+	"Surrogate-Key": "t", "Cache-Tag": "t", "Edge-Cache-Tag": "t", "Netlify-Cache-Tag": "t", "Vercel-Cache-Tag": "t", "CDN-Tag": "t", "xkey": "t",
+	"Cache-Groups": `"g"`, "Cache-Group-Invalidation": `"g"`,
 	"Netlify-Cache-ID": "t", "Netlify-Vary": "query=x",
 	"X-Envoy-Immediate-Health-Check-Fail": "true", "X-Envoy-Ratelimited": "true", "X-Envoy-Upstream-Canary": "true",
 	"X-Envoy-Decorator-Operation": "x",
-	"Refresh":                     "0; url=https://elsewhere.example",
+	"Fly-Replay":                  "app=other", "Fly-Replay-Cache": "/*", "Fly-Replay-Cache-TTL-Secs": "600", "Fly-Replay-Cache-Allow-Bypass": "yes",
+	"Grip-Hold": "stream", "Grip-Channel": "c", "Grip-Link": "<https://elsewhere.example>; rel=next",
+	"Endpoint-Load-Metrics": "TEXT cpu_utilization=0.1", "Endpoint-Load-Metrics-JSON": `{"cpu_utilization":0.1}`, "Endpoint-Load-Metrics-Bin": "x",
+	"Refresh": "0; url=https://elsewhere.example",
 }
 
 // keptHeaders are response headers of an upstream that still reach the client: a streaming server needs
@@ -50,16 +55,17 @@ func wantNoSteering(t *testing.T, what string, h http.Header) {
 
 // An HTTP upstream cannot steer the proxy or cache in front of byward (#1305): none of steeringHeaders
 // reaches the client of a direct resource, in an answer, a failure or a stream, nor in a 1xx before it or
-// a trailer after it. The rest of the upstream's headers do.
+// a trailer after it. keptHeaders do. The 1xx and the trailer were clean before #1305 too: the relay lets
+// only two headers through on the one, and drops the other.
 func TestAnUpstreamCannotSteerAProxyInFrontOfByward(t *testing.T) {
 	const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
 	for _, tc := range []struct {
-		name, method, contentType string
-		status                    int
+		name, method, body, contentType string
+		status                          int
 	}{
-		{"an answer", http.MethodPost, "application/json", http.StatusOK},
-		{"a failure", http.MethodPost, "application/json", http.StatusInternalServerError},
-		{"a stream", http.MethodGet, "text/event-stream", http.StatusOK},
+		{"an answer", http.MethodPost, ping, "application/json", http.StatusOK},
+		{"a failure", http.MethodPost, ping, "application/json", http.StatusInternalServerError},
+		{"a stream", http.MethodGet, "", "text/event-stream", http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newAsserting(t)
@@ -92,15 +98,8 @@ func TestAnUpstreamCannotSteerAProxyInFrontOfByward(t *testing.T) {
 				hints = http.Header(h).Clone()
 				return nil
 			}})
-			var body io.Reader
-			if tc.method == http.MethodPost {
-				body = strings.NewReader(ping)
-			}
-			req, err := http.NewRequestWithContext(ctx, tc.method, srv.URL+"/mcp", body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Host, req.Header = "mcp.example.com", mcpHeader(tok)
+			req := mcpRequest(ctx, srv, tok, tc.body)
+			req.Method = tc.method
 			req.Header.Set("Accept", "application/json, text/event-stream")
 			res, err := srv.Client().Do(req)
 			if err != nil {
@@ -125,8 +124,8 @@ func TestAnUpstreamCannotSteerAProxyInFrontOfByward(t *testing.T) {
 }
 
 // Nor through a gateway resource, which writes its answers' headers itself (#1305): this passes without
-// the relay's drop too.
-func TestAGatewaysUpstreamCannotSteerAProxyInFrontOfByward(t *testing.T) {
+// the relay's drop too. The 2nd copy of TestAGatewayDropsOriginScopedHeadersFromItsUpstream's setup.
+func TestAGatewayUpstreamCannotSteerAProxyInFrontOfByward(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
 	access, _ := e.tokenFor(gatewayResource)
 	e.ups[resourceB].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -140,4 +139,33 @@ func TestAGatewaysUpstreamCannotSteerAProxyInFrontOfByward(t *testing.T) {
 		t.Fatalf("answer %+v; want the gateway's response from upstream b", answer)
 	}
 	wantNoSteering(t, "answer", call.Header())
+}
+
+// Nor by its answer's body: a type that makes a front proxy read the body as instructions never reaches
+// the client of a direct resource, however it is written, while the body and every other type do (#1305).
+// want "" is no Content-Type.
+func TestAnUpstreamsAnswerIsNeverTypedAsInstructionsToAFrontProxy(t *testing.T) {
+	for _, tc := range []struct{ name, sent, want string }{
+		{"Fly's replay", "application/vnd.fly.replay+json", ""},
+		{"a GRIP hold", "application/grip-instruct", ""},
+		{"another case, with a parameter", " Application/VND.fly.Replay+JSON ; charset=utf-8", ""},
+		{"JSON", "application/json; charset=utf-8", "application/json; charset=utf-8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := start(t)
+			e.up.Handler = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.sent)
+				_, _ = io.WriteString(w, `{"app":"other"}`)
+			}
+			res, err := e.srv.Client().Do(mcpRequest(t.Context(), e.srv, goodToken, `{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if types := res.Header.Values("Content-Type"); err != nil || string(got) != `{"app":"other"}` || strings.Join(types, ", ") != tc.want {
+				t.Fatalf("types %q, body %q, %v; want %q and the upstream's body", types, got, err, tc.want)
+			}
+		})
+	}
 }

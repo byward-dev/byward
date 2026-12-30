@@ -165,7 +165,7 @@ ingress in front of byward.
 **A proxy, CDN or cache in front of byward** no longer gets the upstream's headers that steer it (#1305), such as
 `X-Accel-Redirect`, `X-Sendfile`, `X-Accel-Expires`, `Surrogate-Key`, `Cache-Tag` or `Cloudflare-CDN-Cache-Control`
 ([the full list](../adr/0018-hardening.md)). If your upstream let that proxy serve a file or cache an answer
-that way through byward, it now sends the answer itself. `X-Accel-Buffering` still passes.
+that way through byward, it must now send the answer itself: byward passes on only the body it sent, which may be empty. `X-Accel-Buffering` still passes.
 
 ## v0.10: an isolated stdio process cannot change file metadata
 
