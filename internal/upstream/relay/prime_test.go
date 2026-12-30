@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 )
 
-// expiring serves h's requests as alice's, with a token that ends ttl after each arrives.
+// expiring is asAlice (tokenend_test.go) with a token that ends ttl after each arrives.
 func expiring(h http.Handler, ttl time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice", ExpiresAt: time.Now().Add(ttl)})))
@@ -38,21 +39,26 @@ func TestOnlyA20251125GETsEventStreamIsPrimedAndEndsAtItsExpiry(t *testing.T) {
 		status                                         int
 		primed                                         bool
 	}{
-		"an event stream":                {primed: true},
-		"with a charset":                 {contentType: "text/event-stream; charset=utf-8", primed: true},
-		"with a length":                  {length: "15", primed: true},
-		"an earlier revision":            {version: "2025-06-18"},
-		"a POST":                         {method: http.MethodPost},
-		"not an event stream":            {contentType: "text/plain"},
-		"compressed, so not to put into": {encoding: "br"},
-		"not a 200":                      {status: http.StatusAccepted},
+		"an event stream":     {primed: true},
+		"with a charset":      {contentType: "text/event-stream; charset=utf-8", primed: true},
+		"with a length":       {length: "15", primed: true},
+		"an earlier revision": {version: "2025-06-18"},
+		"a POST":              {method: http.MethodPost},
+		"not an event stream": {contentType: "text/plain"},
+		"compressed":          {encoding: "br"},
+		"not a 200":           {status: http.StatusAccepted},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ttl := 200 * time.Millisecond
+			if c.primed {
+				ttl = 2 * time.Second // room for the upstream's event to come through before the end
+			}
 			up := fakeupstream.New()
 			t.Cleanup(up.Close)
 			finish := make(chan struct{})
 			up.Handler = func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", orElse(c.contentType, "text/event-stream"))
+				w.Header().Set("Content-Type", cmp.Or(c.contentType, "text/event-stream"))
 				if c.encoding != "" {
 					w.Header().Set("Content-Encoding", c.encoding)
 				}
@@ -70,12 +76,12 @@ func TestOnlyA20251125GETsEventStreamIsPrimedAndEndsAtItsExpiry(t *testing.T) {
 				case <-finish:
 				}
 			}
-			srv := httptest.NewServer(expiring(relayTo(t, up, "/mcp", directEnd()), 200*time.Millisecond))
+			srv := httptest.NewServer(expiring(relayTo(t, up, "/mcp", directEnd()), ttl))
 			t.Cleanup(srv.Close)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			req, _ := http.NewRequestWithContext(ctx, orElse(c.method, http.MethodGet), srv.URL, nil)
-			req.Header.Set("MCP-Protocol-Version", orElse(c.version, "2025-11-25"))
+			req, _ := http.NewRequestWithContext(ctx, cmp.Or(c.method, http.MethodGet), srv.URL, nil)
+			req.Header.Set("MCP-Protocol-Version", cmp.Or(c.version, "2025-11-25"))
 			req.Header.Set("Accept-Encoding", "br")
 			res, err := srv.Client().Do(req)
 			if err != nil {
@@ -106,11 +112,38 @@ func TestOnlyA20251125GETsEventStreamIsPrimedAndEndsAtItsExpiry(t *testing.T) {
 	}
 }
 
-func orElse(s, def string) string {
-	if s == "" {
-		return def
+// A stream whose token ended before the upstream's headers came still brings byward's event ID, with the
+// upstream's own that it resumes from: without it, a go-sdk client that resumes a call's answer gives the
+// call up.
+func TestAStreamWhoseTokenEndedBeforeItsHeadersStillGetsItsEventID(t *testing.T) {
+	const ttl = 10 * time.Millisecond
+	up := fakeupstream.New()
+	t.Cleanup(up.Close)
+	up.Handler = func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * ttl)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
 	}
-	return s
+	srv := httptest.NewServer(expiring(relayTo(t, up, "/mcp", directEnd()), ttl))
+	t.Cleanup(srv.Close)
+	event := regexp.MustCompile(`^id: (.*)\ndata: \n\n$`)
+	for range 10 { // the end races the first read
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+		req.Header.Set("Last-Event-ID", "42")
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		cancel()
+		if m := event.FindSubmatch(body); err != nil || m == nil || mcpstream.UpstreamEventID(string(m[1])) != "42" {
+			t.Fatalf("stream %q, %v; want only a priming event that carries 42", body, err)
+		}
+	}
 }
 
 // The upstream sees only event IDs of its own: byward's is taken off, and the one it carries put back. The next

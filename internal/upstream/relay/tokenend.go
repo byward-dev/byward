@@ -45,13 +45,14 @@ func endWithToken(res *http.Response, end *resource.TokenEnd) {
 	if tok == nil {
 		return
 	}
-	if primed {
+	body := res.Body
+	res.Body = tokenBody{body, ctx}
+	if primed { // in front of tokenBody: the client gets the event even if its token ended before the upstream's headers came
 		first := mcpstream.PrimingEvent(res.Request.Header.Get(mcpstream.LastEventID)) // the outbound request's: the upstream's own ID, if any
-		res.Body = primedBody{io.MultiReader(bytes.NewReader(first), res.Body), res.Body}
+		res.Body = readCloser{io.MultiReader(bytes.NewReader(first), res.Body), body}
 		res.Header.Del("Content-Length")
 		res.ContentLength = -1
 	}
-	res.Body = tokenBody{res.Body, ctx}
 	go func() {
 		defer tok.Stop()
 		for !tok.Ended() { // the first time at once: the upstream may have sent its headers long after the request
@@ -70,12 +71,6 @@ func endWithToken(res *http.Response, end *resource.TokenEnd) {
 func primable(res *http.Response) bool {
 	ct, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	return res.StatusCode == http.StatusOK && ct == "text/event-stream" && res.Header.Get("Content-Encoding") == "" && mcpstream.Primable(res.Request)
-}
-
-// primedBody is a stream's body with byward's event in front of it.
-type primedBody struct {
-	io.Reader
-	io.Closer
 }
 
 // longLived reports whether r's answer may be a stream held open for as long as the client listens: a

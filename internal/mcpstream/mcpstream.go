@@ -61,24 +61,10 @@ func Start(ctx context.Context, w http.ResponseWriter) Writer {
 }
 
 // KeepAlive writes a comment line, which carries no event: it keeps a quiet stream open.
-func (s Writer) KeepAlive() error {
-	_ = s.rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
-	defer LiftWriteDeadline(s.rc)
-	if _, err := s.w.Write(comment); err != nil {
-		return s.cutOff(err)
-	}
-	return s.cutOff(s.rc.Flush())
-}
+func (s Writer) KeepAlive() error { return s.send(comment) }
 
 // Prime writes a priming event (PrimingEvent) that resumes no other stream.
-func (s Writer) Prime() error {
-	_ = s.rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
-	defer LiftWriteDeadline(s.rc)
-	if _, err := s.w.Write(PrimingEvent("")); err != nil {
-		return s.cutOff(err)
-	}
-	return s.cutOff(s.rc.Flush())
-}
+func (s Writer) Prime() error { return s.send(PrimingEvent("")) }
 
 // Write sends msg, one JSON-RPC message, as one event. A bare CR ends an SSE line, and in JSON it
 // can only be whitespace, so a message holding one is compacted first.
@@ -89,9 +75,14 @@ func (s Writer) Write(msg []byte) error {
 			msg = b.Bytes()
 		}
 	}
+	return s.send(eventPrefix, msg, eventEnd)
+}
+
+// send writes parts and flushes them, within WriteTimeout.
+func (s Writer) send(parts ...[]byte) error {
 	_ = s.rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
 	defer LiftWriteDeadline(s.rc)
-	for _, part := range [][]byte{eventPrefix, msg, eventEnd} { // buffered by net/http; no copy of msg
+	for _, part := range parts { // buffered by net/http; no copy of a message
 		if _, err := s.w.Write(part); err != nil {
 			return s.cutOff(err)
 		}

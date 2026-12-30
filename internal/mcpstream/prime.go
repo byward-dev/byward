@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"golang.org/x/net/http/httpguts"
+
 	"github.com/byward-dev/byward/internal/mcpheader"
 )
 
@@ -50,7 +52,7 @@ func UpstreamEventID(id string) string {
 	}
 	_, carried, _ := strings.Cut(own, ".")
 	up, err := base64.RawURLEncoding.DecodeString(carried)
-	if err != nil || strings.ContainsFunc(string(up), func(c rune) bool { return c < ' ' && c != '\t' || c == 0x7f }) {
+	if err != nil || !httpguts.ValidHeaderFieldValue(string(up)) {
 		return ""
 	}
 	return string(up)

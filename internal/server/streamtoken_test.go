@@ -33,8 +33,8 @@ type streamProxy struct {
 	running runningProxy
 	wired   *broker.Config
 	cfg     *config.Config
-	// getVersion is the MCP-Protocol-Version its GET streams are opened with. "", none, as an earlier
-	// client may send, has them outlive their token's expiry; 2025-11-25 has them end at it.
+	// getVersion is the MCP-Protocol-Version its GET streams are opened with. "", empty, which byward
+	// takes for none as an earlier client may send, has them outlive their token's expiry; 2025-11-25 has them end at it.
 	getVersion string
 }
 
@@ -132,7 +132,7 @@ func ends(t *testing.T, streams ...heldStream) {
 			select {
 			case _, open = <-s.events:
 			case <-deadline:
-				t.Fatalf("%s: still open %v after its token was revoked", s.name, streamsEndWithin)
+				t.Fatalf("%s: still open %v after its token ended", s.name, streamsEndWithin)
 			}
 		}
 	}
@@ -279,7 +279,8 @@ func (p streamProxy) both(how string) opener {
 }
 
 // A direct HTTP resource's GET stream and subscriptions/listen end once their token's user, grant or
-// every user is revoked, though the upstream goes on sending (#1301). Its expiry alone does not end them,
+// every user is revoked, though the upstream goes on sending (#1301). Its expiry alone ends neither a listen
+// nor a GET that names no version,
 // and does not keep a later revocation from ending them. A call in flight goes on: its answer is let
 // finish.
 func TestADirectHTTPResourcesStreamsEndWhenTheirTokenIsRevokedEvenOnceExpired(t *testing.T) {
@@ -346,7 +347,7 @@ func TestADirectResourcesStreamsEndWhenTheIdPRefusesTheirUsersRefresh(t *testing
 	p.refusedRefreshEndsStreams(t, p.running.s)
 }
 
-// An app-only caller has no grant: its streams at a direct HTTP resource outlive its token's expiry and byward's
+// An app-only caller has no grant: its listen, and its GET stream opened without a version, at a direct HTTP resource outlive its token's expiry and byward's
 // age bound on it, and revoke-user with its key, or revoke-all, ends them.
 func TestAnAppOnlyCallersStreamsEndWhenItIsRevokedEvenOnceItsTokenExpired(t *testing.T) {
 	first, second := fakeidp.NewGUID(), fakeidp.NewGUID()
@@ -377,7 +378,7 @@ func TestAnAppOnlyCallersStreamsEndWhenItIsRevokedEvenOnceItsTokenExpired(t *tes
 	ends(t, ofTwo...)
 }
 
-// A direct stdio resource's streams, in both eras, outlive their token's expiry and end on revoke-user.
+// A direct stdio resource's listen, and its GET stream opened without a version, outlive their token's expiry and end on revoke-user.
 func TestADirectStdioResourcesStreamsEndWhenTheirTokenIsRevokedEvenOnceExpired(t *testing.T) {
 	bin, err := fakeStdio()
 	if err != nil {
@@ -388,7 +389,7 @@ func TestADirectStdioResourcesStreamsEndWhenTheirTokenIsRevokedEvenOnceExpired(t
 		// opener may first ready the upstream process, whose start can be slow, with fresh, a token that lasts.
 		opener func(t *testing.T, p streamProxy, fresh string) opener
 	}{
-		"2025-11-25 GET": {"-mcp", func(t *testing.T, p streamProxy, fresh string) opener {
+		"GET without a version": {"-mcp", func(t *testing.T, p streamProxy, fresh string) opener {
 			res := p.do(t, http.MethodPost, "/mcp", mcpHeader(fresh), initializeBody)
 			_, _ = io.Copy(io.Discard, res.Body)
 			session := res.Header.Get("Mcp-Session-Id")
@@ -419,8 +420,8 @@ func TestADirectStdioResourcesStreamsEndWhenTheirTokenIsRevokedEvenOnceExpired(t
 }
 
 // A 2025-11-25 client's GET stream of a direct resource starts with an event ID and ends once its token is
-// refused for its expiry, with nothing revoked and the upstream still sending.
-func TestADirectResourcesGETStreamOfA20251125ClientEndsAtItsTokensExpiry(t *testing.T) {
+// refused for its expiry, with nothing revoked.
+func TestADirectResourcesGETStreamOfA20251125ClientEndsWhenItsTokenIsRefused(t *testing.T) {
 	bin, err := fakeStdio()
 	if err != nil {
 		t.Fatal(err)

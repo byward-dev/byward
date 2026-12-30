@@ -73,7 +73,7 @@ func TestOnlyA20251125GETIsPrimable(t *testing.T) {
 	}
 }
 
-func TestPrimeWritesOnePrimingEventAndFlushesIt(t *testing.T) {
+func TestPrimeWritesOnePrimingEvent(t *testing.T) {
 	w := &failingWriter{header: http.Header{}}
 	s := Start(context.Background(), w)
 	if err := s.Prime(); err != nil || !regexp.MustCompile(`^id: byw_ev_[A-Z2-7]{26}\ndata: \n\n$`).Match(w.body.Bytes()) {

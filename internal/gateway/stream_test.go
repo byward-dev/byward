@@ -54,8 +54,8 @@ func guardedBy(g http.Handler, v tokenSubject) http.Handler {
 	return resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, v, nil, typed(g))
 }
 
-// get sends a GET for subject with session sid ("" for none).
-func get(t *testing.T, srv *httptest.Server, subject, sid string) *http.Response {
+// get sends a GET for subject with session sid ("" for none), its headers changed by edits.
+func get(t *testing.T, srv *httptest.Server, subject, sid string, edits ...func(http.Header)) *http.Response {
 	t.Helper()
 	r, _ := http.NewRequest(http.MethodGet, srv.URL+"/mcp", nil)
 	r.Header.Set("Authorization", "Bearer "+subject)
@@ -63,6 +63,9 @@ func get(t *testing.T, srv *httptest.Server, subject, sid string) *http.Response
 	if sid != "" {
 		r.Header.Set(mcpsession.Header, sid)
 		r.Header.Set("MCP-Protocol-Version", LegacyVersion)
+	}
+	for _, edit := range edits {
+		edit(r.Header)
 	}
 	resp, err := srv.Client().Do(r)
 	if err != nil {
@@ -217,16 +220,20 @@ func TestAStreamEndsWhenItsCallersTokenExpires(t *testing.T) {
 	waitFor(t, func() bool { return g.c.Changes.subscribers() == 0 })
 }
 
-// Each stream starts with an event ID of byward's never given before, whether or not the client gives its
-// last one: a client that counts ended streams without one as failures keeps its session.
+// Each stream starts with an event ID of byward's never given before, whether or not its GET names a version
+// or the client's last ID: a client that counts ended streams without one as failures keeps its session.
 func TestEachStreamStartsWithANewEventID(t *testing.T) {
 	g, _ := legacyGateway(t, legacyRing(t), time.Now)
 	g.c.Changes = NewHub()
 	srv := streamServer(t, g, 100*time.Millisecond)
 	sid := initialized(t, g, "alice")
-	seen := map[string]bool{}
-	for range 3 {
-		body, err := io.ReadAll(get(t, srv, "alice", sid).Body) // to its token's end
+	seen, last := map[string]bool{}, ""
+	for _, edit := range []func(http.Header){
+		func(http.Header) {},
+		func(h http.Header) { h.Del("MCP-Protocol-Version") },
+		func(h http.Header) { h.Set("Last-Event-ID", last) },
+	} {
+		body, err := io.ReadAll(get(t, srv, "alice", sid, edit).Body) // to its token's end
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +241,7 @@ func TestEachStreamStartsWithANewEventID(t *testing.T) {
 		if !ok || strings.ContainsAny(id, ".\n") || seen[id] {
 			t.Fatalf("stream %q after IDs %v, want only a priming event with a new ID", body, seen)
 		}
-		seen[id] = true
+		seen[id], last = true, "byw_ev_"+id
 	}
 }
 

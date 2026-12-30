@@ -256,7 +256,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c := &capture{}
 		if r.Body != nil && r.Body != http.NoBody {
-			r.Body = teeBody{io.TeeReader(r.Body, c), r.Body}
+			r.Body = readCloser{io.TeeReader(r.Body, c), r.Body}
 		}
 		ctx, cancel := cancellable(traceWrite(context.WithValue(r.Context(), captureKey{}, c)))
 		defer cancel(nil)
