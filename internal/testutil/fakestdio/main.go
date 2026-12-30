@@ -28,6 +28,8 @@
 //	kill PID      send signal 0 to PID, print "ok" or "error <reason>"
 //	connect NAME  connect to the abstract Unix socket NAME (Linux), print "ok" or "error <reason>"
 //
+// Flag -joingroup=PGID moves it from the process group it was started in to PGID.
+//
 // Flag -modern makes it a 2026-07-28 server (see serveModern), whose "progresshold" request sends one
 // progress notification and is then held, like "hold", until a "release"; a subscriptions/listen with
 // params.tag "holdack" is held the same way, unacknowledged, writing "holding listen" to stderr, and a
@@ -104,6 +106,9 @@ func main() {
 			readN(v)
 		}
 		if v, ok := strings.CutPrefix(a, "-joingroup="); ok { // leaves the group byward started it in for v
+			if stubborn { // -stubborn comes first: a SIGTERM sent on the move must not end it before its handler is set
+				signal.Ignore(syscall.SIGTERM)
+			}
 			pgid, err := strconv.Atoi(v)
 			if err == nil {
 				err = syscall.Setpgid(0, pgid)

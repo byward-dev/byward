@@ -85,9 +85,6 @@ func detachedTree(t *testing.T, p *Process) (child, grandchild int) {
 	return child, grandchild
 }
 
-// reaped reports whether pid is no process at all: not even a zombie, which kill(pid, 0) still finds.
-func reaped(pid int) bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
-
 // A descendant in its own session becomes byward's child once its parent has ended, before the
 // parent is reaped, so by Shutdown's return it is killed and reaped (#1183).
 func TestWithAReaperADescendantInItsOwnSessionEndsWithShutdown(t *testing.T) {

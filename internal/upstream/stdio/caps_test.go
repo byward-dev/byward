@@ -349,8 +349,8 @@ func TestStartThatOverrunsTheSpawnTimeoutKillsTheProcessAndLeavesNothingBehind(t
 	if pid == 0 {
 		t.Fatal("start never ran, so this test proves nothing")
 	}
-	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("process %d still exists after the spawn timeout (kill 0: %v)", pid, err)
+	if !reaped(pid) {
+		t.Fatalf("process %d still exists after the spawn timeout", pid)
 	}
 	h.wantNothingLeft(t, tmp)
 }

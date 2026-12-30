@@ -440,7 +440,7 @@ func readMessage(br *bufio.Reader, maxLen int) ([]byte, error) {
 // the grace period. The kill comes before the reap: from the reap on, the PID can be another process's
 // and so can the group's number, if the group is empty (#1290).
 func (p *Process) wait(cmd *exec.Cmd, stdout, stderr *os.File, sessionDir string, onExit func()) {
-	exitErr := awaitExit(p.pid)
+	exitErr := awaitExitUnreaped(p.pid)
 	if exitErr == nil {
 		p.markExited(true)
 	}
@@ -448,7 +448,7 @@ func (p *Process) wait(cmd *exec.Cmd, stdout, stderr *os.File, sessionDir string
 	if p.reaped != nil {
 		p.reaped()
 	}
-	if exitErr != nil { // reaped by now, so the group is not signalled; Shutdown's Reaper ends what is left of it
+	if exitErr != nil { // reaped by now, so the group is not signalled: Shutdown's Reaper ends what is left of it on Linux, nothing on macOS
 		p.log.Warn("cannot wait for the upstream process's exit before reaping it", "error", exitErr)
 		p.markExited(false)
 	}

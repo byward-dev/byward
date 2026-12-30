@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -16,46 +17,48 @@ import (
 
 // joinsBywardsGroup starts the fake upstream so that it leaves the group byward started it in for
 // byward's own, which every stop's group signal misses (#1327), and ignores all but SIGKILL.
-func joinsBywardsGroup(c *Config) {
-	c.Command = []string{fakeBin, "-stubborn", "-joingroup=" + strconv.Itoa(syscall.Getpgrp())}
+func joinsBywardsGroup(c *Config) { joinsGroup(syscall.Getpgrp())(c) }
+
+func joinsGroup(pgid int) func(*Config) {
+	return func(c *Config) { c.Command = []string{fakeBin, "-stubborn", "-joingroup=" + strconv.Itoa(pgid)} }
 }
 
-// leftItsGroup fails t unless pid is in byward's group: in its own, the group's signal would reach it,
+// waitJoinedGroup waits until pid is in the group pgid: in its own, the group's signal would reach it,
 // and the test would prove nothing.
-func leftItsGroup(t *testing.T, pid int) {
+func waitJoinedGroup(t *testing.T, pid, pgid int) {
 	t.Helper()
-	eventually(t, "the process to join byward's group", func() bool {
-		pgid, err := syscall.Getpgid(pid)
-		return err == nil && pgid == syscall.Getpgrp()
-	})
 	t.Cleanup(func() { // the harness kills its group, which it left
 		if !pidGone(pid) {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 	})
+	eventually(t, "the process to join the other group", func() bool {
+		got, err := syscall.Getpgid(pid)
+		return err == nil && got == pgid
+	})
 }
 
-// everyStop are the ways byward ends a process it has started; stop is what a session's end and a
-// revocation call.
-var everyStop = map[string]func(t *testing.T, h *harness, p *Process){
-	"a stop": func(_ *testing.T, h *harness, _ *Process) {
+// everyStop has each way a stop reaches its signals. An MCP session's end, a revocation, an eviction, a
+// fault and a shutdown with time left all take the first one's.
+var everyStop = map[string]func(t *testing.T, h *harness){
+	"a stop": func(_ *testing.T, h *harness) {
 		h.m.Stop("s1")
 		h.clk.Advance(DefaultKillGrace)
 		h.clk.Advance(DefaultKillGrace)
 	},
-	"the idle timeout": func(_ *testing.T, h *harness, _ *Process) {
+	"the idle timeout": func(_ *testing.T, h *harness) {
 		h.clk.Advance(h.m.cfg.IdleTimeout)
 		h.clk.Advance(DefaultKillGrace)
 		h.clk.Advance(DefaultKillGrace)
 	},
-	"a shutdown at its deadline": func(t *testing.T, h *harness, _ *Process) {
+	"a shutdown at its deadline": func(t *testing.T, h *harness) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		if err := h.m.Shutdown(ctx); !errors.Is(err, context.Canceled) {
 			t.Fatalf("Shutdown = %v, want context.Canceled", err)
 		}
 	},
-	"a second stop signal": func(_ *testing.T, h *harness, _ *Process) { h.m.Kill() },
+	"a second stop signal": func(_ *testing.T, h *harness) { h.m.Kill() },
 }
 
 // stopsAProcessThatLeftItsGroup runs every stop on a process that joined byward's own group.
@@ -65,8 +68,8 @@ func stopsAProcessThatLeftItsGroup(t *testing.T, start func(t *testing.T, edit f
 		t.Run(name, func(t *testing.T) {
 			h := start(t, joinsBywardsGroup)
 			p := h.get(t, "s1", alice)
-			leftItsGroup(t, p.PID())
-			stop(t, h, p)
+			waitJoinedGroup(t, p.PID(), syscall.Getpgrp())
+			stop(t, h)
 			waitDone(t, p)
 		})
 	}
@@ -77,21 +80,36 @@ func TestEveryStopEndsAProcessThatJoinedBywardsGroup(t *testing.T) {
 }
 
 // A start that fails once its process runs ends that process too, whatever group it is in: else the
-// failed start would wait for it for good.
+// failed start would wait for it for good. What the process started in its first group ends as well.
 func TestAFailedStartEndsAProcessThatJoinedBywardsGroup(t *testing.T) {
+	sent := recordSignals(t)
 	h := newHarness(t, joinsBywardsGroup)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	started, joined := make(chan int, 1), make(chan struct{})
+	endStart := sync.OnceFunc(func() { close(joined) })
+	t.Cleanup(endStart)
 	h.m.start = func(c *exec.Cmd) error {
 		err := c.Start()
 		if err == nil {
-			leftItsGroup(t, c.Process.Pid)
+			started <- c.Process.Pid
+			<-joined
 		}
 		cancel() // the start ends too late
 		return err
 	}
 	got := make(chan error, 1)
 	go func() { _, _, err := h.m.Get(ctx, "s1", alice); got <- err }()
+	pid := 0
+	select {
+	case pid = <-started:
+		waitJoinedGroup(t, pid, syscall.Getpgrp())
+		endStart()
+	case err := <-got:
+		t.Fatalf("Get = %v before its process ran", err)
+	case <-time.After(guard):
+		t.Fatal("the process never started")
+	}
 	select {
 	case err := <-got:
 		if !errors.Is(err, context.Canceled) {
@@ -100,9 +118,13 @@ func TestAFailedStartEndsAProcessThatJoinedBywardsGroup(t *testing.T) {
 	case <-time.After(guard):
 		t.Fatal("the failed start never ended its process")
 	}
+	want := []sentSignal{{pid: -pid, sig: syscall.SIGKILL}, {pid: pid, sig: syscall.SIGKILL}}
+	if got := sent.with(syscall.SIGKILL); !slices.Equal(got, want) {
+		t.Errorf("sent %+v, want %+v", got, want)
+	}
 }
 
-// signals records every signal byward sends, with whether its target's PID was a process's by then.
+// signals records every signal byward sends, with whether the process it names had been reaped by then.
 type signals struct {
 	mu   sync.Mutex
 	sent []sentSignal
@@ -111,7 +133,7 @@ type signals struct {
 type sentSignal struct {
 	pid    int
 	sig    syscall.Signal
-	reaped bool // the process whose PID, or group number, it names had been reaped
+	reaped bool
 }
 
 // recordSignals comes before the harness: a process's goroutines read killPID as long as it runs.
@@ -143,25 +165,35 @@ func (r *signals) with(sig syscall.Signal) []sentSignal {
 // SIGTERM reaches a process once, wherever it is: many servers take a second one as an order to quit
 // at once.
 func TestAStopSendsAProcessSIGTERMOnce(t *testing.T) {
-	for name, tc := range map[string]struct {
-		edit func(*Config)
-		left bool
-	}{
-		"in its own group": {func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} }, false},
-		"in byward's":      {joinsBywardsGroup, true},
+	other := exec.Command("/bin/sleep", "600")
+	other.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+	for name, joins := range map[string]int{ // the group it joins, or 0 to stay in its own
+		"in its own group":   0,
+		"in byward's group":  syscall.Getpgrp(),
+		"in another's group": other.Process.Pid,
 	} {
 		t.Run(name, func(t *testing.T) {
 			sent := recordSignals(t)
-			h := newHarness(t, tc.edit)
+			edit := func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} }
+			if joins != 0 {
+				edit = joinsGroup(joins)
+			}
+			h := newHarness(t, edit)
 			p := h.get(t, "s1", alice)
 			want := []sentSignal{{pid: -p.PID(), sig: syscall.SIGTERM}} // the group's
-			if tc.left {
-				leftItsGroup(t, p.PID())
+			if joins != 0 {
+				waitJoinedGroup(t, p.PID(), joins)
 				want = append(want, sentSignal{pid: p.PID(), sig: syscall.SIGTERM})
 			}
 			h.m.Stop("s1")
 			h.clk.Advance(DefaultKillGrace)
-			if got := sent.with(syscall.SIGTERM); len(got) != len(want) || got[0] != want[0] || got[len(got)-1] != want[len(want)-1] {
+			got := sent.with(syscall.SIGTERM)
+			slices.SortFunc(got, func(a, b sentSignal) int { return a.pid - b.pid }) // the group's first, as in want
+			if !slices.Equal(got, want) {
 				t.Errorf("sent %+v, want %+v", got, want)
 			}
 			h.clk.Advance(DefaultKillGrace)
@@ -186,19 +218,14 @@ func TestNoSignalIsSentOnceTheProcessIsReaped(t *testing.T) {
 	if _, err := release.Write([]byte("child\n")); err != nil {
 		t.Fatal(err)
 	}
-	child := 0
-	select {
-	case line := <-p.Messages():
-		child, _ = strconv.Atoi(string(line))
-	case <-time.After(guard):
-	}
+	child, _ := strconv.Atoi(receive(t, p, `after "child"`))
 	if child <= 1 {
 		t.Fatal("the fake started no child")
 	}
 	if err := syscall.Kill(p.PID(), syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the process to be reaped", func() bool { return errors.Is(syscall.Kill(p.PID(), 0), syscall.ESRCH) })
+	eventually(t, "the process to be reaped", func() bool { return reaped(p.PID()) })
 	h.m.Kill() // the stop between the reap and Wait's return
 	_ = release.Close()
 	waitDone(t, p)
@@ -209,48 +236,47 @@ func TestNoSignalIsSentOnceTheProcessIsReaped(t *testing.T) {
 	}
 }
 
-// awaitExit returns once the child has exited, stopped or not in between, and leaves its exit status
-// for os/exec.
-func TestAwaitExitWaitsForTheExitAndLeavesTheStatus(t *testing.T) {
-	for name, before := range map[string]bool{"it exits during the wait": false, "it has exited already": true} {
-		t.Run(name, func(t *testing.T) {
-			cmd := exec.Command("/bin/sh", "-c", "read x; exit 3")
-			in, err := cmd.StdinPipe()
+// awaitExitUnreaped returns once the child has exited, stopped or not in between, however often it is
+// asked, and leaves its exit status for os/exec.
+func TestAwaitExitUnreapedWaitsForTheExitAndLeavesTheStatus(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "read x; exit 3")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	await := func() <-chan error {
+		exited := make(chan error, 1)
+		go func() { exited <- awaitExitUnreaped(cmd.Process.Pid) }()
+		return exited
+	}
+	during := await()
+	_ = cmd.Process.Signal(syscall.SIGSTOP)
+	select {
+	case err := <-during:
+		t.Fatalf("awaitExitUnreaped = %v for a stopped process, want it to wait", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	_ = cmd.Process.Signal(syscall.SIGCONT)
+	_ = in.Close()
+	wantExit := func(when string, exited <-chan error) {
+		t.Helper()
+		select {
+		case err := <-exited:
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("awaitExitUnreaped = %v %s", err, when)
 			}
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			exited := make(chan error, 1)
-			if before {
-				_ = in.Close()
-				time.Sleep(200 * time.Millisecond) // no way to see the exit but the one under test
-				go func() { exited <- awaitExit(cmd.Process.Pid) }()
-			} else {
-				go func() { exited <- awaitExit(cmd.Process.Pid) }()
-				_ = cmd.Process.Signal(syscall.SIGSTOP)
-				select {
-				case err := <-exited:
-					t.Errorf("awaitExit = %v for a stopped process, want it to wait", err)
-				case <-time.After(200 * time.Millisecond):
-				}
-				_ = cmd.Process.Signal(syscall.SIGCONT)
-				_ = in.Close()
-			}
-			select {
-			case err := <-exited:
-				if err != nil {
-					t.Errorf("awaitExit = %v", err)
-				}
-			case <-time.After(guard):
-				_ = cmd.Process.Kill()
-				t.Error("awaitExit never returned")
-			}
-			_ = cmd.Wait()
-			if got := cmd.ProcessState.ExitCode(); got != 3 {
-				t.Errorf("exit code %d after awaitExit, want 3", got)
-			}
-		})
+		case <-time.After(guard):
+			t.Fatalf("awaitExitUnreaped never returned %s", when)
+		}
+	}
+	wantExit("for a process that exits during the wait", during)
+	wantExit("for a process that has exited already", await())
+	_ = cmd.Wait()
+	if got := cmd.ProcessState.ExitCode(); got != 3 {
+		t.Errorf("exit code %d after the waits, want 3", got)
 	}
 }

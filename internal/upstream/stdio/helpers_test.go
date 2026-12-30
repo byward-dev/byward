@@ -5,6 +5,7 @@ package stdio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -189,6 +190,9 @@ func receive(t *testing.T, p *Process, when string) string {
 		return ""
 	}
 }
+
+// reaped reports whether pid is no process at all: not even a zombie, which kill(pid, 0) still finds.
+func reaped(pid int) bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
 
 func waitDone(t *testing.T, p *Process) {
 	t.Helper()
