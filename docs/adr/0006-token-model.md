@@ -376,15 +376,21 @@ token went on receiving what the upstream sent.
 
 **Decision.**
 
-1. **byward starts a 2025-11-25 client's `GET` stream with a priming event:** a new event ID and empty data, as that
-   revision's transport asks (SHOULD). The Go SDK doesn't count the end of such a stream as a failure.
+1. **byward starts a 2025-11-25 client's `GET` stream with a priming event:** a new event ID and empty data. That
+   revision's transport asks for one at the start of a `POST`'s stream (SHOULD), so its clients can take one here
+   too. The Go SDK doesn't count the end of such a stream as a failure. For a `GET` stream the transport asks for a
+   `retry` field before the server closes the connection (SHOULD); byward sends none, and clients keep the
+   reconnect delay they choose themselves.
 2. **Such a stream ends when byward starts to refuse its token,** on direct and gateway resources alike. The client
    reconnects, which makes it renew its token; one that can't gets a 401. This replaces point 2 of the
    amendment for #1301 for these streams.
 3. **An upstream never sees byward's event ID.** A Go server answers an ID it never gave with 400. When the stream
    resumed one of the upstream's own, byward's ID carries that, and the relay puts it back on the next `GET`. No
    replica keeps any state for it.
-4. **`GET` streams of earlier revisions, and `subscriptions/listen`, keep #1301's rule** at a direct resource. Earlier
+4. **A stdio upstream's notifications that a stream still held at that end wait for the session's next stream,** in
+   order, among the 256 that may wait. A revocation drops them, and an upstream's request gets an error in both
+   cases, as when no stream is open.
+5. **`GET` streams of earlier revisions, and `subscriptions/listen`, keep #1301's rule** at a direct resource. Earlier
    clients may not expect empty data, and no SDK opens an ended listen again.
 
 **Considered.** Ending a stream unless its sign-in was renewed since: rejected for `GET` streams, because the SDKs

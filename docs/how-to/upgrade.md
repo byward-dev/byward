@@ -109,7 +109,7 @@ new token. Gateway resources did this before.
 
   An application built on one of these can open a browser window although its user did nothing. Before, a direct
   resource's client asked at its next call. With a gateway resource, clients did this before too.
-- **A notification sent between the two streams can be lost,** unless the upstream keeps events and the client
+- **An HTTP upstream's notification sent between the two streams can be lost,** unless the upstream keeps events and the client
   asks for them with `Last-Event-ID`. The TypeScript SDK v1.32.3 drops that header when it renews its token.
 - **Go SDK clients keep their session.** byward starts each of these streams with a new event ID, so the Go SDK
   no longer counts its end as a failure. That also ends the session loss at gateway resources after about 6 hours, and

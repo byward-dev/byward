@@ -4,6 +4,7 @@ package stdio
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -111,22 +112,154 @@ func TestAQuietGETStreamIsPrimedAtOnceAndEndsWhenItsTokenIsRevoked(t *testing.T)
 	}
 }
 
-// An upstream's request that finds the GET stream's token ended is not passed on, and is answered with an
-// error, so the upstream does not wait for an answer.
-func TestAnUpstreamsRequestAtTheEndOfAStreamsTokenIsAnsweredWithAnError(t *testing.T) {
-	b := newBridge(t, nil)
-	revoke := b.endsWithToken(t, never)
-	s := b.initialize(t, "alice")
-	stream := b.listen(t, context.Background(), s)
-	revoke()
-	readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":1,"method":"asklater"}`))
-	if got := stream.all(); len(got) != 0 || stream.err != nil {
-		t.Fatalf("the stream got %q, error %v; want a clean end", got, stream.err)
+// agingToken makes b, a direct resource's, end its 2025-11-25 clients' GET streams with their tokens, found only
+// at a message, and returns what says whether alice's are expired and revoked.
+func (b *bridgeHarness) agingToken(t *testing.T) (set func(expired, revoked bool)) {
+	t.Helper()
+	var expired, revoked atomic.Bool
+	expiry := time.Now().Add(never)
+	b.endsOnce(t, never, revoked.Load)
+	b.bridge.c.TokenEnd.OutlivesExpiry = true
+	b.bridge.c.TokenEnd.Now = func() time.Time {
+		if expired.Load() {
+			return expiry
+		}
+		return expiry.Add(-never)
 	}
-	var got string
-	eventually(t, "the upstream to receive the error", func() bool { got = b.last(t, s); return got != "null" })
-	if !strings.Contains(got, `"id":"srv-later"`) || !strings.Contains(got, `"code":-32603`) {
-		t.Fatalf("upstream got %s, want a -32603 error for srv-later", got)
+	b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b.bridge.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice", ExpiresAt: expiry})))
+	}))
+	t.Cleanup(b.srv.Close)
+	return func(e, r bool) { expired.Store(e); revoked.Store(r) }
+}
+
+// listenPrimed opens a 2025-11-25 client's GET stream and reads its priming event.
+func (b *bridgeHarness) listenPrimed(t *testing.T, session string) *events {
+	t.Helper()
+	stream := b.listen(t, context.Background(), session, "MCP-Protocol-Version", "2025-11-25")
+	if got, ok := stream.next(); !ok || got != "" {
+		t.Fatalf("first event %q, %v; want a priming event", got, ok)
+	}
+	return stream
+}
+
+// The notifications a GET stream still held at its token's expiry reach the client's next stream, in order: its
+// client is still allowed them, and opens another with a new token.
+func TestNotificationsAtAGETStreamsExpiryWaitForTheNextStream(t *testing.T) {
+	b := newBridge(t, nil)
+	set := b.agingToken(t)
+	s := b.initialize(t, "alice")
+	first := b.listenPrimed(t, s)
+	set(true, false)
+	const n = streamBuffer - 1 // so none finds the stream full
+	readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":1,"method":"floodlater","params":{"n":`+itoa(n)+`}}`))
+	if got := first.all(); len(got) != 0 || first.err != nil {
+		t.Fatalf("after its token expired the stream got %q, error %v; want a clean end", got, first.err)
+	}
+	set(false, false)
+	second := b.listenPrimed(t, s)
+	for i := range n {
+		want := `{"jsonrpc":"2.0","method":"notifications/message","params":{"i":` + itoa(i) + `}}`
+		if got, _ := second.next(); got != want {
+			t.Fatalf("the next stream's event %d is %s, want %s", i, got, want)
+		}
+	}
+}
+
+// A notification a GET stream still held when its token was revoked is dropped, though the token had expired too.
+func TestANotificationAtAGETStreamsRevocationIsDropped(t *testing.T) {
+	b := newBridge(t, nil)
+	set := b.agingToken(t)
+	s := b.initialize(t, "alice")
+	first := b.listenPrimed(t, s)
+	set(true, true)
+	readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":1,"method":"announce"}`))
+	if got := first.all(); len(got) != 0 || first.err != nil {
+		t.Fatalf("after the revocation the stream got %q, error %v; want a clean end", got, first.err)
+	}
+	set(false, false)
+	readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":2,"method":"floodlater","params":{"n":1}}`))
+	if got, _ := b.listenPrimed(t, s).next(); !strings.Contains(got, `"i":0`) {
+		t.Fatalf("the next stream got %s, want only the notification sent after the revocation", got)
+	}
+}
+
+// Notifications a stream gives back go ahead of the queued ones, and the oldest are dropped past the limit.
+func TestNotificationsGivenBackKeepTheQueuesOrderAndLimit(t *testing.T) {
+	// White-box: a GET stream that ends with its buffer and the queue both full.
+	h := newHarness(t, nil)
+	s := &session{log: slog.New(h.log), byID: map[string]*stream{}}
+	notify := func(i int) string { return `{"jsonrpc":"2.0","method":"n","params":{"i":` + itoa(i) + `}}` }
+	for i := range streamBuffer {
+		s.route([]byte(notify(1 + i)))
+	}
+	st := newStream(nil)
+	s.setListen(st)
+	s.mu.Lock()
+	for i := range maxQueued {
+		s.queue = append(s.queue, []byte(notify(1+streamBuffer+i)))
+	}
+	s.mu.Unlock()
+	s.clearListen(st, []byte(notify(0)), "token_ended", true)
+	const over = 1 + streamBuffer
+	if len(s.queue) != maxQueued {
+		t.Fatalf("%d notifications wait, want %d", len(s.queue), maxQueued)
+	}
+	for i, got := range s.queue {
+		if want := notify(over + i); string(got) != want {
+			t.Fatalf("notification %d is %s, want %s", i, got, want)
+		}
+	}
+	if got := len(h.log.with("upstream notification dropped")); got != over {
+		t.Errorf("%d logged as dropped, want %d", got, over)
+	}
+}
+
+// Nothing waits for a next stream when a newer one has replaced the stream that ended, whose messages would then
+// come out of order, or when the session has ended.
+func TestNoNotificationIsGivenBackByAReplacedStreamOrAnEndedSession(t *testing.T) {
+	for name, over := range map[string]func(*session){
+		"replaced": func(s *session) { s.setListen(newStream(nil)) },
+		"ended":    (*session).end,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			s := &session{log: slog.New(h.log), byID: map[string]*stream{}}
+			st := newStream(nil)
+			s.setListen(st)
+			s.route([]byte(`{"jsonrpc":"2.0","method":"n"}`))
+			over(s)
+			s.clearListen(st, nil, "token_ended", true)
+			if len(s.queue) != 0 {
+				t.Errorf("%q wait, want none", s.queue)
+			}
+			if got := len(h.log.with("upstream notification dropped")); got != 1 {
+				t.Errorf("%d logged as dropped, want 1", got)
+			}
+		})
+	}
+}
+
+// An upstream's request that finds the GET stream's token ended is not passed on, and is answered with an
+// error, so the upstream does not wait for an answer: at an expiry too, as one is that comes while no stream is open.
+func TestAnUpstreamsRequestAtTheEndOfAStreamsTokenIsAnsweredWithAnError(t *testing.T) {
+	for name, revoked := range map[string]bool{"revoked": true, "expired": false} {
+		t.Run(name, func(t *testing.T) {
+			b := newBridge(t, nil)
+			set := b.agingToken(t)
+			s := b.initialize(t, "alice")
+			stream := b.listenPrimed(t, s)
+			set(!revoked, revoked)
+			readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":1,"method":"asklater"}`))
+			if got := stream.all(); len(got) != 0 || stream.err != nil {
+				t.Fatalf("the stream got %q, error %v; want a clean end", got, stream.err)
+			}
+			var got string
+			eventually(t, "the upstream to receive the error", func() bool { got = b.last(t, s); return got != "null" })
+			if !strings.Contains(got, `"id":"srv-later"`) || !strings.Contains(got, `"code":-32603`) {
+				t.Fatalf("upstream got %s, want a -32603 error for srv-later", got)
+			}
+		})
 	}
 }
 

@@ -42,8 +42,8 @@ func (id Identity) End() time.Time {
 // Stream watches the token of ctx's request for as long as a stream it opened. It is nil, whose
 // methods say the token never ends, for a nil e and for a request without an identity (no
 // authentication). primed says that the stream starts with an event ID of byward's, so its client gets
-// over its end, and it ends at its token's expiry whatever OutlivesExpiry says: without OutlivesExpiry every stream
-// does.
+// over its end, and it ends at its token's expiry whatever OutlivesExpiry says: without OutlivesExpiry
+// every stream does.
 func (e *TokenEnd) Stream(ctx context.Context, primed bool) *TokenStream {
 	id, ok := IdentityFrom(ctx)
 	if e == nil || !ok {
@@ -84,6 +84,12 @@ func (s *TokenStream) Ended() bool {
 	}
 	s.t.Reset(s.next())
 	return false
+}
+
+// Revoked reports whether the token is revoked, and so not only too old: its client may get nothing more,
+// where one that renews an old token may.
+func (s *TokenStream) Revoked() bool {
+	return s != nil && s.end.Revoked != nil && s.end.Revoked(s.id)
 }
 
 // next is how long until the next check.

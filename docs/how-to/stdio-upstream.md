@@ -188,7 +188,7 @@ answer still reaches the right question ([known gaps](../security-posture.md#kno
 request go to the session's GET stream; a second GET replaces the first. Until a GET stream is open,
 up to 256 notifications wait. Streams cannot be resumed (`Last-Event-ID` is ignored). With authentication, a
 2025-11-25 client's GET stream starts with an event ID and ends when byward starts to refuse its token; the
-client then opens another.
+client then opens another, which brings the notifications the first had not sent yet.
 
 The upstream's stderr is logged, one record per line, tagged with the upstream, the process ID and
 the user key. Lines are cut at 8 KiB and rate-limited per process. Make sure your server never

@@ -18,8 +18,8 @@ const LastEventID = "Last-Event-ID"
 const eventIDPrefix = "byw_ev_"
 
 // primedVersion is the revision whose GET streams byward primes. Its transport asks a server to start a
-// stream with an event ID and empty data (SHOULD); a client of an earlier one may not expect empty
-// data, and a later one has no GET stream.
+// POST's stream with an event ID and empty data (SHOULD), so its clients can take one on a GET's too; a
+// client of an earlier one may not expect empty data, and a later one has no GET stream.
 const primedVersion = "2025-11-25"
 
 // Primable reports whether r opens a stream byward may start with a priming event: a GET of a client
