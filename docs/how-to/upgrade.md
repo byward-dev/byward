@@ -373,6 +373,18 @@ refuses tokens issued since the first run.
 **If you roll back to v0.9,** a revocation lasts only 61 minutes again. For a caller that must stay out, set
 `BYWARD_APP_TOKENS=off`, or list the other callers in `BYWARD_APP_CLIENT_IDS`, until its tokens have expired.
 
+## v0.10: restart byward when an OIDC IdP moves its signing keys
+
+Only with an OIDC IdP or a preset, not Entra. byward reads the IdP's discovery document once, so it learns of a new
+`jwks_uri` only at a restart (#1337). When an IdP moves its keys and the old URL stops answering, v0.10
+**refuses every token the IdP signs from 24 hours after the last successful key load,** until you restart byward:
+nobody can sign in, a refresh fails when the IdP answers it with an ID token, and no ID-JAG is accepted. In v0.9,
+tokens signed by a key byward had already loaded kept working. The change is the price of refusing a key the IdP
+withdrew (#1300).
+
+byward warns from the first failed load: watch the log for `reloading the IdP's signing keys failed`. Its `reason`
+gives the time the keys stop being used.
+
 ## v0.10: Google: use hosted domains for a company
 
 Nothing stops, but the Google guide's old example was wrong for a company. With `BYWARD_IDP=google`,
@@ -439,18 +451,6 @@ The hosted domains need `BYWARD_IDP=google`. Keep the same Google client:
 - `idp` is `google` instead of `oidc` in the audit stream and on the metrics: change alerts and dashboards that
   select it.
 - A sign-in under way during the restart has to be started again.
-
-## v0.10: restart byward when an OIDC IdP moves its signing keys
-
-Only with an OIDC IdP or a preset, not Entra. byward reads the IdP's discovery document once, so it learns of a new
-`jwks_uri` only at a restart (#1337). When an IdP moves its keys and the old URL stops answering, v0.10
-**refuses every token the IdP signs from 24 hours after the last successful key load,** until you restart byward:
-nobody can sign in, a refresh fails when the IdP answers it with an ID token, and no ID-JAG is accepted. In v0.9,
-tokens signed by a key byward had already loaded kept working. The change is the price of refusing a key the IdP
-withdrew (#1300).
-
-byward warns from the first failed load: watch the log for `reloading the IdP's signing keys failed`. Its `reason`
-gives the time the keys stop being used.
 
 ## v0.10: alerts and log searches to check
 

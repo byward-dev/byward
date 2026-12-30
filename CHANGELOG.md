@@ -364,6 +364,13 @@ What changed in each byward release, for the operators who run it. The format fo
   first request with a forwarding header from an address that isn't trusted, and `byward doctor` and the Helm chart's
   notes mention the setting. A client that connects directly can cause the warning too. See
   [client address](docs/reference/rate-limits.md#client-address).
+- **A revoked Entra app-only token stays refused until it expires** ([#1296](https://github.com/byward-dev/byward/pull/1296), [#1295](https://github.com/byward-dev/byward/issues/1295)).
+  With `BYWARD_APP_TOKENS=entra`, byward forgot a `revoke-user` or `revoke-all` after 61 minutes, though an
+  app-only token can live longer: it was then accepted again until it expired. byward now keeps the revocation for
+  29 hours and 1 minute. It also refuses any app-only token 29 hours after its issue, even one that has not
+  expired, as Microsoft states no maximum lifetime for them; the audit reason is `too_old`. Repeat
+  recent revocations after the upgrade: see
+  [upgrading](docs/how-to/upgrade.md#v010-repeat-recent-revocations-of-app-only-callers).
 - **A signing key the IdP withdraws is refused within an hour** ([#1336](https://github.com/byward-dev/byward/pull/1336), [#1300](https://github.com/byward-dev/byward/issues/1300)).
   byward loaded the IdP's signing keys again only when a token named a key it didn't know, so a withdrawn
   key stayed trusted until then or until a restart. This mattered for app-only tokens
@@ -372,13 +379,6 @@ What changed in each byward release, for the operators who run it. The format fo
   warning with that time. If an OIDC IdP moves its keys to another URL, restart byward
   ([upgrading](docs/how-to/upgrade.md#v010-restart-byward-when-an-oidc-idp-moves-its-signing-keys)). The keys at
   a client's `jwks_uri` follow the same rule, without the warning.
-- **A revoked Entra app-only token stays refused until it expires** ([#1296](https://github.com/byward-dev/byward/pull/1296), [#1295](https://github.com/byward-dev/byward/issues/1295)).
-  With `BYWARD_APP_TOKENS=entra`, byward forgot a `revoke-user` or `revoke-all` after 61 minutes, though an
-  app-only token can live longer: it was then accepted again until it expired. byward now keeps the revocation for
-  29 hours and 1 minute. It also refuses any app-only token 29 hours after its issue, even one that has not
-  expired, as Microsoft states no maximum lifetime for them; the audit reason is `too_old`. Repeat
-  recent revocations after the upgrade: see
-  [upgrading](docs/how-to/upgrade.md#v010-repeat-recent-revocations-of-app-only-callers).
 - **With Google, byward warns when only email domains limit who may sign in** ([#1328](https://github.com/byward-dev/byward/pull/1328), [#1297](https://github.com/byward-dev/byward/issues/1297)).
   The Google guide showed `BYWARD_GATE_EMAIL_DOMAINS` for a company, but a personal Google Account can have
   a verified address at the company's domain, a former employee's for example, and byward let it in. The
