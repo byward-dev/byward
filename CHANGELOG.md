@@ -383,17 +383,21 @@ What changed in each byward release, for the operators who run it. The format fo
   replaces the `Content-Type` of Fly's and GRIP's instructions with `application/octet-stream`. `X-Accel-Buffering` still passes, since streaming servers need it. The full list with its
   sources is in [ADR-0018](docs/adr/0018-hardening.md). See
   [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
-- **An HTTP upstream's own text no longer reaches byward's log** ([#1304](https://github.com/byward-dev/byward/issues/1304)).
-- **byward's log no longer quotes what an HTTP upstream answers in place of an MCP answer** ([#1304](https://github.com/byward-dev/byward/issues/1304), [#1333](https://github.com/byward-dev/byward/pull/1333)).
-- **byward's log no longer quotes an HTTP upstream's unexpected answers** ([#1304](https://github.com/byward-dev/byward/issues/1304), [#1333](https://github.com/byward-dev/byward/pull/1333)).
+- **byward's log no longer quotes an HTTP upstream's unexpected answers** ([#1333](https://github.com/byward-dev/byward/pull/1333), [#1304](https://github.com/byward-dev/byward/issues/1304)).
   An upstream gets the credential you set for it, and some log lines quoted what it answered, so an upstream that
-  repeats its request could put that credential in the log. This was so for a gateway upstream's error to a
-  `subscriptions/listen`, an answer Go can't read as HTTP, one whose trailer line Go refuses, and what a server
-  sends on an idle connection, which went to stderr outside byward's log. byward now logs a JSON-RPC error's
-  code, `a malformed header or trailer line`, and Go's other errors and warnings up to the first text they quote,
-  followed by `… (not shown: it quotes what was received)`. An IdP's answers are treated the same way. A gateway's log lines no
-  longer name an unexpected content type, nor a protocol version that is no date. If an upstream with a
-  credential may have done this, look for the credential in your stored logs.
+  repeats its request could put that credential in the log. byward now logs:
+  - a gateway upstream's error to a `subscriptions/listen` by its code; its content type, and a protocol version
+    that is no date, are not named;
+  - an answer Go can't read as HTTP by what is wrong with it: its status line, length, transfer encoding or
+    trailer line, or the reason an HTTP/2 server closes the connection with, is not quoted;
+  - a certificate that is not valid for the host without the names it is valid for;
+  - what a server sends on an idle connection as `Go's standard library logged a warning`. It went to stderr,
+    outside byward's log.
+
+  The last three hold for an IdP too, and in `doctor`. An IdP's `error` value is shown only when it has the form
+  of an OAuth code, and Entra's `trace_id` and `correlation_id` only as GUIDs. An outbound proxy that refuses
+  CONNECT is named by its HTTP status. If an upstream or IdP may have repeated a credential, look for it in your
+  stored logs.
 - **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1270](https://github.com/byward-dev/byward/pull/1270), [#1176](https://github.com/byward-dev/byward/issues/1176)).
   With On-Behalf-Of, byward gives an upstream's token only to that upstream's process and its descendants.
   It pinned the process that asks, but not the processes between it and the upstream's: if one of those

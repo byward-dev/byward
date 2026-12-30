@@ -1,6 +1,8 @@
 package logging
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/textproto"
@@ -80,19 +82,22 @@ func URLError(err error) error {
 	return &url.Error{Op: ue.Op, URL: URL(ue.URL), Err: cause}
 }
 
-// BodyError is err, an error from an HTTP answer or from reading a body (an answer's, or a client's request
-// whose trailer the server parsed), without what it quotes of them, which can hold a cookie, a code or a
-// credential: textproto quotes the whole header or trailer line it refuses, over HTTP/2 the transport
-// quotes the field's name, and quotesAnswer has the rest. Go's client keeps only the text of an error that
-// ends in its Client.Timeout, so the text is what is matched, and the timeout is kept. Any other error is
-// left as it is.
+// BodyError is err, an error from an HTTP answer or from reading a body (an answer's, or a client's
+// request whose trailer the server parsed), without what it quotes of them, which can hold a cookie, a
+// code or a credential: textproto quotes the whole header or trailer line it refuses, over HTTP/2 the
+// transport quotes the field's name, quotesAnswer has the rest, and an error about a certificate names
+// what is in it. Go's client keeps only the text of an error that ends in its Client.Timeout, so the
+// text is what is matched, and the timeout is kept. Any other error is left as it is.
 func BodyError(err error) error {
 	if err == nil {
 		return nil
 	}
+	if h := (x509.HostnameError{}); errors.As(err, &h) { // it lists the certificate's names, unquoted
+		return errors.New("the server's certificate is not valid for " + h.Host)
+	}
 	said, shown := err.Error(), errBadHeader
 	if !errors.As(err, new(textproto.ProtocolError)) && !strings.Contains(said, refusedLine) && !strings.Contains(said, refusedField) {
-		if !slices.ContainsFunc(quotesAnswer, func(wording string) bool { return strings.Contains(said, wording) }) {
+		if !errors.As(err, new(*tls.CertificateVerificationError)) && !slices.ContainsFunc(quotesAnswer, func(wording string) bool { return strings.Contains(said, wording) }) {
 			return err
 		}
 		shown = errors.New(unquoted(said))
@@ -109,18 +114,19 @@ const (
 	refusedField = "PROTOCOL_ERROR; invalid " // HTTP/2's, for a header or a pseudo-header; its error type is internal to net/http
 )
 
-// quotesAnswer are net/http's other wordings that quote what a server answered (#1304): its status line, the
-// length and transfer encoding it gives, and over HTTP/2 the reason it closes the
-// connection with. Their error types are internal to net/http.
+// quotesAnswer are net/http's other wordings that quote what a server answered (#1304): its status
+// line, the length and transfer encoding it gives, and over HTTP/2 the reason it closes the connection
+// with; and the protocol a client asks to switch to. Their error types are internal to net/http.
 var quotesAnswer = []string{"malformed HTTP response ", "malformed HTTP status code ", "malformed HTTP version ",
 	"bad Content-Length ", "multiple Content-Length headers; got ", "unsupported transfer encoding: ", "too many transfer encodings: ",
-	"http2: server sent GOAWAY and closed the connection; "}
+	"http2: server sent GOAWAY and closed the connection; ",
+	"client tried to switch to invalid protocol "}
 
-// unquoted is said, a text of Go's own packages, up to the first thing it quotes.
+// unquoted is said, a text of Go's own packages, up to the first thing it quotes. “ is macOS's quotation mark,
+// around a certificate's name.
 func unquoted(said string) string {
-	said, _, quotes := strings.Cut(said, `"`)
-	if quotes {
-		said += "… (not shown: it quotes what was received)"
+	if i := strings.IndexAny(said, `"“`); i >= 0 {
+		return said[:i] + "… (not shown: it quotes what was received)"
 	}
 	return said
 }

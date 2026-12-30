@@ -188,7 +188,7 @@ func (p *Provider) diagnoseCredential(ctx context.Context, d Diagnosis) (cred, c
 		case ie.Err != nil:
 			msg += ": " + ie.Err.Error()
 		case ie.Status != 0:
-			msg += fmt.Sprintf(": HTTP %d %s", ie.Status, ie.OAuth)
+			msg += fmt.Sprintf(": HTTP %d %s", ie.Status, ie.ShownOAuth())
 		}
 		return []doctor.Result{check.Result(doctor.Fail, msg, reachFix)}, nil
 	}

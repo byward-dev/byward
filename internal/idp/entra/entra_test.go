@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -351,6 +352,28 @@ func TestTokenErrorsMapToADR0012Classes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What Entra's answer says is logged only in the form Entra uses: an OAuth code, and GUIDs (#1304).
+func TestARefusedRefreshIsReportedWithoutTheAnswersOwnText(t *testing.T) {
+	e := newEnv(t, Config{})
+	_, tok, err := callback(t, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.p.fetch.Client = &http.Client{Transport: refusal(`{"error":"canary-key","error_codes":[70008],"trace_id":"canary-key","correlation_id":"canary-key"}`)}
+	_, _, err = e.p.Refresh(context.Background(), tok.RefreshToken)
+	var ie *idp.Error
+	if !errors.As(err, &ie) || !strings.Contains(err.Error(), "error=(not shown: no OAuth error code) code=70008 status=400") || strings.Contains(fmt.Sprint(err, ie.LogAttrs()), "canary") {
+		t.Fatalf("err = %v, attributes %v; want Entra's number and none of the answer's own text", err, ie.LogAttrs())
+	}
+}
+
+// refusal answers every request with 400 and itself as the body, like answering in internal/idp/oidc's tests.
+type refusal string
+
+func (b refusal) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(b))), Request: r}, nil
 }
 
 func TestCallbackErrorRedirectIsMapped(t *testing.T) {

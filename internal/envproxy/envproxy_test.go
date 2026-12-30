@@ -171,6 +171,44 @@ func TestRedactPassesTheSameValueWithNoProxyAndTheTransportsOwnErrorThroughAWell
 	_ = res.Body.Close()
 }
 
+// A proxy's refusal of CONNECT is named by its status, never by its reason, which is its own text (#1304);
+// through a setting Go misread it says only Cause, as any error does.
+func TestARefusedConnectIsNamedByItsStatusOnly(t *testing.T) {
+	for name, tc := range map[string]struct{ after, want string }{
+		"a well-formed setting": {"", "the environment's HTTP proxy answered CONNECT with HTTP 407"},
+		"a misread setting":     {"/pw@egress.example:3128", Cause},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := fakeenvproxy.Start(t, 1, func(c net.Conn) { _, _ = io.WriteString(c, "HTTP/1.1 407 canary-key\r\nContent-Length: 0\r\n\r\n") })
+			_, err := Redact(through("http://" + p.Addr + tc.after)).RoundTrip(httptest.NewRequest(http.MethodGet, "https://login.example/", nil)) //nolint:bodyclose // it fails
+			if err == nil || err.Error() != tc.want || strings.Contains(chain(err), "canary") {
+				t.Fatalf("error %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// An accepted CONNECT goes on to the TLS handshake with the host behind the proxy.
+func TestAnAcceptedConnectGoesOnToTheTLSHandshake(t *testing.T) {
+	first := make(chan byte, 1)
+	p := fakeenvproxy.Start(t, 1, func(c net.Conn) {
+		_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\n\r\n")
+		b := make([]byte, 1)
+		_, _ = io.ReadFull(c, b)
+		first <- b[0]
+	})
+	_, err := Redact(through("http://" + p.Addr)).RoundTrip(httptest.NewRequest(http.MethodGet, "https://login.example/", nil)) //nolint:bodyclose // it fails
+	const handshake = 0x16                                                                                                      // RFC 8446 §5.1: the record type a ClientHello is sent in
+	select {
+	case got := <-first:
+		if got != handshake {
+			t.Fatalf("the proxy got byte %#x after its 200, want %#x (error %v)", got, handshake, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("the request never reached the proxy: %v", err)
+	}
+}
+
 // Malformed judges a proxy as Go read it: split credentials, an opaque URL or no host.
 func TestMalformedJudgesTheProxyGoRead(t *testing.T) {
 	for _, tc := range []struct {

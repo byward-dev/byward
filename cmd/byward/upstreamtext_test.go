@@ -91,7 +91,11 @@ func (u *talkingUpstream) logs(owner *testing.T, gateway bool, method, msg strin
 		var listening func(*testing.T) string
 		logs, listening = listenWatch()
 		go func() { defer close(done); run(ctx, nil, env, io.Discard, logs) }()
-		owner.Cleanup(func() { stop(); <-done })
+		owner.Cleanup(func() {
+			http.DefaultClient.CloseIdleConnections() // the client may hold one it never used, and Shutdown waits 5 s for a request on it
+			stop()
+			<-done
+		})
 		addr = listening(t)
 	}
 	return func(t *testing.T, v string) string {

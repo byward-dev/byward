@@ -226,6 +226,9 @@ func TestTokenExchangeRefusalsAreMappedAndNamedWithoutTheIdPsDescription(t *test
 		{"access_denied, 400, is not a refused audience", "", func(e *env) {
 			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.Failure{Error: "access_denied"}))
 		}, idp.Fatal, false, "", "the IdP refused the token exchange (access_denied): allow byward's client"},
+		{"an error value that is no OAuth code", "", func(e *env) {
+			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.Failure{Error: "canary-key"}))
+		}, idp.Fatal, false, "", "(not shown: no OAuth error code)"},
 		{"invalid_scope with a 5xx is the IdP down", "", func(e *env) {
 			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.Failure{Status: http.StatusInternalServerError, Error: "invalid_scope"}))
 		}, idp.Unavailable, false, "", ""},

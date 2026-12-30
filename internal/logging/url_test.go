@@ -3,10 +3,17 @@ package logging
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -187,6 +194,66 @@ func TestARealTransportsErrorNeverQuotesTheAnswer(t *testing.T) {
 				got = strings.TrimPrefix(URLError(err).Error(), `Get "`+tc.srv.URL+`": `)
 			}
 			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// An error about a server's certificate says what is wrong with it, for the host byward asked for, and none of
+// the names in it, which the server chose (#1304). Go's own verification runs over a real connection; macOS's,
+// which words some errors itself, is made here.
+func TestAnErrorAboutACertificateShowsNoneOfItsNames(t *testing.T) {
+	issue := func(name string, ca *x509.Certificate, signer *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
+		t.Helper()
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+			IsCA: ca == nil, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
+		if ca == nil {
+			ca, signer = c, key
+		} else {
+			c.DNSNames = []string{name}
+		}
+		der, err := x509.CreateCertificate(rand.Reader, c, ca, &key.PublicKey, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, err = x509.ParseCertificate(der); err != nil {
+			t.Fatal(err)
+		}
+		return c, key
+	}
+	ca, caKey := issue("SECRET", nil, nil)
+	sameName, _ := issue("SECRET", nil, nil) // another CA of that name, which did not sign
+	leaf, leafKey := issue("SECRET.example", ca, caKey)
+	dial := func(root *x509.Certificate, host string) error {
+		srv := httptest.NewUnstartedServer(nil)
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{leaf.Raw}, PrivateKey: leafKey}}}
+		srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the refused handshake
+		srv.StartTLS()
+		defer srv.Close()
+		pool := x509.NewCertPool()
+		pool.AddCert(root)
+		_, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: host}}}).Get(srv.URL) //nolint:bodyclose // it fails
+		return errors.Unwrap(err)                                                                                                        // of the *url.Error
+	}
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"another host's":         {dial(ca, "upstream.example"), "the server's certificate is not valid for upstream.example"},
+		"an unknown authority's": {dial(sameName, "secret.example"), "tls: failed to verify certificate: x509: certificate signed by unknown authority (possibly because of … (not shown: it quotes what was received)"},
+		"expired, on macOS": {&tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Cert: leaf, Reason: x509.Expired, Detail: "“SECRET.example” certificate is expired"}},
+			"tls: failed to verify certificate: x509: certificate has expired or is not yet valid: … (not shown: it quotes what was received)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.err == nil || !strings.Contains(tc.err.Error(), "SECRET") {
+				t.Fatalf("the client's error = %v, want one naming what the certificate holds", tc.err)
+			}
+			if got := BodyError(tc.err).Error(); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})

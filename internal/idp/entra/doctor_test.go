@@ -165,6 +165,8 @@ func TestDiagnoseReportsEachMisconfigurationWithItsFix(t *testing.T) {
 			check: "entra app and credential", status: doctor.Fail, inMessage: "AADSTS70011", inFix: "reference-error-codes"},
 		{name: "token endpoint unavailable", opts: []fakeidp.Option{fakeidp.FailToken(fakeidp.GrantClientCredentials, &fakeidp.TemporarilyUnavailable)},
 			check: "entra app and credential", status: doctor.Fail, inMessage: "probe failed: HTTP 503 temporarily_unavailable", inFix: "can reach " + Authority},
+		{name: "an error value that is no OAuth code", opts: []fakeidp.Option{fakeidp.FailToken(fakeidp.GrantClientCredentials, &fakeidp.Failure{Error: "canary-key"})},
+			check: "entra app and credential", status: doctor.Fail, inMessage: "probe failed: HTTP 400 (not shown: no OAuth error code)", inFix: "can reach " + Authority},
 		{name: "Entra unreachable", setup: func(t *testing.T, e *env) {
 			rebuild(t, e, func(c *Config) { c.HTTPClient = &http.Client{Transport: refusingTransport{}} })
 		}, check: "entra app and credential", status: doctor.Fail, inMessage: "connection refused", inFix: "can reach " + Authority},

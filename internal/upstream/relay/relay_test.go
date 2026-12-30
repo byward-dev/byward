@@ -1492,6 +1492,20 @@ func TestAClientsRefusedTrailerIsLoggedWithoutItsLine(t *testing.T) {
 	}
 }
 
+// ReverseProxy quotes the protocol a client asks to switch to when it can't be one; the log doesn't (#1304).
+func TestAClientsInvalidUpgradeIsLoggedWithoutItsValue(t *testing.T) {
+	u, _ := url.Parse("http://upstream.invalid/mcp")
+	var logs bytes.Buffer
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader("{}"))
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "SECRET\xff")
+	rec := httptest.NewRecorder()
+	New(slog.New(slog.NewTextHandler(&logs, nil)), u).ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadGateway || strings.Contains(logs.String(), "SECRET") || !strings.Contains(logs.String(), "client tried to switch to invalid protocol … (not shown") {
+		t.Fatalf("status %d, log %q, want 502 and the failure named without the value", rec.Code, logs.String())
+	}
+}
+
 // ours are the broker's cookie names as broker.CookieNames gives them, pinned here as literals.
 var ours = []string{"byw_login_", "byw_consent_", "byw_hint_"}
 
