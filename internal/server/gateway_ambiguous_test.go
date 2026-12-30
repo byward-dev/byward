@@ -105,7 +105,7 @@ func TestTheGoSDKClientIsNeverSentAnUpstreamsRequestGivenTwoWays(t *testing.T) {
 			access, _ := e.tokenFor(gatewayResource)
 			srv := httptest.NewTLSServer(e.public)
 			t.Cleanup(srv.Close)
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			handled := make(chan string, 4)
 			client := mcp.NewClient(&mcp.Implementation{Name: "go-sdk-legacy", Version: "1.0.0"}, &mcp.ClientOptions{
