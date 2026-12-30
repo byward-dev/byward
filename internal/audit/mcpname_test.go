@@ -43,7 +43,7 @@ func TestMCPNameIsTheDecodedNameOrAURIWithoutWhatCanHoldASecret(t *testing.T) {
 // mcp_name is client-supplied text, shown through the proxy's logger: a secret-shaped one redacted,
 // one with a character that is not printable escaped (#690, #657). A resource URI is judged decoded,
 // as the request line's path is: escaping, which its shown path has, would hide a Bearer credential's
-// space from the redaction (#773).
+// space from the redaction (#773). A harmless one over the logger's limits is redacted too (#1306).
 func TestARecordShowsASecretShapedNameRedactedAndAnInvisibleOneEscaped(t *testing.T) {
 	for name, tc := range map[string]struct{ method, header, want, notIn string }{
 		"a Bearer credential":                     {"tools/call", sentinel("Bearer abc.def"), "[REDACTED]", "abc.def"},
@@ -55,7 +55,8 @@ func TestARecordShowsASecretShapedNameRedactedAndAnInvisibleOneEscaped(t *testin
 		"a Bearer credential in a resource path":  {"resources/read", sentinel("https://files.example/Bearer abcdef"), "[REDACTED]", "abcdef"},
 		"a Bearer credential, escaped, in a path": {"resources/read", "https://files.example/Bearer%20abcdef", "[REDACTED]", "abcdef"},
 		"a resource's password, dropped":          {"resources/read", "https://ann:pw@files.example/r", "https://files.example/r", ":pw"},
-		"a resource path over the limit decoded":  {"resources/read", "https://files.example/" + strings.Repeat("a", 2048), "[REDACTED]", "aaa"},
+		"a resource path of 65 escaped commas":    {"resources/read", "https://files.example/" + strings.Repeat("%2C", 65), "[REDACTED]", "%2C"},
+		"a long resource path within the limit":   {"resources/read", "https://files.example/" + strings.Repeat("a", 1500) + "%20b", "https://files.example/" + strings.Repeat("a", 1500) + "%20b", ""},
 		"a resource path over the limit as shown": {"resources/read", "https://files.example/" + strings.Repeat("%20", 700), "[REDACTED]", "%20"},
 		"a plain resource path, shown escaped":    {"resources/read", sentinel("https://files.example/r a"), "https://files.example/r%20a", ""},
 	} {

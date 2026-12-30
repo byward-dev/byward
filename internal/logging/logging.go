@@ -227,7 +227,7 @@ func LooksSecret(s string) bool {
 // The most a value a client or an upstream chooses is read of, by its attribute key (#1306): the
 // access log reads a request's path and methods before any authentication or rate limit, so what one
 // request costs must be small whatever it holds. Each is far above what a real value needs: the
-// longest method the MCP spec names has 36 characters, a host name at most 253.
+// longest method byward sends has 40 characters, and a host name at most 253.
 const (
 	maxMethod = 128
 	maxHost   = 512
@@ -257,7 +257,7 @@ func HiddenAs(key, value string) bool {
 // MaxReread is the longest string LooksSecret reads more than once: one config would show quoted, or
 // with a %, \ or , that the catalogue reads again decoded or as a list's entries (rereads). Each
 // reading is another pass of the catalogue, so a longer such string is redacted unread, which only
-// ever hides more (#657, #828). What a request chooses has a lower limit (HiddenAs). It is at least a
+// ever hides more (#657, #828). A key in readAtMost has a lower limit. It is at least a
 // stdio upstream's MaxStderrLine, so no stderr line is redacted unread for its length
 // (TestNoStderrLineIsRedactedUnreadForItsLength).
 const MaxReread = 8 << 10

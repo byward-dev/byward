@@ -3,7 +3,11 @@ package logging
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -48,16 +52,29 @@ func TestAValueAClientChoosesIsReadUpToItsKeysLimit(t *testing.T) {
 func TestAPathIsLimitedByItsPartsAndByItsQuotedForm(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
-		shown      bool
+		shown      bool // or redacted
 	}{
 		{"64 commas", "/" + strings.Repeat("a,", 64), true},
 		{"65 commas", "/" + strings.Repeat("a,", 65), false},
 		{"1,024 bytes quoted", "/" + strings.Repeat("\x01", 255) + "a", true}, // two quotes, and four bytes for each \x01
 		{"1,025 bytes quoted", "/" + strings.Repeat("\x01", 255) + "aa", false},
 	} {
-		if got := loggedAs(t, "path", tc.path); (got != "[REDACTED]") != tc.shown {
-			t.Errorf("%s: shown as %q, want shown %v", tc.name, got, tc.shown)
+		want := "[REDACTED]"
+		if tc.shown {
+			want = tc.path
 		}
+		if got := loggedAs(t, "path", tc.path); got != want {
+			t.Errorf("%s: logged as %q, want %q", tc.name, got, want)
+		}
+	}
+}
+
+// An error logged under a key with a limit has the limit too.
+func TestAnErrorUnderALimitedKeyIsLimited(t *testing.T) {
+	var buf bytes.Buffer
+	New(&buf, "json").Info("x", slog.Any("path", errors.New(strings.Repeat("x", 1025))))
+	if !strings.Contains(buf.String(), `"path":"[REDACTED]"`) {
+		t.Errorf("an error of 1,025 bytes under path is shown: %s", &buf)
 	}
 }
 
@@ -71,26 +88,40 @@ func TestALongStderrLineOrErrorIsStillShown(t *testing.T) {
 	}
 }
 
-// The work for one value has a fixed most, counted in allocations and not in time: none over a
-// limit, whatever the length, and few within them for the shapes that cost the most.
-func TestTheWorkForOnePathHasAFixedMost(t *testing.T) {
+// requestAllocs is what a request with v as its path and Mcp-Method allocates, its line included.
+func requestAllocs(v string) float64 {
+	h := Middleware(New(io.Discard, "json"), http.NotFoundHandler())
+	r := httptest.NewRequest("GET", "/", nil)
+	r.URL.Path = v
+	r.Header.Set("Mcp-Method", v)
+	return testing.AllocsPerRun(10, func() { h.ServeHTTP(httptest.NewRecorder(), r) })
+}
+
+// The work for one request is bounded, counted in allocations and not in time: a path and Mcp-Method
+// over their limits cost no more than short ones, whatever their length, and a costly path within
+// the limits far less than an unbounded one did.
+func TestTheWorkForOneRequestIsBounded(t *testing.T) {
 	for name, path := range map[string]string{
 		"commas": strings.Repeat(",", 8<<10), "JSON": "[" + strings.Repeat(`"",`, 2700) + `""]`, "not printable": strings.Repeat("\x01", 8<<10),
 	} {
 		if n := testing.AllocsPerRun(10, func() { HiddenAs("path", path) }); n != 0 {
-			t.Errorf("%s: %.0f allocations for a path over the limit, want it unread", name, n)
+			t.Errorf("%s: %.0f allocations to check a path over the limit, want it unread", name, n)
+		}
+		if long, short := requestAllocs(path), requestAllocs("/mcp"); long > short {
+			t.Errorf("%s: %.0f allocations for a request over the limits, and %.0f for a short one, want it unread", name, long, short)
 		}
 	}
 	for name, path := range map[string]string{
-		"64 escaped entries": strings.Repeat(`\n,`, 64) + strings.Repeat(`\n`, 416),
-		"64 JSON strings":    "[" + strings.Repeat(`"a\nb\\nccccccc",`, 60) + `""]`,
-		"nested JSON":        strings.Repeat(`{"":`, 200) + "0" + strings.Repeat("}", 200),
+		"64 commas, every entry escaped":    strings.Repeat(`\n,`, 64) + strings.Repeat(`\n`, 416),
+		"61 JSON strings":                   "[" + strings.Repeat(`"a\nb\\nccccccc",`, 60) + `""]`,
+		"nested JSON, every string escaped": strings.Repeat(`{"\n":"\n","\n":`, 60) + "0" + strings.Repeat("}", 60),
+		"nested JSON":                       strings.Repeat(`{"":`, 200) + "0" + strings.Repeat("}", 200),
 	} {
 		if HiddenAs("path", path) {
 			t.Errorf("%s: redacted, want it read", name)
 		}
-		if n := testing.AllocsPerRun(10, func() { HiddenAs("path", path) }); n > 5000 { // 3,173 at most measured; 8 KiB of such entries took up to 73,803
-			t.Errorf("%s: %.0f allocations, want at most 5000", name, n)
+		if n := testing.AllocsPerRun(10, func() { HiddenAs("path", path) }); n > 25000 { // 6,810 at most measured, about 12,000 with -race; a path of 8 KiB took 75,664 without it
+			t.Errorf("%s: %.0f allocations, want at most 25000", name, n)
 		}
 	}
 }

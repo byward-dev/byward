@@ -263,7 +263,7 @@ func ShownMCPName(method, name string) string {
 		}
 		// The shown path is percent-escaped, which can hide a secret's shape from the logger (a
 		// Bearer credential's space as %20), so it is judged decoded, as the request line's path is:
-		// a secret-shaped one is returned decoded, for the logger to redact whole.
+		// a secret-shaped one, or one over the logger's limits, is returned decoded, for the logger to redact whole.
 		if decoded, err := url.PathUnescape(shown); err == nil && logging.HiddenAs("mcp_name", decoded) {
 			return decoded
 		}
