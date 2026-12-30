@@ -1,0 +1,11 @@
+byward {{ .Chart.AppVersion }} is installed.
+{{- if not .Values.trustedProxies }}
+
+trustedProxies is not set. If an ingress or another reverse proxy is in front of byward, all users share its
+address, and so one rate limit. Have it append the client's address to X-Forwarded-For or,
+if it is the only proxy, replace that header, then set trustedProxies to the addresses it connects from:
+https://github.com/byward-dev/byward/blob/main/docs/how-to/deploy.md#5-trust-the-reverse-proxys-addresses
+{{- end }}
+
+Check the deployment:
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "byward.fullname" . }} -c byward -- byward doctor

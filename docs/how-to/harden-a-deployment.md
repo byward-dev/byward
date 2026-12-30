@@ -27,7 +27,9 @@ supply ([Serve TLS at the proxy](tls.md), [ADR-0019](../adr/0019-packaging.md) Â
       container. The default `127.0.0.1:8080` is reachable only from the same host or pod.
 - [ ] Set `BYWARD_TRUSTED_PROXIES` to the ingress's addresses or CIDRs, e.g. `10.0.0.0/8`.
       Without it, every request seems to come from the ingress. All users then share one rate-limit
-      budget, and logs and audit records show the ingress address. List only proxies you control, and
+      budget, and logs and audit records show the ingress address. Check that the ingress appends the
+      client's address to `X-Forwarded-For`, or, if it is the only proxy, replaces that header: if it passes the client's own on,
+      each client chooses its address. List only proxies you control, and
       a CDN's ranges if one is in front of them: a trusted CIDR that includes client networks lets
       those clients choose their own address. A CDN's ranges are shared, so anyone who can send
       requests from them can choose theirs too. How the address is read from `X-Forwarded-For`:
@@ -348,7 +350,8 @@ plus the names in `BYWARD_ALLOWED_HOSTS`; any other name gets `421`, which stops
 The OAuth endpoints, `/register` included, are rate-limited per client address, with IPv6 grouped
 by /64. The budgets per endpoint: [rate limits](../reference/rate-limits.md#budgets).
 
-- [ ] Set `BYWARD_TRUSTED_PROXIES` ([TLS and the reverse proxy](#tls-and-the-reverse-proxy)), or every user shares one budget.
+- [ ] Set `BYWARD_TRUSTED_PROXIES` ([TLS and the reverse proxy](#tls-and-the-reverse-proxy)), or every user shares one budget. From v0.10
+      byward logs a warning, once per start, when a forwarding header comes from an address that isn't listed.
 - [ ] Raise budgets for offices or VPNs behind one address with `BYWARD_OAUTH_RATE_LIMITS`,
       e.g. `authorize=120,callback=120`. Each value is 1â€“10,000; there is no off switch.
 - [ ] MCP traffic itself is not rate-limited (ADR-0001), only

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -501,8 +502,8 @@ func TestTheRateLimitsLineSaysWhereTheBudgetsAreCounted(t *testing.T) {
 		cfg  config.Config
 		want string
 	}{
-		{"SQLite", config.Config{}, "counted in this proxy's memory (the SQLite store serves one replica)"},
-		{"PostgreSQL", config.Config{StorePostgresDSN: "host=db", RateLimitStoreTimeout: 750 * time.Millisecond},
+		{"SQLite", config.Config{PublicURL: &url.URL{}}, "counted in this proxy's memory (the SQLite store serves one replica)"},
+		{"PostgreSQL", config.Config{PublicURL: &url.URL{}, StorePostgresDSN: "host=db", RateLimitStoreTimeout: 750 * time.Millisecond},
 			"shared by every replica through the PostgreSQL store; when it does not answer within 750ms (BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT), each replica applies its own budget alone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

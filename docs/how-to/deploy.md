@@ -75,7 +75,10 @@ Set `BYWARD_TRUSTED_PROXIES` to the addresses or CIDRs your reverse proxy connec
 `10.0.0.0/8`. byward then reads the client address from `X-Forwarded-For` ([client
 address](../reference/rate-limits.md#client-address)). Without it, every request seems to come from
 the reverse proxy: all users share one rate-limit budget, and audit records show the proxy's address
-as `remote_ip`. List only proxies you control, and a CDN's ranges if one is in front of them. A
+as `remote_ip`. From v0.10 byward logs a warning for it, once per start
+([client address](../reference/rate-limits.md#client-address)), and `byward doctor` warns when TLS ends in
+front of byward. First make sure that the proxy appends the client's address to `X-Forwarded-For`, or, if it is the
+only proxy, replaces that header: if it passes the client's own header on, each client chooses its address. List only proxies you control, and a CDN's ranges if one is in front of them. A
 CDN's ranges are shared: anyone who can send requests from them can choose their own address. A
 link-local entry (`fe80::/10`) or one with a zone (`%eth0`) is refused: give the address the proxy
 connects from on a routable network.
@@ -286,7 +289,8 @@ secrets:
 - The internal listener keeps its default, `127.0.0.1:9090` inside the container. To scrape it
   from another container, set `BYWARD_INTERNAL_LISTEN: 0.0.0.0:9090` and publish no port for it.
 - To find the address for `BYWARD_TRUSTED_PROXIES`, start without it, sign in once and read
-  `remote_ip` in the `login` audit record.
+  `remote_ip` in the `login` audit record. byward's warning about it names an address too (from v0.10), but any
+  client that connects directly can cause that one.
 - Back up `byward-data/state/`, not the whole directory: `store-writes` must stay out of the backup.
 
 ## Example: Kubernetes

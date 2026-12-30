@@ -83,6 +83,21 @@ WANT
 diff "$tmp/policy-peers.want" "$tmp/policy-peers.section" >&2 \
   || fail "the NetworkPolicy does not admit exactly the peers listenerFrom and internalFrom name (above: want, then got)"
 
+# The notes `helm install` prints ask for trustedProxies while it is empty, and only then (#1303). helm
+# template leaves NOTES.txt out, so this is render with another command: a client-side dry run of the
+# install prints it, without a cluster.
+notes() {
+  name=$1
+  shift
+  helm install byward charts/byward --dry-run=client -f "$tmp/base.yaml" "$@" >"$tmp/$name.yaml" 2>"$tmp/$name.err" \
+    || { cat "$tmp/$name.err" >&2; fail "$name: helm install --dry-run=client refused a valid install"; }
+  has "$name" "exec deploy/byward -c byward -- byward doctor"
+}
+notes notes-untrusted
+has notes-untrusted "trustedProxies is not set."
+notes notes-trusted --set trustedProxies=10.0.0.0/8
+lacks notes-trusted "trustedProxies is not set."
+
 render postgres --set replicas=3 --set store.postgres.dsnSecretName=byward-postgres \
   --set idp.provider=oidc --set idp.oidc.issuer=https://idp.example.com --set idp.oidc.clientID=c \
   --set idp.clientSecret.secretName= --set idp.clientKey.secretName=byward-idp-key

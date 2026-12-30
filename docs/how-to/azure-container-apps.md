@@ -104,7 +104,7 @@ see.
 - **No custom VNet.** Which range the edge uses is **unverified**.
 
 Until it is set, every user shares the edge's rate-limit budget, and audit records show the edge's
-address.
+address. From v0.10 byward logs a warning, once per start, and `byward doctor` warns too.
 
 ## 5. The upstream app
 
