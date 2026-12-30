@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,11 +34,7 @@ func TestAForwardingHeaderFromAnUntrustedAddressIsWarnedOfOnce(t *testing.T) {
 				settings = append(settings, "BYWARD_TRUSTED_PROXIES="+tc.trusted)
 			}
 			var logs logsink.Buffer
-			s, err := New(context.Background(), loadConfig(t, "https://mcp.example.com/mcp", settings...), logging.New(&logs, "json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = s.closeStore() })
+			s := started(t, loadConfig(t, "https://mcp.example.com/mcp", settings...), logging.New(&logs, "json"))
 			for _, peer := range []string{"10.0.0.1:4000", "10.0.0.1:4001", "10.0.0.2:4000"} {
 				r := httptest.NewRequest(http.MethodGet, "https://mcp.example.com/authorize?client_id=nobody", nil)
 				r.RemoteAddr = peer
@@ -65,8 +60,8 @@ func TestAForwardingHeaderFromAnUntrustedAddressIsWarnedOfOnce(t *testing.T) {
 			}
 			w := warnings[0]
 			if msg, _ := w["msg"].(string); w["level"] != "WARN" || w["remote_ip"] != "10.0.0.1" ||
-				!strings.Contains(msg, "all users share its address") || !strings.Contains(msg, "a client that connects directly can cause this warning too") {
-				t.Errorf("warning %v, want a WARN with the peer 10.0.0.1, what it means and that a direct client can cause it", w)
+				!strings.Contains(msg, "all users share its address") || !strings.Contains(msg, "append the client's address to X-Forwarded-For, or replace that header, and then list the proxy") || !strings.Contains(msg, "a client that connects directly can cause this warning too") {
+				t.Errorf("warning %v, want a WARN with the peer 10.0.0.1, what it means, what to do and that a direct client can cause it", w)
 			}
 			if strings.Contains(logs.String(), "198.51.100.77") {
 				t.Errorf("the log holds the header's value:\n%s", logs.String())

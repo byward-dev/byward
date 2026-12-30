@@ -84,7 +84,8 @@ diff "$tmp/policy-peers.want" "$tmp/policy-peers.section" >&2 \
   || fail "the NetworkPolicy does not admit exactly the peers listenerFrom and internalFrom name (above: want, then got)"
 
 # The notes `helm install` prints ask for trustedProxies while it is empty, and only then (#1303). helm
-# template leaves NOTES.txt out; a client-side dry run of the install prints it, without a cluster.
+# template leaves NOTES.txt out, so this is render with another command: a client-side dry run of the
+# install prints it, without a cluster.
 notes() {
   name=$1
   shift

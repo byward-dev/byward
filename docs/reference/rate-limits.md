@@ -40,7 +40,11 @@ Raise a budget with `BYWARD_OAUTH_RATE_LIMITS`, for example `authorize=120,callb
   `Forwarded` or `X-Real-IP` header from an address that isn't trusted is logged as a warning that names the setting and,
   as `remote_ip`, that address. It is logged once per start, and never the header's value. A client that connects to
   byward directly can send such a header and cause the warning too, so list the address only if it is your
-  proxy's. If your proxy sends only `Forwarded` or `X-Real-IP`, have it send `X-Forwarded-For` as well.
+  proxy's.
+- **Before you list a proxy, make sure that it appends the client's address to `X-Forwarded-For`, or replaces the
+  header.** byward reads no other. With a listed proxy that passes the client's own `X-Forwarded-For` on, each client
+  chooses its address, for the rate limits and in the audit records. With one that sends only `Forwarded` or
+  `X-Real-IP`, all users still share the proxy's address, and byward no longer warns.
 - **Behind several proxies,** such as a CDN before your ingress, list every one of them, the CDN's published
   address ranges included, and have each append to the `X-Forwarded-For` it receives instead of replacing it.
   Otherwise the client address can be the CDN's. Anyone who can send requests from a listed range can choose

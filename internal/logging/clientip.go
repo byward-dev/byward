@@ -26,16 +26,17 @@ func ClientAddress(trusted []netip.Prefix, next http.Handler) http.Handler {
 
 // WarnOfUntrustedForwarder logs one warning, for the life of the handler, when a request with a
 // forwarding header comes from a TCP peer that is not a trusted proxy (#1303): behind a reverse proxy
-// that setting, the trusted proxies' as the operator gave it, does not list, every user has the proxy's
-// address. Any client can send such a header, so it is logged once and only the peer's address is
-// logged, never the header.
+// that is not trusted, every user has the proxy's address. Any client can send such a header, so it is
+// logged once and only the peer's address is logged, never the header. setting is the trusted proxies'
+// setting as the operator gave it. Trusting a proxy that passes the client's own X-Forwarded-For on
+// would let each client choose its address, so the message asks for that header first.
 func WarnOfUntrustedForwarder(log *slog.Logger, setting string, trusted []netip.Prefix, next http.Handler) http.Handler {
 	var once sync.Once
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if forwarded(r.Header) && !fromTrusted(trusted, r) {
 			once.Do(func() {
 				log.WarnContext(r.Context(), "a request with a forwarding header came from an address that is not a trusted proxy; if it is your reverse proxy's, all users share its address, "+
-					"and so one rate limit, until this setting lists it; a client that connects directly can cause this warning too, so never list an address you do not know; logged once per start",
+					"and so one rate limit: have the proxy append the client's address to X-Forwarded-For, or replace that header, and then list the proxy in this setting; a client that connects directly can cause this warning too, so never list an address you do not know; logged once per start",
 					"setting", setting, "remote_ip", peer(r))
 			})
 		}
