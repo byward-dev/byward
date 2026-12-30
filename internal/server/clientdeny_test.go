@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,11 +33,8 @@ func TestADeniedClientIDsProxyTokenIsRefused(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-		r.Header = mcpHeader(tok)
 		before := len(a.up.Requests())
-		rec := httptest.NewRecorder()
-		a.public.ServeHTTP(rec, r)
+		rec := mcpPing(a.public, tok)
 		reached := len(a.up.Requests()) > before
 		switch {
 		case rec.Code != want:

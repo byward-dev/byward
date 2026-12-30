@@ -213,7 +213,7 @@ func TestTheAppClientAllowlistComesFromItsSetting(t *testing.T) {
 // claims. Tests sign them with the fake's Mint, which needs no connection.
 func entraClaims(oid, azp string, life time.Duration, other map[string]any) map[string]any {
 	now := time.Now()
-	c := map[string]any{"iss": "https://login.microsoftonline.com/" + fixtureTenant + "/v2.0", "aud": fixtureClientID, "tid": fixtureTenant,
+	c := map[string]any{"iss": signedInIssuer, "aud": fixtureClientID, "tid": fixtureTenant,
 		"oid": oid, "sub": oid, "azp": azp, "ver": "2.0", "idtyp": "app", "roles": []string{"MCP.Invoke"},
 		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(life).Unix()}
 	maps.Copy(c, other)

@@ -3,7 +3,6 @@ package server
 import (
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -24,8 +23,9 @@ type keyReloadCase struct {
 	// present gives the token to the proxy's public handler and returns the status.
 	present func(t *testing.T, tok string) int
 	refused int // the status for a token whose key is not listed
-	// unavailable is the status once the keys can no longer be used.
+	// unavailable is the status once the keys can no longer be used, and record the audit reason then.
 	unavailable int
+	record      string
 	logs        *logsink.Buffer
 	// discovered says the keys' URL came from the discovery document, so a restart can find a new one.
 	discovered bool
@@ -42,17 +42,13 @@ func appTokenReload(t *testing.T) keyReloadCase {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
 	}
-	return keyReloadCase{fake: p.fake, refused: http.StatusUnauthorized, unavailable: http.StatusUnauthorized, logs: p.logs,
+	return keyReloadCase{fake: p.fake, refused: http.StatusUnauthorized, unavailable: http.StatusUnauthorized, record: "keys_unavailable", logs: p.logs,
 		mint: func() string {
 			return p.fake.Mint(entraClaims(p.withRole.ServicePrincipalID, p.withRole.ID, time.Hour, nil))
 		},
 		present: func(t *testing.T, tok string) int {
 			t.Helper()
-			r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-			r.Header = mcpHeader(tok)
-			w := httptest.NewRecorder()
-			p.public.ServeHTTP(w, r)
-			return w.Code
+			return mcpPing(p.public, tok).Code
 		}}
 }
 
@@ -62,7 +58,7 @@ func idJAGReload(t *testing.T) keyReloadCase {
 	idpHTTPClient = &http.Client{Transport: oneShot{http.DefaultTransport}}
 	t.Cleanup(func() { idpHTTPClient = orig })
 	e := newIDJAGEnv(t)
-	return keyReloadCase{fake: e.fake, refused: http.StatusBadRequest, unavailable: http.StatusServiceUnavailable, logs: e.logs, discovered: true,
+	return keyReloadCase{fake: e.fake, refused: http.StatusBadRequest, unavailable: http.StatusServiceUnavailable, record: "temporarily_unavailable", logs: e.logs, discovered: true,
 		mint: func() string {
 			now := time.Now()
 			return e.fake.MintWithHeader("RS256", fakeidp.TypIDJAG, map[string]any{"iss": e.fake.Issuer(), "sub": e.fake.User().Subject, "aud": oboPublic,
@@ -136,8 +132,8 @@ func TestTokensAreAcceptedForADayWhileTheIdPsKeysCannotBeReloaded(t *testing.T) 
 				if s := c.present(t, c.mint()); s != c.unavailable {
 					t.Errorf("a day after the last load: %d, want %d", s, c.unavailable)
 				}
-				if l := c.logs.String(); !c.discovered && !strings.Contains(l, `"reason":"keys_unavailable"`) {
-					t.Errorf("the app-only token's refusal is not recorded as keys_unavailable:\n%s", l)
+				if l := c.logs.String(); !strings.Contains(l, `"reason":"`+c.record+`"`) {
+					t.Errorf("the refusal is not recorded as %s:\n%s", c.record, l)
 				}
 				c.fake.Set(fakeidp.WithJWKSUnavailable(false))
 				time.Sleep(time.Minute)

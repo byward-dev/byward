@@ -20,13 +20,14 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
-// jwksTransport is a JWKS in memory, which asks to be cached for a day as Entra's does, for tests on synctest's clock: jwksServer's connections would keep
-// that clock from advancing. Its fields are set between lookups, never during one.
+// jwksTransport is a JWKS in memory, which asks to be cached for a day as Entra's does, for tests on
+// synctest's clock: jwksServer's connections would keep that clock from advancing. Its fields are set between lookups, never during one.
 type jwksTransport struct {
 	keys   []jose.JSONWebKey
 	answer string        // when set, the body instead of the keys
 	down   bool          // answer 503
 	delay  time.Duration // how long an answer takes; past the client's timeout, there is none
+	cached string        // when set, a cache on the way holds this body, and answers unless told no-cache
 
 	mu   sync.Mutex
 	hits int
@@ -45,6 +46,9 @@ func (u *jwksTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: r}, nil
 	}
 	body := u.answer
+	if u.cached != "" && r.Header.Get("Cache-Control") != "no-cache" {
+		body = u.cached
+	}
 	if body == "" {
 		b, err := json.Marshal(map[string]any{"keys": u.keys})
 		if err != nil {
@@ -114,6 +118,22 @@ func TestKeySetReloadsAnHourOldSetAndDropsAWithdrawnKey(t *testing.T) {
 		}
 		if got := keyState(ks, "b"); got != "ok" || u.fetches() != 2 {
 			t.Fatalf("the key still listed: %s after %d fetches, want ok after 2", got, u.fetches())
+		}
+	})
+}
+
+// The JWKS allows caching for a day, so a cache between byward and the IdP could answer a reload.
+func TestAReloadIsNotAnsweredByACacheOnTheWay(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		old, err := json.Marshal(map[string]any{"keys": u.keys})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.cached = string(old)
+		u.withdraw("a")
+		time.Sleep(time.Hour)
+		if got := keyState(ks, "a"); got != "unknown" {
+			t.Fatalf("the withdrawn key: %s, want unknown", got)
 		}
 	})
 }
@@ -375,6 +395,45 @@ func TestAFailedFirstLoadIsNotLoggedAsAReload(t *testing.T) {
 		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
 		if got := keyState(ks, "a"); got != "unavailable" || logs.String() != "" {
 			t.Fatalf("%s, logged %q; want unavailable and nothing logged", got, logs.String())
+		}
+	})
+}
+
+// lockLog is a log handler that notes, when a line is written, whether the key set was locked and
+// whether the callers waiting for the reload had been released.
+type lockLog struct {
+	slog.Handler
+	ks               *KeySet
+	done             chan struct{}
+	locked, released bool
+	lines            int
+}
+
+func (h *lockLog) Handle(context.Context, slog.Record) error {
+	h.lines++
+	if h.locked = !h.ks.mu.TryLock(); !h.locked {
+		h.ks.mu.Unlock()
+	}
+	select {
+	case <-h.done:
+		h.released = true
+	default:
+	}
+	return nil
+}
+
+// A log output that blocks must hold up no lookup, so the warning is written after the lock and the
+// waiting callers are released. The test runs the reload itself: a caller of Key would take the lock
+// at the moment the handler tries it.
+func TestAFailedReloadIsLoggedAfterTheLockAndTheCallersAreReleased(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		h := &lockLog{Handler: slog.NewJSONHandler(t.Output(), nil), ks: ks, done: make(chan struct{})}
+		ks.LogFailedReloads(slog.New(h), "")
+		u.down = true
+		time.Sleep(time.Hour)
+		ks.refetch(context.Background(), h.done)
+		if h.lines != 1 || h.locked || !h.released {
+			t.Fatalf("%d lines, key set locked: %v, callers released: %v; want 1 line, unlocked, released", h.lines, h.locked, h.released)
 		}
 	})
 }

@@ -7,8 +7,8 @@ check.
 **Three shared clients** carry most of them:
 
 - **The IdP client** (`internal/idp/fetch.go`): a 5 s timeout, no redirects, bodies of at most
-  64 KiB, GETs retried twice and only on a transient failure, token requests never retried. It uses
-  the environment proxy (`HTTPS_PROXY`). The IdP is the operator's, so it is not behind the SSRF
+  64 KiB, GETs sent with `Cache-Control: no-cache` and retried twice, only on a transient failure,
+  token requests never retried. It uses the environment proxy (`HTTPS_PROXY`). The IdP is the operator's, so it is not behind the SSRF
   guard: a self-hosted IdP on a private address works.
 - **The SSRF guard** (`internal/ssrfguard`), for every URL a client supplies: `https` on port 443
   only, public addresses only, checked when the connection is dialled (after DNS, so a rebinding

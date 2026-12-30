@@ -445,8 +445,9 @@ The hosted domains need `BYWARD_IDP=google`. Keep the same Google client:
 Only with an OIDC IdP or a preset, not Entra. byward reads the IdP's discovery document once, so it learns of a new
 `jwks_uri` only at a restart (#1337). When an IdP moves its keys and the old URL stops answering, v0.10
 **refuses every token the IdP signs from 24 hours after the last successful key load,** until you restart byward:
-nobody can sign in, and no ID-JAG is accepted. In v0.9, tokens signed by a key byward had already loaded kept
-working. The change is the price of refusing a key the IdP withdrew (#1300).
+nobody can sign in, a refresh fails when the IdP answers it with an ID token, and no ID-JAG is accepted. In v0.9,
+tokens signed by a key byward had already loaded kept working. The change is the price of refusing a key the IdP
+withdrew (#1300).
 
 byward warns from the first failed load: watch the log for `reloading the IdP's signing keys failed`. Its `reason`
 gives the time the keys stop being used.

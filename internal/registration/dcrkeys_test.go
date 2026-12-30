@@ -102,7 +102,8 @@ func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 }
 
 // A CIMD client's key set lives as long as its document, a day at most, but a key the client withdraws
-// is refused once the set is an hour old (#1300).
+// is refused once the set is an hour old (#1300). The key server is the second copy of the one in
+// TestARegisteredClientsReplacedKeyVerifiesWithinAMinute.
 func TestACIMDClientsWithdrawnKeyIsRefusedAfterAnHour(t *testing.T) {
 	e := newAuthEnv(t)
 	var served atomic.Pointer[string]

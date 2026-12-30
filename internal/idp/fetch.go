@@ -97,6 +97,9 @@ func (f *Fetcher) getOnce(ctx context.Context, endpoint string, dst any) (retry 
 		return false, logging.URLError(err)
 	}
 	req.Header.Set("Accept", "application/json")
+	// A cache on the way, such as a TLS-inspecting proxy's, must ask the IdP: an old JWKS would pass for
+	// a reload and keep a withdrawn key in use (ADR-0011, amendment of 2026-12-30).
+	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := f.Client.Do(req)
 	if err != nil {
 		return ctx.Err() == nil, logging.URLError(err)
