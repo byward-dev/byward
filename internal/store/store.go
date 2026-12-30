@@ -95,14 +95,15 @@ type Store interface {
 // Collector removes expired rows (ADR-0007 §1).
 type Collector interface {
 	// Collect deletes codes (pending or consumed) with ExpiresAt <= now, refresh tokens with
-	// IdleExpiresAt <= now, grants with ExpiresAt <= now together with their codes and refresh
-	// tokens, grant revocations with At <= now - GrantRevocationRetention, cut-offs with At <= now - CutOffRetention, clients with ExpiresAt <= now or
-	// never used and CreatedAt <= now - UnusedClientLifetime, consents with ExpiresAt <= now, spent
-	// logins, spent client assertions and consent answers with expiresAt <= now, events with At
-	// <= now - EventRetention, and, in a store with a Relay, its rounds with Expires <= now. An expired spent login, assertion or answer already counts as absent,
-	// so the shared suite cannot see it collected: each adapter tests that with its own row count. A
-	// store shared by several replicas may return nil having deleted nothing while another replica
-	// collects; the rows go at a later call.
+	// IdleExpiresAt <= now, grants with ExpiresAt <= now together with their codes and refresh tokens,
+	// grant revocations with At <= now - GrantRevocationRetention, cut-offs with At <= now -
+	// CutOffRetention, clients with ExpiresAt <= now or never used and CreatedAt <= now -
+	// UnusedClientLifetime, consents with ExpiresAt <= now, spent logins, spent client assertions and
+	// consent answers with expiresAt <= now, events with At <= now - EventRetention, and, in a store
+	// with a Relay, its rounds with Expires <= now. An expired spent login, assertion or answer
+	// already counts as absent, so the shared suite cannot see it collected: each adapter tests that
+	// with its own row count. A store shared by several replicas may return nil having deleted nothing
+	// while another replica collects; the rows go at a later call.
 	Collect(ctx context.Context, now time.Time) error
 }
 
