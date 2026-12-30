@@ -372,7 +372,7 @@ What changed in each byward release, for the operators who run it. The format fo
   byward warns at startup, in `byward check` and in `byward doctor` when the list has a domain other than
   `gmail.com` and no hosted domains are set, with `BYWARD_IDP=oidc` and Google's issuer too; it still starts. See
   [upgrading](docs/how-to/upgrade.md#v010-google-use-hosted-domains-for-a-company).
-- **A gateway resource refuses a message that gives a key it decides on twice, or in another case** (PRLINK, [#1299](https://github.com/byward-dev/byward/issues/1299)).
+- **A gateway resource refuses a message that gives a key it decides on twice, or in another case** ([#1330](https://github.com/byward-dev/byward/pull/1330), [#1299](https://github.com/byward-dev/byward/issues/1299)).
   JSON readers differ on which of two spellings counts. A user of a 2025-11-25 client could name an item their
   tool permissions deny beside one they allow, and an upstream that reads keys without case could run
   the denied one. A 2025-11-25 upstream could send the client a request byward read as a form
