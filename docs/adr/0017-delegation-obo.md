@@ -1,6 +1,6 @@
 # ADR-0017: Delegation — proxy-side Entra On-Behalf-Of in v0.1
 
-- Status: Accepted; amended 2026-11-06 (release), 2026-11-07, 2026-11-08 (#195, #141); amended by ADR-0029, ADR-0033
+- Status: Accepted; amended 2026-11-06 (release), 2026-11-07, 2026-11-08 (#195, #141), 2026-12-30 (#1227); amended by ADR-0029, ADR-0033
 - Date: 2026-11-06
 - Issue: #15 (F14)
 
@@ -100,6 +100,10 @@ Decisions 1 and 5 as "v0.2".
     rate-limited unauthenticated path.
   - It does not clear the cache: errors are never cached, so the next request simply retries, and an
     unauthenticated flush would let anyone force exchanges for every user.
+    _Amended 2026-12-30 (#1227):_ the cost of that, for each request of a user whose exchange is refused, is an
+    error log line, an audit record and up to one exchange at the IdP: concurrent requests share one, so a user has
+    one at a time per upstream and replica. MCP requests are not rate-limited, so a user who keeps calling keeps causing them. Accepted: a pause after a refusal
+    would delay the first request after the administrator consents.
   - The `tenant` it returns is never used.
   - The `/callback/entra` rate limit covers it.
 

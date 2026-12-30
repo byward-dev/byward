@@ -185,7 +185,8 @@ Both checks run before authentication ([ADR-0018](../adr/0018-hardening.md) ยง1โ
       environment. The value stays in the container's configuration (`docker inspect` shows it),
       in the orchestrator's API (a Kubernetes pod spec holds a literal `value:` itself; a
       `secretKeyRef` holds only the Secret's name and key) and, on Linux, in `/proc/<pid>/environ`
-      for byward's own user and root. A PEM key given inline refuses to start unless `--dev` is set. So does a secret file with any
+      for root and, where an init or script runs above byward, in that program's, which byward's own user can read.
+      A PEM key given inline refuses to start unless `--dev` is set. So does a secret file with any
       permission for its group or others (make it mode `0600` or `0400`, owned by the proxy's
       user), unless it is on a read-only mount such as a Kubernetes secret volume (default mode
       `0644`).
@@ -272,7 +273,9 @@ For Google, Okta, Keycloak, Auth0 or another OpenID Connect IdP ([OIDC how-to](o
 `/metrics`, `/livez` and `/readyz` are served only on the internal listener
 (`BYWARD_INTERNAL_LISTEN`, default `127.0.0.1:9090`). They have no authentication. The `Host`
 check there accepts any IP address and `localhost`, which is what the kubelet and Prometheus send,
-plus the names in `BYWARD_ALLOWED_HOSTS`; any other name gets `421`, which stops DNS rebinding.
+plus the names in `BYWARD_ALLOWED_HOSTS`; any other name gets `421`, which stops DNS rebinding. With a gateway
+resource, `/doctor/hidden-names` and `/doctor/unserved-names` there also show names of tools, prompts and resources
+to anyone who reaches the port, stdio upstream processes on the same host included.
 
 - [ ] Keep it on loopback, or in Kubernetes on `:9090` with that port left out of the Service that
       fronts the proxy. Restrict it with a NetworkPolicy to the kubelet and Prometheus.
@@ -419,6 +422,11 @@ holds the user's downstream token, so byward warns at startup and in `doctor` wh
       `doctor`'s `stdio isolation` check must pass: it fails where Landlock is unavailable, where
       `auto` had to allow a command's directory, or where one of byward's own files sits under
       `/etc`, `/opt` or `/usr`. Its warnings name the gaps of an old kernel (Landlock ABI below 9).
+- [ ] On a host without Landlock, run a server you don't trust in a deployment of its own: an unconfined
+      upstream process can read every secret file byward can. A secret given as an environment variable is closed to
+      it in byward's own process, but an init program (`docker run --init`) or an entrypoint script that stays
+      running keeps a copy it can read. If you give secrets as variables there, let nothing run above byward: start it
+      without `--init` and with `exec` from a script.
 - [ ] Keep byward's keys, secret files, store and `TMPDIR` out of `/etc`, `/opt` and `/usr`, which
       every isolated process can read. Mount secrets under a path such as `/run/secrets/byward/`.
 - [ ] Leave `BYWARD_STDIO_ISOLATION_FILE_METADATA` at `refuse`. A server that needs `allow` can change the
