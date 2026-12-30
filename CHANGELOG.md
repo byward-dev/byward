@@ -372,8 +372,8 @@ What changed in each byward release, for the operators who run it. The format fo
   file of that proxy served in an answer's place, or the client's request sent on to another server. byward now drops `X-Accel-*`, `X-Sendfile`, `X-Sendfile2`,
   `X-LIGHTTPD-*`, `X-Reproxy-*`, `X-LiteSpeed-*`, every `*-Cache-Control` field, `Edge-Control`, `Cf-Edge-Cache`,
   cache tags such as `Surrogate-Key` and `Cache-Tag`, `Cache-Groups`, `Cache-Group-Invalidation`, `Netlify-Vary`,
-  `Fly-Replay*`, `Grip-*`, `Endpoint-Load-Metrics*`, `Refresh`, the four `X-Envoy-*` headers Envoy obeys, and the
-  `Content-Type` of Fly's and GRIP's instructions. `X-Accel-Buffering` still passes, since streaming servers need it. The full list with its
+  `Fly-Replay*`, `Grip-*`, `Endpoint-Load-Metrics*`, `Refresh`, the four `X-Envoy-*` headers Envoy obeys, and
+  replaces the `Content-Type` of Fly's and GRIP's instructions with `application/octet-stream`. `X-Accel-Buffering` still passes, since streaming servers need it. The full list with its
   sources is in [ADR-0018](docs/adr/0018-hardening.md). See
   [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
 - **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1270](https://github.com/byward-dev/byward/pull/1270), [#1176](https://github.com/byward-dev/byward/issues/1176)).

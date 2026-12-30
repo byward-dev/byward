@@ -1,6 +1,6 @@
 # ADR-0018: Hardening — Origin and Host checks, bounded HTTP, Rewrite-only proxying
 
-- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171), 2026-12-28 (§4, #1200; §6, #1176; §9, #1242), 2026-12-29 (§9, #1247); amended by ADR-0032 (§1–2)
+- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171), 2026-12-28 (§4, #1200; §6, #1176; §9, #1242), 2026-12-29 (§9, #1247; §6, #1203), 2026-12-30 (§6, #1305); amended by ADR-0032 (§1–2)
 - Date: 2026-11-06
 - Issue: #18 (F17)
 
@@ -360,7 +360,7 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
   | `X-Envoy-Immediate-Health-Check-Fail`, `-Ratelimited`, `-Upstream-Canary`, `-Decorator-Operation` | Envoy: takes byward out of load balancing, stops retrying, changes its statistics and its spans' names | [Envoy, headers consumed from upstream](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/router_filter) |
   | `Refresh` | A browser goes to another URL, as with the redirects the relay already refuses | [MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Refresh) |
 
-- **The two types are dropped from `Content-Type`,** since the instructions are then in the body, which the relay
+- **The two types become `application/octet-stream`,** since the instructions are then in the body, which the relay
   never changes. No MCP answer has either.
 - **`X-Accel-Buffering` still passes:** a streaming server turns nginx's buffering off with it, and it changes
   nothing beyond its own answer. So does `Vary`, a standard field that stores nothing beside byward's `no-store`.

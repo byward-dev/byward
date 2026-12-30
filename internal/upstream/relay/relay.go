@@ -176,7 +176,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 					delete(res.Header, k)
 				}
 			}
-			dropInstructionTypes(res.Header)
+			neutralType(res.Header)
 			res.Header.Del("WWW-Authenticate")
 			// Strict-Transport-Security is the proxy's, from its public URL (#225): an upstream's
 			// would come first, or alone after an informational response, and browsers keep only the
@@ -583,18 +583,25 @@ var frontProxyHeaders = map[string]bool{"X-Sendfile": true, "X-Sendfile2": true,
 // instructions: Fly Proxy's replay, and a GRIP proxy's hold.
 var instructionTypes = []string{"application/vnd.fly.replay+json", "application/grip-instruct"}
 
-// dropInstructionTypes removes each Content-Type of h that is one of instructionTypes, parameters or
-// not. No MCP answer has one; the body still reaches the client, with no type.
-func dropInstructionTypes(h http.Header) {
-	kept := slices.DeleteFunc(h["Content-Type"], func(v string) bool {
+// neutralType removes each Content-Type of h that is one of instructionTypes, as dropOwnSetCookies
+// removes a cookie. No MCP answer has one. When none is left it is application/octet-stream: without a
+// type, net/http guesses one or not by whether the body or ReverseProxy's flush comes first. The type is
+// not read with mime.ParseMediaType, which gives none for a value that repeats a parameter.
+func neutralType(h http.Header) {
+	sent := h["Content-Type"]
+	kept := make([]string, 0, len(sent))
+	for _, v := range sent {
 		t, _, _ := strings.Cut(v, ";")
-		return slices.Contains(instructionTypes, strings.ToLower(strings.TrimSpace(t)))
-	})
-	if len(kept) == 0 {
-		h.Del("Content-Type")
-		return
+		if !slices.Contains(instructionTypes, strings.ToLower(strings.TrimSpace(t))) {
+			kept = append(kept, v)
+		}
 	}
-	h["Content-Type"] = kept
+	if len(kept) < len(sent) {
+		if len(kept) == 0 {
+			kept = []string{"application/octet-stream"}
+		}
+		h["Content-Type"] = kept
+	}
 }
 
 // upstreamOriginHeaders carry reporting, browser policy, client hints or alternative routing for an origin.

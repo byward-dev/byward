@@ -23,7 +23,8 @@ var steeringHeaders = map[string]string{
 	"ExampleCDN-Cache-Control": "max-age=600", // RFC 9213 §2.2's own example of a cache's own field: any name with that ending
 	"Edge-Control":             "max-age=600", "Cf-Edge-Cache": "cache,platform=wordpress",
 	"X-Accel-Expires": "600", "X-Accel-Redirect": "/internal/x", "X-Accel-Limit-Rate": "1", "X-Accel-Charset": "utf-7",
-	"X-Accel-Example": "x", "X-LIGHTTPD-Example": "x", "X-Reproxy-Example": "x", "X-LiteSpeed-Example": "x", // the whole family, not only the names in use
+	"X-Accel-Example": "x", "X-LIGHTTPD-Example": "x", "X-Reproxy-Example": "x", "X-LiteSpeed-Example": "x",
+	"Fly-ReplayExample": "x", "Grip-Example": "x", "Endpoint-Load-MetricsExample": "x", // the whole family, not only the names in use
 	"X-Sendfile": "/srv/x", "X-Sendfile2": "/srv/x 0-1", "X-LIGHTTPD-send-file": "/srv/x", "X-LIGHTTPD-KBytes-per-second": "1",
 	"X-Reproxy-URL": "http://internal.example/x", "X-Reproxy-File": "/srv/x",
 	"X-LiteSpeed-Location": "/internal/x", "X-LiteSpeed-Purge": "*", "X-LiteSpeed-Tag": "t", "X-LiteSpeed-Vary": "cookie=x",
@@ -41,7 +42,7 @@ var steeringHeaders = map[string]string{
 // keptHeaders are response headers of an upstream that still reach the client: a streaming server needs
 // X-Accel-Buffering, and the others only resemble a dropped one.
 var keptHeaders = map[string]string{"X-Accel-Buffering": "no", "Vary": "Accept", "X-RateLimit-Remaining": "7", "X-Cache-Status": "none",
-	"X-Envoy-Upstream-Service-Time": "3"}
+	"X-Envoy-Upstream-Service-Time": "3", "Fly-Request-Id": "x"}
 
 // wantNoSteering fails for each of steeringHeaders in h, which is what of an answer.
 func wantNoSteering(t *testing.T, what string, h http.Header) {
@@ -142,29 +143,52 @@ func TestAGatewayUpstreamCannotSteerAProxyInFrontOfByward(t *testing.T) {
 }
 
 // Nor by its answer's body: a type that makes a front proxy read the body as instructions never reaches
-// the client of a direct resource, however it is written, while the body and every other type do (#1305).
-// want "" is no Content-Type.
+// the client of a direct resource, whatever the answer's method and status, while the body does (#1305).
+// Left with no type, the answer is application/octet-stream; any other type is the upstream's own.
 func TestAnUpstreamsAnswerIsNeverTypedAsInstructionsToAFrontProxy(t *testing.T) {
-	for _, tc := range []struct{ name, sent, want string }{
-		{"Fly's replay", "application/vnd.fly.replay+json", ""},
-		{"a GRIP hold", "application/grip-instruct", ""},
-		{"another case, with a parameter", " Application/VND.fly.Replay+JSON ; charset=utf-8", ""},
-		{"JSON", "application/json; charset=utf-8", "application/json; charset=utf-8"},
+	const neutral, fly, grip = "application/octet-stream", "application/vnd.fly.replay+json", "application/grip-instruct"
+	for _, tc := range []struct {
+		name, method string
+		status       int
+		sent         []string
+		want         string
+	}{
+		{"Fly's replay", http.MethodPost, 200, []string{fly}, neutral},
+		{"a GRIP hold", http.MethodPost, 200, []string{grip}, neutral},
+		{"in mixed case, with a parameter", http.MethodPost, 200, []string{" Application/VND.fly.Replay+JSON ; charset=utf-8"}, neutral},
+		{"with a parameter given twice", http.MethodPost, 200, []string{grip + "; a=1; a=2"}, neutral},
+		{"on a failure", http.MethodPost, 500, []string{grip}, neutral},
+		{"on a stream", http.MethodGet, 200, []string{grip}, neutral},
+		{"after JSON", http.MethodPost, 200, []string{"application/json", grip}, "application/json"},
+		{"before JSON", http.MethodPost, 200, []string{grip, "application/json"}, "application/json"},
+		{"JSON", http.MethodPost, 200, []string{"application/json; charset=utf-8"}, "application/json; charset=utf-8"},
+		{"another +json type", http.MethodPost, 500, []string{"application/problem+json"}, "application/problem+json"},
+		{"no type and no body", http.MethodPost, 204, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := start(t)
-			e.up.Handler = func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", tc.sent)
-				_, _ = io.WriteString(w, `{"app":"other"}`)
+			body := `{"app":"other"}`
+			if tc.status == http.StatusNoContent {
+				body = ""
 			}
-			res, err := e.srv.Client().Do(mcpRequest(t.Context(), e.srv, goodToken, `{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+			e.up.Handler = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header()["Content-Type"] = tc.sent
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, body)
+			}
+			req := mcpRequest(t.Context(), e.srv, goodToken, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+			if tc.method == http.MethodGet {
+				req = mcpRequest(t.Context(), e.srv, goodToken, "")
+				req.Method = tc.method
+			}
+			res, err := e.srv.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
 			got, err := io.ReadAll(res.Body)
 			_ = res.Body.Close()
-			if types := res.Header.Values("Content-Type"); err != nil || string(got) != `{"app":"other"}` || strings.Join(types, ", ") != tc.want {
-				t.Fatalf("types %q, body %q, %v; want %q and the upstream's body", types, got, err, tc.want)
+			if types := strings.Join(res.Header.Values("Content-Type"), ", "); err != nil || res.StatusCode != tc.status || string(got) != body || types != tc.want {
+				t.Fatalf("status %d, types %q, body %q, %v; want %d, %q and the upstream's body", res.StatusCode, types, got, err, tc.status, tc.want)
 			}
 		})
 	}
