@@ -36,7 +36,7 @@ func WarnOfUntrustedForwarder(log *slog.Logger, setting string, trusted []netip.
 		if forwarded(r.Header) && !fromTrusted(trusted, r) {
 			once.Do(func() {
 				log.WarnContext(r.Context(), "a request with a forwarding header came from an address that is not a trusted proxy; if it is your reverse proxy's, all users share its address, "+
-					"and so one rate limit: have the proxy append the client's address to X-Forwarded-For, or replace that header, and then list the proxy in this setting; a client that connects directly can cause this warning too, so never list an address you do not know; logged once per start",
+					"and so one rate limit: have the proxy append the client's address to X-Forwarded-For or, if it is the only proxy, replace that header, and then list the proxy in this setting; a client that connects directly can cause this warning too, so never list an address you do not know; logged once per start",
 					"setting", setting, "remote_ip", peer(r))
 			})
 		}

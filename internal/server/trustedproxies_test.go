@@ -60,7 +60,7 @@ func TestAForwardingHeaderFromAnUntrustedAddressIsWarnedOfOnce(t *testing.T) {
 			}
 			w := warnings[0]
 			if msg, _ := w["msg"].(string); w["level"] != "WARN" || w["remote_ip"] != "10.0.0.1" ||
-				!strings.Contains(msg, "all users share its address") || !strings.Contains(msg, "append the client's address to X-Forwarded-For, or replace that header, and then list the proxy") || !strings.Contains(msg, "a client that connects directly can cause this warning too") {
+				!strings.Contains(msg, "all users share its address") || !strings.Contains(msg, "append the client's address to X-Forwarded-For or, if it is the only proxy, replace that header, and then list the proxy") || !strings.Contains(msg, "a client that connects directly can cause this warning too") {
 				t.Errorf("warning %v, want a WARN with the peer 10.0.0.1, what it means, what to do and that a direct client can cause it", w)
 			}
 			if strings.Contains(logs.String(), "198.51.100.77") {
@@ -89,6 +89,12 @@ func TestTheRateLimitsLineSpeaksOfTrustedProxies(t *testing.T) {
 			r := rateLimitsResult(loadConfig(t, tc.public, tc.settings...))
 			if string(r.Status) != tc.status || strings.Contains(r.Message+r.Fix, "BYWARD_TRUSTED_PROXIES") != tc.says {
 				t.Errorf("%s: %q (fix %q); want %s, naming the setting: %v", r.Status, r.Message, r.Fix, tc.status, tc.says)
+			}
+			if tc.status == "warn" && !strings.Contains(r.Fix, "append the client's address to X-Forwarded-For or, if it is the only proxy, replace that header, then set") {
+				t.Errorf("fix %q does not say what the proxy must send first", r.Fix)
+			}
+			if tc.says && !strings.Contains(r.Message+r.Fix, "docs/how-to/deploy.md, section 5") {
+				t.Errorf("%q (fix %q) does not name the guide that says what the proxy must send first", r.Message, r.Fix)
 			}
 			if !strings.Contains(r.Message, "counted in this proxy's memory") {
 				t.Errorf("%q does not say where the budgets are counted", r.Message)

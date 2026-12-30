@@ -77,8 +77,8 @@ address](../reference/rate-limits.md#client-address)). Without it, every request
 the reverse proxy: all users share one rate-limit budget, and audit records show the proxy's address
 as `remote_ip`. From v0.10 byward logs a warning for it, once per start
 ([client address](../reference/rate-limits.md#client-address)), and `byward doctor` warns when TLS ends in
-front of byward. First make sure that the proxy appends the client's address to `X-Forwarded-For`, or replaces that
-header: if it passes the client's own header on, each client chooses its address. List only proxies you control, and a CDN's ranges if one is in front of them. A
+front of byward. First make sure that the proxy appends the client's address to `X-Forwarded-For`, or, if it is the
+only proxy, replaces that header: if it passes the client's own header on, each client chooses its address. List only proxies you control, and a CDN's ranges if one is in front of them. A
 CDN's ranges are shared: anyone who can send requests from them can choose their own address. A
 link-local entry (`fe80::/10`) or one with a zone (`%eth0`) is refused: give the address the proxy
 connects from on a routable network.

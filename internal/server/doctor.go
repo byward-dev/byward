@@ -196,9 +196,9 @@ func rateLimitsResult(cfg *config.Config) doctor.Result {
 		return doctor.CheckRateLimits.Result(doctor.Pass, counted, "")
 	case cfg.PublicURL.Scheme == "https" && cfg.TLSCertFile == "":
 		return doctor.CheckRateLimits.Result(doctor.Warn, counted+"; the public URL is https and byward serves no TLS, so a reverse proxy is in front of it, and with no trusted proxy set all users share that proxy's address, and so one budget",
-			"have the reverse proxy append the client's address to X-Forwarded-For, or replace that header, then set "+name+" to the addresses it connects from (docs/how-to/deploy.md, section 5)")
+			"have the reverse proxy append the client's address to X-Forwarded-For or, if it is the only proxy, replace that header, then set "+name+" to the addresses it connects from (docs/how-to/deploy.md, section 5)")
 	}
-	return doctor.CheckRateLimits.Result(doctor.Pass, counted+"; no trusted proxy is set: behind a reverse proxy, set "+name+", or all users share one budget", "")
+	return doctor.CheckRateLimits.Result(doctor.Pass, counted+"; no trusted proxy is set: behind a reverse proxy, all users share one budget until "+name+" lists it (docs/how-to/deploy.md, section 5, says what the proxy must send first)", "")
 }
 
 // budgetsCounted says where the per-address OAuth budgets are counted.

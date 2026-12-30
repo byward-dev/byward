@@ -28,7 +28,7 @@ supply ([Serve TLS at the proxy](tls.md), [ADR-0019](../adr/0019-packaging.md) Â
 - [ ] Set `BYWARD_TRUSTED_PROXIES` to the ingress's addresses or CIDRs, e.g. `10.0.0.0/8`.
       Without it, every request seems to come from the ingress. All users then share one rate-limit
       budget, and logs and audit records show the ingress address. Check that the ingress appends the
-      client's address to `X-Forwarded-For`, or replaces that header: if it passes the client's own on,
+      client's address to `X-Forwarded-For`, or, if it is the only proxy, replaces that header: if it passes the client's own on,
       each client chooses its address. List only proxies you control, and
       a CDN's ranges if one is in front of them: a trusted CIDR that includes client networks lets
       those clients choose their own address. A CDN's ranges are shared, so anyone who can send
