@@ -383,7 +383,8 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   arguments of a call into these headers. byward passes them to a 2026-07-28 upstream as the client sent them, and at a
   direct resource to any HTTP upstream: MCP has a server in between forward one it doesn't recognize and otherwise
   ignore it. MCP requires the upstream server to compare those its tool declares and to refuse a mismatch. If something between byward and
-  the upstream routes or limits by such a header, remember that a signed-in user can set it to anything.
+  the upstream routes or limits by such a header, remember that a signed-in user can set it to anything
+  ([security posture](../security-posture.md#known-gaps)).
 - **A 2025-11-25 client can't call a tool that needs `Mcp-Param-*` headers.** When a 2026-07-28 upstream's tool
   declares `x-mcp-header` and the upstream checks the header, it refuses the call with `-32020`: such a client
   doesn't send these headers, and byward doesn't add them. The client is told that the tool needs headers it can't send. A 2026-07-28 client, or a direct resource, isn't
