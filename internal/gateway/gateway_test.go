@@ -616,6 +616,7 @@ func TestEachFailedListLeavesItsUpstreamOutWithItsReason(t *testing.T) {
 		}), OmittedUnavailable},
 		{"no JSON-RPC answer", answer(`not json`), OmittedUnavailable},
 		{"a JSON-RPC error", answer(`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"secret upstream text"}}`), OmittedError},
+		{"a list with an item that is no object", answer(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"x"},1]}}`), OmittedInvalid},
 		{"a result that is no list", answer(`{"jsonrpc":"2.0","id":1,"result":{"tools":"none"}}`), OmittedInvalid},
 		{"an answer over the byte bound", answer(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"` + strings.Repeat("x", 300) + `"}]}}`), OmittedOverBound},
 		{"pages over the item bound", &fakeUpstream{name: "b", tools: []string{"x", "y", "z"}, pageSize: 1}, OmittedOverBound},

@@ -50,6 +50,8 @@ func TestARequestWithADecidedKeyGivenTwoWaysReachesNoUpstream(t *testing.T) {
 	up := &fakeUpstream{name: "a", tools: []string{"x", "z"}, prompts: []string{"x", "z"}, uris: []string{"file:///x", "file:///z"}}
 	// one upstream: which upstream a name is of plays no part in the refusal.
 	g, _ := legacyGateway(t, legacyRing(t), time.Now, up)
+	var read []string // the audit record's method and name, told before the refusal
+	g.c.Read = func(_ *http.Request, method, name string) { read = append(read, method+" "+name) }
 	sid := initialized(t, g, "tid:oid")
 	for _, k := range []*Kind{Tools, Prompts, Resources} { // so a call below would go straight to the upstream
 		legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":1,"method":"`+k.list+`","params":{}}`)
@@ -65,10 +67,14 @@ func TestARequestWithADecidedKeyGivenTwoWaysReachesNoUpstream(t *testing.T) {
 		for way, members := range twoWays(c.key, c.value, c.other) {
 			t.Run(c.method+" "+c.key+" "+way, func(t *testing.T) {
 				before := up.asked()
+				read = nil
 				wantAmbiguous(t, legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":3,"method":"`+c.method+`","params":{`+c.rest+`,`+members+`}}`), "3")
 				wantAmbiguous(t, postMeta(g, caller("tid:oid"), meta, c.method, c.rest+`,`+members), "7")
 				if n := up.asked() - before; n != 0 {
 					t.Errorf("the upstream got %d requests, want none", n)
+				}
+				if len(read) != 2 || !strings.HasPrefix(read[0], c.method+" ") || read[1] != read[0] {
+					t.Errorf("read for the audit %q, want each client's %s", read, c.method)
 				}
 			})
 		}
@@ -97,15 +103,16 @@ func TestARequestWithADecidedKeyGivenTwoWaysReachesNoUpstream(t *testing.T) {
 	}
 }
 
-// A key byward decides nothing on is the upstream's to read: a tool's arguments pass on, whatever
-// their keys, from a client of either version.
+// A key byward decides nothing on is the upstream's to read: a repeated one, and a tool's arguments
+// whatever their keys, are no reason to refuse. (In a 2026-07-28 call the mirrored-header check, which is
+// Locate's, still refuses a key repeated beside the name.)
 func TestKeysTheGatewayDoesNotDecideOnPassOnHoweverGiven(t *testing.T) {
 	up := &fakeUpstream{name: "a", tools: []string{"x"}}
 	// one upstream: which upstream the call goes to plays no part.
 	g, _ := legacyGateway(t, legacyRing(t), time.Now, up)
-	const params, want = `"name":"a_x","arguments":{"name":1,"Name":2,"name":3}`, `{\"name\":1,\"Name\":2,\"name\":3}`
+	const params, want = `"name":"a_x","other":1,"Other":2,"arguments":{"name":1,"Name":2,"name":3}`, `{\"name\":1,\"Name\":2,\"name\":3}`
 	for version, w := range map[string]*httptest.ResponseRecorder{
-		LegacyVersion: legacyPost(g, "tid:oid", initialized(t, g, "tid:oid"), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{`+params+`}}`),
+		LegacyVersion: legacyPost(g, "tid:oid", initialized(t, g, "tid:oid"), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"other":3,`+params+`}}`),
 		Version:       postMeta(g, caller("tid:oid"), meta, "tools/call", params),
 	} {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
@@ -149,8 +156,9 @@ func TestAClientsAnswerGivenTwoWaysReachesNoUpstream(t *testing.T) {
 	} {
 		for way, members := range twoWays(key, values[0], values[1]) {
 			t.Run(key+" "+way, func(t *testing.T) {
+				before := len(l.Answered())
 				wantAmbiguous(t, legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":"l.Nw",`+members+`}`), "null")
-				if got := l.Answered(); len(got) != 0 {
+				if got := l.Answered()[before:]; len(got) != 0 {
 					t.Errorf("the upstream got %q, want nothing", got)
 				}
 			})
@@ -181,11 +189,20 @@ func TestAnUpstreamsRequestWithADecidedKeyGivenTwoWaysNeverReachesTheClient(t *t
 		t.Run(a.name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
 			upstream := func() *fakelegacy.Upstream {
-				return &fakelegacy.Upstream{Ask: "elicitation/create", AskID: a.id, RawAsk: a.raw}
+				return &fakelegacy.Upstream{Ask: "elicitation/create", AskID: a.id, RawAsk: a.raw, WithinCall: WithinCall}
+			}
+			inSlot := func(l *fakelegacy.Upstream) { // else a busy upstream's slots could refuse the refusal
+				t.Helper()
+				l.Lock()
+				defer l.Unlock()
+				if l.Outside != 0 {
+					t.Errorf("%d refusals sent outside the call's own in-flight slot, want none", l.Outside)
+				}
 			}
 			told := []string{"l  ambiguous"}
 
-			g, ev := sealingGatewayEvents(t, legacyRing(t), clock, upstream())
+			l := upstream()
+			g, ev := sealingGatewayEvents(t, legacyRing(t), clock, l)
 			sid := legacyPost(g, "tid:oid", "", initializeDeclaring(`{"elicitation":{"form":{}},"sampling":{},"roots":{}}`)).Header().Get(mcpsession.Header)
 			w := <-askedCall(g, "tid:oid", sid)
 			if ct := w.Header().Get("Content-Type"); ct != "application/json" {
@@ -197,14 +214,17 @@ func TestAnUpstreamsRequestWithADecidedKeyGivenTwoWaysNeverReachesTheClient(t *t
 			if got := ev.recorded(&ev.refused); !slices.Equal(got, told) {
 				t.Errorf("told %q, want %q", got, told)
 			}
+			inSlot(l)
 
-			g, ev = legacyUpGatewayEvents(t, clock, upstream(), withParks(t, clock))
+			l = upstream()
+			g, ev = legacyUpGatewayEvents(t, clock, l, withParks(t, clock))
 			if text := answerText(served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{"form":{}}`))); !strings.Contains(text, `"code":-32600`) || strings.Contains(text, "input_required") {
 				t.Errorf("a 2026-07-28 client's call ended with %s, want the upstream to get -32600 and the client no input request", text)
 			}
 			if got := ev.recorded(&ev.refused); !slices.Equal(got, told) {
 				t.Errorf("told %q, want %q", got, told)
 			}
+			inSlot(l)
 		})
 	}
 }
@@ -216,14 +236,15 @@ func TestAListedItemWhoseNameIsGivenTwoWaysIsLeftOut(t *testing.T) {
 		value := map[*Kind]string{Tools: `"z"`, Prompts: `"z"`, Resources: `"file:///z"`}[k]
 		good := map[*Kind]string{Tools: `"x"`, Prompts: `"x"`, Resources: `"file:///x"`}[k]
 		want := map[*Kind]string{Tools: "l_x", Prompts: "l_x", Resources: "l+file:///x"}[k]
-		for way, members := range twoWays(k.key(), value, `"other"`) {
+		other := map[*Kind]string{Tools: `"other"`, Prompts: `"other"`, Resources: `"file:///other"`}[k]
+		for way, members := range twoWays(k.key(), value, other) {
 			t.Run(k.Noun+" "+way, func(t *testing.T) {
 				l := modern(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					var m struct{ ID json.RawMessage }
 					body, _ := io.ReadAll(r.Body)
 					_ = json.Unmarshal(body, &m)
 					w.Header().Set("Content-Type", "application/json")
-					_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(m.ID)+`,"result":{"resultType":"complete","`+k.field+`":[{`+members+`},{"`+k.key()+`":`+good+`,"Title":1,"title":2}]}}`)
+					_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(m.ID)+`,"result":{"resultType":"complete","`+k.field+`":[{`+members+`},{"`+k.key()+`":`+good+`,"Title":1,"title":2,"title":3}]}}`)
 				}))
 				g, _ := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), l)
 				var got []string

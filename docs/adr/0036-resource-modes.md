@@ -405,7 +405,8 @@ decides something):
      (`mcpmessage.Unambiguous`) for both protocol versions and both directions. A client's gets HTTP
      400 and `-32600`; an upstream's request during a call gets `-32600` and never reaches the client; a
      listed item whose name or URI is given so is left out of the list. Keys byward does not decide on,
-     such as those inside a tool's arguments, are passed on as they are.
+     such as those inside a tool's arguments, are no reason to refuse. The mirrored-header check of a
+     2026-07-28 call stays stricter: it refuses any key repeated beside the name, with `-32020`.
    - **Lists are filtered by the same rule as calls,** and a hidden name answers exactly as a missing one
      (§11). Both read the caller's visible catalogue (§20).
    - A caller set a rule names but `callers` does not define refuses startup; one that no rule uses

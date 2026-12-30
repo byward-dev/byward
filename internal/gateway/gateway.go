@@ -355,7 +355,7 @@ func (g *Gateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if refusedAmbiguous(w, env, msg, g.modernPaths()...) {
 		return
 	}
-	version := versionOf(p.Params)
+	version := versionOf(msg)
 	if version != Version {
 		data := map[string]any{"supported": []string{Version}, "requested": version}
 		writeJSON(w, http.StatusBadRequest, answer.ErrorWithData(env.ID, codeUnsupportedVersion, "Unsupported protocol version: this gateway resource serves "+Version+" only", data))
@@ -451,12 +451,12 @@ func bodyName(method string, params map[string]json.RawMessage) string {
 	return name
 }
 
-// versionOf is the protocol version params' _meta names, "" when there is none or it is not a string.
-func versionOf(params map[string]json.RawMessage) string {
-	var meta map[string]json.RawMessage
-	_ = json.Unmarshal(params["_meta"], &meta)
+// versionOf is the protocol version at mcpmessage.PathVersion in msg, "" when there is none or it is
+// not a string.
+func versionOf(msg []byte) string {
+	last := len(mcpmessage.PathVersion) - 1
 	var v string
-	_ = json.Unmarshal(meta[metaPrefix+"protocolVersion"], &v)
+	_ = json.Unmarshal(exactly(msg, mcpmessage.PathVersion[:last])[mcpmessage.PathVersion[last]], &v)
 	return v
 }
 

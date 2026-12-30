@@ -64,7 +64,7 @@ func TestUnambiguousRefusesOnlyAKeyOnThePathsGivenTwoWays(t *testing.T) {
 		{"every key once", `{"params":{"name":"x","caps":{"form":{}}},"result":[{"a":1}]}`, true},
 		{"no path present", `{"id":1}`, true},
 		{"a value of another kind on the way", `{"params":["name","name"]}`, true},
-		{"keys off the paths", `{"id":1,"ID":2,"params":{"arguments":{"name":1,"Name":2},"x":1,"X":2}}`, true},
+		{"keys off the paths", `{"id":1,"ID":2,"params":{"arguments":{"name":1,"Name":2},"x":1,"X":2,"x":3}}`, true},
 		{"keys inside a targeted value", `{"result":{"a":1,"A":2,"a":3}}`, true},
 		{"the last key twice", `{"params":{"name":"x","name":"x"}}`, false},
 		{"the last key in another case after it", `{"params":{"name":"x","Name":"y"}}`, false},

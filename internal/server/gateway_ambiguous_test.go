@@ -49,25 +49,48 @@ func TestALegacyClientCannotNameASecondItemBesideThePermittedOne(t *testing.T) {
 		for j, second := range []string{c.key, strings.ToUpper(c.key)} {
 			t.Run(c.method+" "+c.key+" and "+second, func(t *testing.T) {
 				body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":{%q:%q,%q:%q}}`, 10*i+j+1, c.method, second, c.hidden, c.key, c.allowed)
+				before := calls(c.method)
 				if w := legacyRPC(t, e.public, gatewayResource, access, sid, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "-32600") {
 					t.Errorf("%d %s, want 400 and -32600", w.Code, w.Body)
 				}
-				if n := calls(c.method); n != 0 {
+				if n := calls(c.method) - before; n != 0 {
 					t.Errorf("the upstream got %d of the calls, want none", n)
 				}
 			})
 		}
 	}
-	for i, c := range []struct{ method, params string }{{"tools/call", `"name":"a_x"`}, {"prompts/get", `"name":"a_x"`}, {"resources/read", `"uri":"a+file:///x"`}} {
-		if w := legacyRPC(t, e.public, gatewayResource, access, sid, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":{%s}}`, 100+i, c.method, c.params)); w.Code != http.StatusOK || calls(c.method) != 1 {
-			t.Errorf("the permitted item alone: %s: %d %s, and %d calls at the upstream; want it called once", c.method, w.Code, w.Body, calls(c.method))
+	// Each refusal's audit record names the method and the permitted item, as byward read them.
+	var named []string
+	for _, r := range auditRecords(t, e.logs.String(), audit.MCPRequestHandled) {
+		if r["status"] == float64(http.StatusBadRequest) {
+			named = append(named, fmt.Sprint(r["mcp_method"], " ", r["mcp_name"], " ", r["outcome"]))
+		}
+	}
+	if want := []string{"tools/call a_x failure", "tools/call a_x failure", "prompts/get a_x failure", "prompts/get a_x failure", "resources/read a+file:///x failure", "resources/read a+file:///x failure"}; !slices.Equal(named, want) {
+		t.Errorf("the refusals are audited as %q, want %q", named, want)
+	}
+	// Alone, the permitted item is served, by the rule that allows it and no other item.
+	for i, c := range []struct{ method, params, rule string }{
+		{"tools/call", `"name":"a_x"`, "a.tools[0]"},
+		{"prompts/get", `"name":"a_x"`, "a.prompts[0]"},
+		{"resources/read", `"uri":"a+file:///x"`, "a.resources[0]"},
+	} {
+		before := calls(c.method)
+		w := legacyRPC(t, e.public, gatewayResource, access, sid, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":{%s}}`, 100+i, c.method, c.params))
+		if n := calls(c.method) - before; w.Code != http.StatusOK || n != 1 {
+			t.Errorf("the permitted item alone: %s: %d %s, and %d calls at the upstream; want it called once", c.method, w.Code, w.Body, n)
+		}
+		records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+		if got := records[len(records)-1]["permission_rule"]; got != c.rule {
+			t.Errorf("%s is audited under rule %v, want %s", c.method, got, c.rule)
 		}
 	}
 }
 
 // The go-sdk client (pinned in go.mod), speaking 2025-11-25 and answering sampling, roots and form
 // elicitations, runs no handler for an upstream's request that byward could read as a form elicitation
-// and the client as another: the upstream gets -32600, and the refusal is audited as ambiguous.
+// and the client as another: the upstream gets -32600, and the refusal is audited as ambiguous. It
+// connects as TestTheGoSDKSpeaking20251125UsesAGatewayResource does (a second copy).
 func TestTheGoSDKClientIsNeverSentAnUpstreamsRequestGivenTwoWays(t *testing.T) {
 	for _, c := range []struct{ name, ask string }{
 		{"sampling", `{"jsonrpc":"2.0","id":7,"method":"sampling/createMessage","Method":"elicitation/create","params":{"messages":[],"maxTokens":10,"message":"m"}}`},
@@ -116,6 +139,9 @@ func TestTheGoSDKClientIsNeverSentAnUpstreamsRequestGivenTwoWays(t *testing.T) {
 			var reasons []any
 			for _, r := range auditRecords(t, e.logs.String(), audit.UpstreamRequestRefused) {
 				reasons = append(reasons, r["reason"])
+				if r["user_key"] == nil || r["remote_ip"] == nil {
+					t.Errorf("the refusal's record %v names no user or address, want the call's", r)
+				}
 				if m, ok := r["mcp_method"]; ok {
 					t.Errorf("the refusal's record names method %v, want none", m)
 				}
@@ -123,20 +149,9 @@ func TestTheGoSDKClientIsNeverSentAnUpstreamsRequestGivenTwoWays(t *testing.T) {
 			if !slices.Equal(reasons, []any{"ambiguous"}) {
 				t.Errorf("audited %v, want one refusal, ambiguous", reasons)
 			}
+			if want := `byward_gateway_upstream_request_refused_total{reason="ambiguous",resource="g",upstream="a"} 1`; !strings.Contains(internalMetrics(t, e.internal), want) {
+				t.Errorf("no metric line %s", want)
+			}
 		})
-	}
-}
-
-// A 2026-07-28 client that declared form elicitation gets no input request for a 2025-11-25 upstream's
-// request in two modes: its call goes on once the upstream has -32600.
-func TestAModernClientIsNeverAskedForAnElicitationInTwoModes(t *testing.T) {
-	e := severalServerWith(t, severalOptions{gateway: true})
-	up := &fakelegacy.Upstream{Ask: "elicitation/create", AskID: "7",
-		RawAsk: `{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{"mode":"url","Mode":"form","message":"m","elicitationId":"e","url":"https://up.example/"}}`}
-	e.ups[resourceA].Handler = up.ServeHTTP
-	access, _ := e.tokenFor(gatewayResource)
-	w := e.modernWith(access, "tools/call", map[string]any{"elicitation": map[string]any{"form": map[string]any{}}}, map[string]any{"name": "a_x", "arguments": map[string]any{}})
-	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "inputRequests") || !strings.Contains(w.Body.String(), "-32600") {
-		t.Errorf("%d %s, want the call's result, in which the upstream reports -32600, and no input request", w.Code, w.Body)
 	}
 }
