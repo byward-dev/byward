@@ -165,7 +165,9 @@ list. Status on `main`; rows marked **planned** are not built yet:
   never the value (#590); so does a resource's `-env` key beside its `-file` key.
 - The `Origin` allowlist on the MCP endpoint is empty: only the proxy's own origin and clients that
   send no `Origin` pass. No `X-Forwarded-For` is trusted until you set
-  `BYWARD_TRUSTED_PROXIES`.
+  `BYWARD_TRUSTED_PROXIES`. Behind a reverse proxy, all users share one address and one rate limit until then:
+  the first forwarding header from an address that isn't trusted is logged as a warning, once per start and without its
+  value, and `byward doctor` warns when TLS ends in front of byward (#1303).
 - Cookies are `__Host-`, `Secure`, `HttpOnly` and `SameSite=Lax` whenever the public URL is https.
 - Unknown `BYWARD_*` variables, positional arguments, and a gate list that is set but empty
   all refuse to start.

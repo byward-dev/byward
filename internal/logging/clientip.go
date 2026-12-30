@@ -3,10 +3,12 @@ package logging
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 )
 
 type clientIPKey struct{}
@@ -20,6 +22,36 @@ func ClientAddress(trusted []netip.Prefix, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientIPKey{}, clientIP(trusted, r))))
 	})
+}
+
+// WarnOfUntrustedForwarder logs one warning, for the life of the handler, when a request with a
+// forwarding header comes from a TCP peer that is not a trusted proxy (#1303): behind a reverse proxy
+// that setting, the trusted proxies' as the operator gave it, does not list, every user has the proxy's
+// address. Any client can send such a header, so it is logged once and only the peer's address is
+// logged, never the header.
+func WarnOfUntrustedForwarder(log *slog.Logger, setting string, trusted []netip.Prefix, next http.Handler) http.Handler {
+	var once sync.Once
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if forwarded(r.Header) && !fromTrusted(trusted, r) {
+			once.Do(func() {
+				log.WarnContext(r.Context(), "a request with a forwarding header came from an address that is not a trusted proxy; if it is your reverse proxy's, all users share its address, "+
+					"and so one rate limit, until this setting lists it; a client that connects directly can cause this warning too, so never list an address you do not know; logged once per start",
+					"setting", setting, "remote_ip", peer(r))
+			})
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// forwarded reports whether h has a header that reverse proxies name the client in. ClientAddress
+// reads only the first; the others still show a proxy.
+func forwarded(h http.Header) bool {
+	for _, name := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
+		if len(h[name]) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // RemoteIP is the client address resolved by ClientAddress, or the TCP peer when the request did
@@ -41,7 +73,7 @@ func peer(r *http.Request) string {
 
 func clientIP(trusted []netip.Prefix, r *http.Request) string {
 	p := peer(r)
-	if a, err := netip.ParseAddr(p); err != nil || !isTrusted(trusted, a) {
+	if !fromTrusted(trusted, r) {
 		return p
 	}
 	var hops []string
@@ -61,6 +93,12 @@ func clientIP(trusted []netip.Prefix, r *http.Request) string {
 		}
 	}
 	return client
+}
+
+// fromTrusted reports whether r's TCP peer is a trusted proxy.
+func fromTrusted(trusted []netip.Prefix, r *http.Request) bool {
+	a, err := netip.ParseAddr(peer(r))
+	return err == nil && isTrusted(trusted, a)
 }
 
 // parseHop reads one X-Forwarded-For entry: an address, or one with a port as some proxies append

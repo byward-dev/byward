@@ -135,12 +135,14 @@ func Handler(cfg *config.Config, log *slog.Logger, mounts []mount, register func
 	// metric and its span, with the status it sent and why it was cut off as error_type (#533); the
 	// server then tears the connection down. The relay also logs an upstream body that breaks off
 	// mid-copy as an upstream error, with the request's ID (#387).
-	// ClientAddress is outermost but for HSTS and the write deadline: every layer below logs and
-	// limits by the same resolved address, and every answer, a refusal or a panic's 500 included,
-	// carries HSTS and is bounded by the write deadline until a direct resource's mount, or a gateway
-	// where it relays to an upstream or holds a session's GET stream open, lifts it.
-	return boundsWrites(strictTransport(cfg.PublicURL, logging.ClientAddress(cfg.TrustedProxies, logging.Middleware(log, tracing.Middleware(rt,
-		o.Metrics.Middleware(rt, resourceOf, recoverer(log, origin.Hosts(o.Audit, hosts, mux))))))))
+	// ClientAddress is outermost but for HSTS, the write deadline and the warning about a forwarder that
+	// is not trusted: every layer below logs and limits by the same resolved address, and every answer,
+	// a refusal or a panic's 500 included, carries HSTS and is bounded by the write deadline until a
+	// direct resource's mount, or a gateway where it relays to an upstream or holds a session's GET
+	// stream open, lifts it.
+	h := logging.ClientAddress(cfg.TrustedProxies, logging.Middleware(log, tracing.Middleware(rt,
+		o.Metrics.Middleware(rt, resourceOf, recoverer(log, origin.Hosts(o.Audit, hosts, mux))))))
+	return boundsWrites(strictTransport(cfg.PublicURL, logging.WarnOfUntrustedForwarder(log, cfg.Values.NameAsGiven("trusted-proxies"), cfg.TrustedProxies, h)))
 }
 
 // metadataOf is r's protected resource metadata (RFC 9728), which its challenge names.

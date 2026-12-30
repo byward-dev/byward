@@ -187,13 +187,27 @@ var replicaKeys = Warning{
 	Fix:     "give every replica the same BYWARD_KEYS_DIR and BYWARD_ASSERTION_KEYS_DIR contents (docs/how-to/postgres.md)"}
 
 // rateLimitsResult says where the per-address OAuth budgets are counted, from the settings alone:
-// doctor never opens the store.
+// doctor never opens the store. It warns when every user must share one budget: with an https public
+// URL and no TLS at byward, something in front ends TLS, and no trusted proxy is set (#1303).
 func rateLimitsResult(cfg *config.Config) doctor.Result {
-	if cfg.StorePostgresDSN == "" {
-		return doctor.CheckRateLimits.Result(doctor.Pass, "the per-address OAuth budgets are counted in this proxy's memory (the SQLite store serves one replica)", "")
+	counted, name := budgetsCounted(cfg), cfg.Values.NameAsGiven("trusted-proxies")
+	switch {
+	case len(cfg.TrustedProxies) > 0:
+		return doctor.CheckRateLimits.Result(doctor.Pass, counted, "")
+	case cfg.PublicURL.Scheme == "https" && cfg.TLSCertFile == "":
+		return doctor.CheckRateLimits.Result(doctor.Warn, counted+"; the public URL is https and byward serves no TLS, so a reverse proxy is in front of it, and with no trusted proxy set all users share that proxy's address, and so one budget",
+			"set "+name+" to the addresses your reverse proxy connects from (docs/how-to/deploy.md, section 5)")
 	}
-	return doctor.CheckRateLimits.Result(doctor.Pass, "the per-address OAuth budgets are shared by every replica through the PostgreSQL store; when it does not answer within "+
-		cfg.RateLimitStoreTimeout.String()+" (BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT), each replica applies its own budget alone (byward_rate_limit_degraded_total, audit event rate_limit_degraded)", "")
+	return doctor.CheckRateLimits.Result(doctor.Pass, counted+"; no trusted proxy is set: behind a reverse proxy, set "+name+", or all users share one budget", "")
+}
+
+// budgetsCounted says where the per-address OAuth budgets are counted.
+func budgetsCounted(cfg *config.Config) string {
+	if cfg.StorePostgresDSN == "" {
+		return "the per-address OAuth budgets are counted in this proxy's memory (the SQLite store serves one replica)"
+	}
+	return "the per-address OAuth budgets are shared by every replica through the PostgreSQL store; when it does not answer within " +
+		cfg.RateLimitStoreTimeout.String() + " (BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT), each replica applies its own budget alone (byward_rate_limit_degraded_total, audit event rate_limit_degraded)"
 }
 
 // DoctorOptions are the HTTP clients doctor uses; nil means the default for each. Tests point

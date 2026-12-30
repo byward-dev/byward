@@ -118,6 +118,7 @@ stop every replica before the restore
 - **Ingress.** Point your ingress at the `byward` Service, port `service.port` (8080). Its
   `appProtocol` is `https` when byward serves TLS (`tls.secretName`), `http` otherwise. Set
   `trustedProxies` to the addresses it connects from ([trust the reverse proxy's addresses](deploy.md#5-trust-the-reverse-proxys-addresses)).
+  Without it all users share one rate limit; from v0.10 the notes `helm install` prints say so.
 - **TLS at byward.** For TLS from the ingress to byward, or to serve clients directly, set
   `tls.secretName` to a `kubernetes.io/tls` Secret, such as the one cert-manager writes
   ([serve TLS at the proxy](tls.md#kubernetes-with-cert-manager)).

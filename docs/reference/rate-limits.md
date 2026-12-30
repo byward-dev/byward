@@ -36,6 +36,11 @@ Raise a budget with `BYWARD_OAUTH_RATE_LIMITS`, for example `authorize=120,callb
   every user shares the proxy's budget. The client address is then the rightmost `X-Forwarded-For` entry that is not
   a trusted proxy, so a client cannot choose its own address by adding entries on the left. `Forwarded` (RFC 7239)
   is not read.
+- **byward warns when the setting looks missing** (from v0.10). The first request with an `X-Forwarded-For`,
+  `Forwarded` or `X-Real-IP` header from an address that isn't trusted is logged as a warning that names the setting and,
+  as `remote_ip`, that address. It is logged once per start, and never the header's value. A client that connects to
+  byward directly can send such a header and cause the warning too, so list the address only if it is your
+  proxy's. If your proxy sends only `Forwarded` or `X-Real-IP`, have it send `X-Forwarded-For` as well.
 - **Behind several proxies,** such as a CDN before your ingress, list every one of them, the CDN's published
   address ranges included, and have each append to the `X-Forwarded-For` it receives instead of replacing it.
   Otherwise the client address can be the CDN's. Anyone who can send requests from a listed range can choose
