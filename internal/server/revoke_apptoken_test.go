@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/byward-dev/byward/internal/apptoken"
-	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
@@ -32,48 +30,25 @@ func (o oneShot) RoundTrip(r *http.Request) (*http.Response, error) {
 // age bound, so the bound is what ends it, never the end of the revocation. A token the revocation does
 // not cover passes meanwhile, so the refusal is the revocation's.
 func TestAnOperatorRevocationOutlivesTheAppTokensItCutOff(t *testing.T) {
-	const app = "33333333-3333-4333-8333-333333333333"
+	app := fakeidp.NewGUID()
 	fake := fakeidp.New(t, fakeidp.Entra, fakeidp.WithTenantID(fixtureTenant), fakeidp.WithClient(fakeidp.Client{ID: fixtureClientID}))
 	orig := idpHTTPClient
 	idpHTTPClient = &http.Client{Transport: oneShot{fake.Transport()}}
 	t.Cleanup(func() { idpHTTPClient = orig })
-	for name, revoke := range map[string]func(cfg *config.Config) error{
-		"revoke-user": func(cfg *config.Config) error {
-			_, _, err := RevokeUser(context.Background(), cfg, discard, fixtureTenant+":"+app)
-			return err
-		},
-		"revoke-all": func(cfg *config.Config) error {
-			_, err := RevokeAll(context.Background(), cfg, discard)
-			return err
-		},
-	} {
+	for name, revoke := range operatorRevocations(fixtureTenant + ":" + app) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				cfg, _, err := config.Load(nil, append(authEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL=http://u/mcp",
-					"BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=MCP.Invoke"), os.ReadFile)
-				if err != nil {
-					t.Fatal(err)
-				}
-				running, err := buildAuth(context.Background(), cfg, discard, Observability{})
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() {
-					if err := running.closeStore(); err != nil {
-						t.Error(err)
-					}
-				})
+				cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=MCP.Invoke")
+				running := freshReplica(t, cfg)
 				// workUntil runs the proxy's background work for the minute before at: a collection, then
 				// a sync every 5 s. A day of those syncs would take the test 15 s.
 				workUntil := func(at time.Time) {
 					time.Sleep(time.Until(at.Add(-time.Minute)))
-					ctx, end := context.WithCancel(context.Background())
-					done := make(chan struct{})
-					go func() { defer close(done); running.background(ctx) }()
-					time.Sleep(time.Until(at))
-					end()
-					<-done
+					ctx, end := context.WithDeadline(context.Background(), at)
+					defer end()
+					running.background(ctx) // returns at the deadline
 				}
+				// The delegated token in TestAUsersEntraTokenIsRefusedAtTheMCPEndpoint is minted the same way.
 				issue := func() string {
 					now := time.Now()
 					return fake.Mint(map[string]any{"iss": "https://login.microsoftonline.com/" + fixtureTenant + "/v2.0", "aud": fixtureClientID, "tid": fixtureTenant,
@@ -98,27 +73,26 @@ func TestAnOperatorRevocationOutlivesTheAppTokensItCutOff(t *testing.T) {
 				if r := reason(running, covered); r != "" {
 					t.Fatalf("the token is refused before the revocation: %s", r)
 				}
-				if err := revoke(cfg); err != nil {
-					t.Fatal(err)
-				}
+				revoke(t, cfg, discard)
 				time.Sleep(time.Second)
 				later := issue() // not covered
 				for _, tc := range []struct {
-					age  time.Duration
-					want string
+					age   time.Duration
+					want  string // of the covered token; "" is accepted
+					later string // of the token issued after the revocation
 				}{
-					{time.Minute, apptoken.Revoked},
-					{store.GrantRevocationRetention + 2*time.Minute, apptoken.Revoked}, // a grant's revocation is gone
-					{store.AppTokenMaxAge - time.Second, apptoken.Revoked},             // the last second byward would accept it
-					{store.CutOffRetention + 2*time.Minute, apptoken.TooOld},           // the cut-off is gone
+					{time.Minute, apptoken.Revoked, ""},
+					{store.GrantRevocationRetention + 2*time.Minute, apptoken.Revoked, ""},    // a grant's revocation is gone
+					{store.AppTokenMaxAge - 10*time.Second, apptoken.Revoked, ""},             // near its last instant, with room for a retried JWKS fetch
+					{store.CutOffRetention + 2*time.Minute, apptoken.TooOld, apptoken.TooOld}, // Collect has dropped the cut-off
 				} {
 					workUntil(issued.Add(tc.age))
 					for who, a := range map[string]*auth{"the running proxy": running, "a replica started now": freshReplica(t, cfg)} {
 						if r := reason(a, covered); r != tc.want {
-							t.Fatalf("%s, %v after the token's issue: refused as %q, want %q", who, tc.age, r, tc.want)
+							t.Fatalf("%s, %v after the token's issue: refusal %q, want %q (empty: accepted)", who, tc.age, r, tc.want)
 						}
-						if r := reason(a, later); tc.want == apptoken.Revoked && r != "" {
-							t.Fatalf("%s, %v after the token's issue: a token issued after the revocation is refused as %s", who, tc.age, r)
+						if r := reason(a, later); r != tc.later {
+							t.Fatalf("%s, %v after the token's issue: refusal %q of a token issued after the revocation, want %q (empty: accepted)", who, tc.age, r, tc.later)
 						}
 					}
 				}

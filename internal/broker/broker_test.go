@@ -1619,16 +1619,19 @@ func TestAuthorizeRefusesARequestItCannotKeepInTheLoginCookie(t *testing.T) {
 	}
 }
 
-// Collect drops revocations after store.GrantRevocationRetention, so it must outlive what they still
-// guard: access tokens of the longest configurable lifetime (validated without a store read, so only the deny list refuses them, until
-// exp plus the validator's leeway) and logins in flight when revoke-user ran (a retained cut-off
-// refuses their grant). Refresh tokens need no revocation row: revoking deletes them with the
-// grant (storetest RevokeGrantDeletesItsRowsAndRecordsARevocation, RevokeSubjectCutsOffEarlierGrants).
+// Collect drops a revocation after its retention, which must outlive what it still guards. A grant's:
+// access tokens of the longest configurable lifetime (validated without a store read, so only the deny
+// list refuses them, until exp plus the validator's leeway). A cut-off's: logins in flight when
+// revoke-user ran (a retained cut-off refuses their grant); the tokens it covers are the apptoken
+// package's TestACutOffOutlivesTheTokensItCovers. Refresh tokens need no revocation row: revoking
+// deletes them with the grant (storetest RevokeGrantDeletesItsRowsAndRecordsARevocation,
+// RevokeSubjectCutsOffEarlierGrants).
 func TestRevocationsOutliveTheTokensAndLoginsTheyCover(t *testing.T) {
-	for name, lifetime := range map[string]time.Duration{"access token": MaxAccessLifetime + token.Leeway, "login": LoginLifetime} {
-		if store.GrantRevocationRetention <= lifetime {
-			t.Errorf("store.GrantRevocationRetention %v is shorter than the %s lifetime %v", store.GrantRevocationRetention, name, lifetime)
-		}
+	if lifetime := MaxAccessLifetime + token.Leeway; store.GrantRevocationRetention <= lifetime {
+		t.Errorf("store.GrantRevocationRetention %v is not longer than the access token lifetime %v", store.GrantRevocationRetention, lifetime)
+	}
+	if store.CutOffRetention <= LoginLifetime {
+		t.Errorf("store.CutOffRetention %v is not longer than the login lifetime %v", store.CutOffRetention, LoginLifetime)
 	}
 }
 

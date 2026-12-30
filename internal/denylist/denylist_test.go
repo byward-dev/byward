@@ -409,6 +409,24 @@ func TestAFailedSyncReportsNoOperatorRevocation(t *testing.T) {
 	})
 }
 
+// A cut-off first seen late, after a store outage longer than a grant's retention, is still reported.
+func TestAnOperatorRevocationFirstSeenLateIsReported(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := &source{}
+		l := New(src, nil)
+		got := operatorRevocations(l)
+		mustSync(t, l)
+		time.Sleep(time.Second)
+		now := time.Now()
+		src.set([]store.Revocation{{Subject: "tid:alice", Before: now, At: now}}, nil)
+		time.Sleep(store.CutOffRetention - time.Second)
+		mustSync(t, l)
+		if len(*got) != 1 {
+			t.Fatalf("reported %v, want the revocation once", *got)
+		}
+	})
+}
+
 // What the list remembers of reported revocations stays within the retention window: an older
 // revocation is forgotten, never reported again although the store still returns it, and never
 // remembered again. Forgetting has no other visible effect, so the bound is read from the field.
@@ -426,7 +444,16 @@ func TestTheReportedSetStaysWithinTheRetentionWindow(t *testing.T) {
 		if len(*got) != 1 {
 			t.Fatalf("reported %v, want the revocation once", *got)
 		}
-		time.Sleep(store.CutOffRetention + time.Second)
+		// Past a grant's retention, and to the end of a cut-off's, it is still remembered.
+		for _, age := range []time.Duration{store.GrantRevocationRetention + time.Second, store.CutOffRetention} {
+			time.Sleep(time.Until(now.Add(age)))
+			mustSync(t, l)
+			mustSync(t, l)
+			if len(*got) != 1 {
+				t.Fatalf("reported %v by %v after the revocation, want it once", *got, age)
+			}
+		}
+		time.Sleep(time.Second)
 		mustSync(t, l) // the store has not collected the row yet
 		mustSync(t, l)
 		if len(*got) != 1 {

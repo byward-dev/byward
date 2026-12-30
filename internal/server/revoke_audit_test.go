@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
@@ -31,22 +30,8 @@ func grantRevokedRecords(t *testing.T, log string) []map[string]any {
 // output: once, at the proxy's next deny-list sync, as exactly the record the command wrote (the
 // reason and the user key; no grant ID, no token).
 func TestAnOperatorRevocationReachesTheRunningProxysAuditStream(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		revoke func(t *testing.T, cfg *config.Config, log *slog.Logger)
-	}{
-		{"revoke-user", func(t *testing.T, cfg *config.Config, log *slog.Logger) {
-			if _, _, err := RevokeUser(context.Background(), cfg, log, aliceKey); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"revoke-all", func(t *testing.T, cfg *config.Config, log *slog.Logger) {
-			if _, err := RevokeAll(context.Background(), cfg, log); err != nil {
-				t.Fatal(err)
-			}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for name, revoke := range operatorRevocations(aliceKey) {
+		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cfg, tokens := revokeEnv(t)
 				proxyLog := &logsink.Buffer{}
@@ -62,7 +47,7 @@ func TestAnOperatorRevocationReachesTheRunningProxysAuditStream(t *testing.T) {
 
 				time.Sleep(time.Second)
 				var command bytes.Buffer
-				tc.revoke(t, cfg, slog.New(slog.NewJSONHandler(&command, nil)))
+				revoke(t, cfg, slog.New(slog.NewJSONHandler(&command, nil)))
 				time.Sleep(10 * time.Second) // two deny-list syncs, which run every 5 s
 				synctest.Wait()
 

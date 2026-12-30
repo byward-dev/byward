@@ -100,18 +100,19 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 		outcome string
 		named   bool
 	}{
-		"expired":                  {ver: verifier{err: fmt.Errorf("wrapped: %w", idp.ErrAppTokenExpired)}, want: resource.ErrExpired, outcome: Expired},
-		"a delegated token":        {ver: verifier{err: idp.ErrNotAppOnly}, want: resource.ErrInvalid, outcome: Delegated},
-		"the keys unavailable":     {ver: verifier{err: fmt.Errorf("x: %w", idp.ErrKeysUnavailable)}, want: resource.ErrInvalid, outcome: KeysUnavailable},
-		"a bad signature":          {ver: verifier{err: errors.New("idp: JWT signature")}, want: resource.ErrInvalid, outcome: Invalid},
-		"past the age bound":       {ver: with(longLived(store.AppTokenMaxAge)), want: resource.ErrInvalid, outcome: TooOld, named: true},
-		"too old, and revoked":     {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{cutoffs: map[string]time.Time{app.Key(): t0}}, want: resource.ErrInvalid, outcome: TooOld, named: true},
-		"too old, deny list stale": {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{err: errors.New("stale")}, want: resource.ErrInvalid, outcome: TooOld, named: true},
-		"no role":                  {ver: with(func(a *idp.App) { a.Roles = nil }), want: resource.ErrForbidden, outcome: "denied_role", named: true},
-		"another client":           {ver: with(func(a *idp.App) { a.ClientID = sp }), want: resource.ErrForbidden, outcome: "denied_client", named: true},
-		"another tenant":           {ver: with(func(a *idp.App) { a.Tenant = sp }), want: resource.ErrForbidden, outcome: "denied_tenant", named: true},
-		"revoked by revoke-user":   {ver: verifier{app: app}, deny: denyList{cutoffs: map[string]time.Time{app.Key(): t0}}, want: resource.ErrInvalid, outcome: Revoked, named: true},
-		"a stale deny list":        {ver: verifier{app: app}, deny: denyList{err: errors.New("stale")}, want: resource.ErrInvalid, outcome: DenyListStale, named: true},
+		"expired":                          {ver: verifier{err: fmt.Errorf("wrapped: %w", idp.ErrAppTokenExpired)}, want: resource.ErrExpired, outcome: Expired},
+		"a delegated token":                {ver: verifier{err: idp.ErrNotAppOnly}, want: resource.ErrInvalid, outcome: Delegated},
+		"the keys unavailable":             {ver: verifier{err: fmt.Errorf("x: %w", idp.ErrKeysUnavailable)}, want: resource.ErrInvalid, outcome: KeysUnavailable},
+		"a bad signature":                  {ver: verifier{err: errors.New("idp: JWT signature")}, want: resource.ErrInvalid, outcome: Invalid},
+		"at the age bound":                 {ver: with(longLived(store.AppTokenMaxAge)), want: resource.ErrInvalid, outcome: TooOld, named: true},
+		"too old before revoked":           {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{cutoffs: map[string]time.Time{app.Key(): t0}}, want: resource.ErrInvalid, outcome: TooOld, named: true},
+		"too old before a stale deny list": {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{err: errors.New("stale")}, want: resource.ErrInvalid, outcome: TooOld, named: true},
+		"too old before the gate":          {ver: with(func(a *idp.App) { longLived(store.AppTokenMaxAge)(a); a.Roles = nil }), want: resource.ErrInvalid, outcome: "too_old", named: true},
+		"no role":                          {ver: with(func(a *idp.App) { a.Roles = nil }), want: resource.ErrForbidden, outcome: "denied_role", named: true},
+		"another client":                   {ver: with(func(a *idp.App) { a.ClientID = sp }), want: resource.ErrForbidden, outcome: "denied_client", named: true},
+		"another tenant":                   {ver: with(func(a *idp.App) { a.Tenant = sp }), want: resource.ErrForbidden, outcome: "denied_tenant", named: true},
+		"revoked by revoke-user":           {ver: verifier{app: app}, deny: denyList{cutoffs: map[string]time.Time{app.Key(): t0}}, want: resource.ErrInvalid, outcome: Revoked, named: true},
+		"a stale deny list":                {ver: verifier{app: app}, deny: denyList{err: errors.New("stale")}, want: resource.ErrInvalid, outcome: DenyListStale, named: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, tc.ver, tc.deny)

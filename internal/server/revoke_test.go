@@ -64,6 +64,25 @@ func freshReplica(t *testing.T, cfg *config.Config) *auth {
 	return a
 }
 
+// operatorRevocations are the two operator revocations, each by its command's name: revoke-user of user,
+// and revoke-all.
+func operatorRevocations(user string) map[string]func(t *testing.T, cfg *config.Config, log *slog.Logger) {
+	return map[string]func(t *testing.T, cfg *config.Config, log *slog.Logger){
+		"revoke-user": func(t *testing.T, cfg *config.Config, log *slog.Logger) {
+			t.Helper()
+			if _, _, err := RevokeUser(context.Background(), cfg, log, user); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"revoke-all": func(t *testing.T, cfg *config.Config, log *slog.Logger) {
+			t.Helper()
+			if _, err := RevokeAll(context.Background(), cfg, log); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+}
+
 // valid reports whether a fresh replica (the next deny-list sync) accepts the access token.
 func valid(t *testing.T, cfg *config.Config, tok string) bool {
 	t.Helper()
@@ -132,28 +151,16 @@ func TestRevokeAllEndsEveryUsersAccessBesideARunningProxy(t *testing.T) {
 // the revocation (its lifetime plus the validator's leeway), after a Collect at that instant, a
 // freshly synced replica must still refuse it. A token the revocation does not cover still passes,
 // so the refusal is the revocation's, not a stale deny list's.
+// Since #1295 that Collect would keep a revocation stored up to a day early; stored early, it fails
+// TestAnOperatorRevocationReachesTheRunningProxysAuditStream.
 func TestAnOperatorRevocationOutlivesTheTokensItCutOff(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		revoke func(t *testing.T, cfg *config.Config)
-	}{
-		{"revoke-user", func(t *testing.T, cfg *config.Config) {
-			if _, _, err := RevokeUser(context.Background(), cfg, discard, aliceKey); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"revoke-all", func(t *testing.T, cfg *config.Config) {
-			if _, err := RevokeAll(context.Background(), cfg, discard); err != nil {
-				t.Fatal(err)
-			}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for name, revoke := range operatorRevocations(aliceKey) {
+		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cfg, _ := revokeEnv(t)
 				time.Sleep(45 * time.Second) // off the minute, so a time truncated to it is earlier
 				revoked := sealAccessFor(t, cfg, "alice", aliceKey, time.Now())
-				tc.revoke(t, cfg)
+				revoke(t, cfg, discard)
 				time.Sleep(time.Second)
 				// After even a revoke-all's cut-off: alice's pins that the cut-off is the moment the
 				// command ran, bob's that revoke-user reaches no one else.
