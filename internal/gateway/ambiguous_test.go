@@ -27,7 +27,7 @@ func twoWays(key, value, other string) map[string]string {
 }
 
 // wantAmbiguous fails t unless w is the gateway's refusal of an ambiguous message with the JSON ID id:
-// null for a top-level key given twice, which mcpmessage.Parse refuses before it reads an ID.
+// null for a top-level key given twice, which mcpmessage.Parse refuses without returning an ID.
 func wantAmbiguous(t *testing.T, w *httptest.ResponseRecorder, id string) {
 	t.Helper()
 	var out struct {

@@ -379,7 +379,9 @@ What changed in each byward release, for the operators who run it. The format fo
   elicitation and the client as sampling, roots or an elicitation mode it never declared. byward now
   refuses both, with the rule it already had for 2026-07-28 clients: the client gets HTTP 400 and
   `-32600`; the upstream gets `-32600`, audited and counted with the new reason `ambiguous`. A
-  listed item whose name or URI is given so is left out of the list. Direct resources were not affected.
+  listed item whose name or URI is given so is left out of the list. For 2026-07-28 clients the rule now
+  also covers a list's `cursor`, a resumed call's `requestState` and `inputResponses`, and the form
+  elicitation capability. Direct resources were not affected.
 - **On-Behalf-Of no longer uses an IdP access token the access gate has not let in** ([#1281](https://github.com/byward-dev/byward/pull/1281), [#1247](https://github.com/byward-dev/byward/issues/1247)).
   When the access gate could not decide during a refresh, byward stored the IdP's new access token all
   the same, and On-Behalf-Of or a token exchange could present it. byward now keeps only the IdP's new
