@@ -13,7 +13,7 @@ func TestTheStandardLoggerWritesToTheLogWithoutWhatItQuotes(t *testing.T) {
 	var before, logs bytes.Buffer
 	w, flags, prefix := stdlog.Writer(), stdlog.Flags(), stdlog.Prefix()
 	stdlog.SetOutput(&before)
-	stdlog.SetFlags(stdlog.Lmsgprefix)
+	stdlog.SetFlags(stdlog.Lshortfile | stdlog.Lmsgprefix)
 	stdlog.SetPrefix("p: ")
 	t.Cleanup(func() { stdlog.SetOutput(w); stdlog.SetFlags(flags); stdlog.SetPrefix(prefix) })
 	restore := TakeStandardLog(New(&logs, "json"))
@@ -28,7 +28,7 @@ func TestTheStandardLoggerWritesToTheLogWithoutWhatItQuotes(t *testing.T) {
 		said = append(said, strings.TrimSpace(reason))
 	}
 	want := `"starting with … (not shown: it quotes what was received)"}|"quotes nothing"}|"[REDACTED]"}`
-	if got := strings.Join(said, "|"); got != want || before.String() != "p: after\n" {
-		t.Errorf("logged %s, and to the logger before it %q; want %s and only the line after the restore", got, before.String(), want)
+	if got := strings.Join(said, "|"); got != want || !strings.HasSuffix(before.String(), "p: after\n") || !strings.HasPrefix(before.String(), "standard_test.go:") || strings.Count(before.String(), "\n") != 1 {
+		t.Errorf("logged %s, and to the logger before it %q; want %s and only the line after the restore, written as before", got, before.String(), want)
 	}
 }

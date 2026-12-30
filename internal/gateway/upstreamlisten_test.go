@@ -356,7 +356,7 @@ func TestAnUpstreamListenThatFailsOrCompletesIsAskedAgain(t *testing.T) {
 // What a gateway's upstream says where it should have said something else is never quoted in the log
 // (invariant 2, #1304): its error to a listen, the type of its answer to a listen or to a session's GET,
 // and the version it answers initialize with, unless that is a date, as MCP's versions are.
-func TestAnUpstreamsOwnTextIsNeverLogged(t *testing.T) {
+func TestAGatewayUpstreamsUnexpectedAnswerIsLoggedWithoutItsText(t *testing.T) {
 	const secret = "canary-op-key"
 	typed := func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "text/"+secret)
@@ -395,6 +395,11 @@ func TestAnUpstreamsOwnTextIsNeverLogged(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var logs logsink.Buffer
+			defer func() {
+				if t.Failed() {
+					t.Logf("want an error %q in the log %s", c.want, logs.String())
+				}
+			}()
 			c.run(t, slog.New(slog.NewJSONHandler(&logs, nil)))
 			waitFor(t, func() bool { return strings.Contains(logs.String(), `"error":"`+c.want+`"`) })
 			if strings.Contains(logs.String(), secret) {

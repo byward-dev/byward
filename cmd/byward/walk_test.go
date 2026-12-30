@@ -278,7 +278,7 @@ func walkSurfaces(t *testing.T) []walkSurface {
 		{"a registration's dropped redirect URI, in its path, as the broker logs it", "", "", droppedRedirect},
 	}
 	for _, u := range upstreamTexts(t) { // through the whole program (#1304)
-		surfaces = append(surfaces, walkSurface{"the log, " + u.name, "", "", func(v string) (int, string) { return exitOK, u.log(v) }})
+		surfaces = append(surfaces, walkSurface{"the log, " + u.name, "", "", func(v string) (int, string) { return exitOK, u.log(t, v) }})
 	}
 	return surfaces
 }

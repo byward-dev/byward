@@ -150,9 +150,53 @@ func TestARealTransportsRefusedTrailerLineIsNotQuoted(t *testing.T) {
 	}
 }
 
-// Over HTTP/2 the transport quotes the name of a trailer field it refuses, which the server chose;
-// BodyError keeps none of it (#1304). The answer comes over a real HTTP/2 connection.
-func TestARealTransportsRefusedHTTP2TrailerNameIsNotQuoted(t *testing.T) {
+// net/http quotes more of an answer than a header line: over HTTP/1.1 what makes it no answer at all, and
+// over HTTP/2 a refused field's name and the reason the server closes the connection with. None of
+// it is in the error a log shows (#1304). Each answer comes over a real connection, so a wording of Go's that
+// changes fails here.
+func TestARealTransportsErrorNeverQuotesTheAnswer(t *testing.T) {
+	const hidden, broken = "… (not shown: it quotes what was received)", "net/http: HTTP/1.x transport connection broken: "
+	http1 := func(raw string) *httptest.Server { return httptest.NewServer(rawanswer.Handler(raw)) }
+	for name, tc := range map[string]struct {
+		srv  *httptest.Server
+		want string
+	}{
+		"no HTTP answer":                {http1("SECRET\r\n\r\n"), broken + "malformed HTTP response " + hidden},
+		"a status code":                 {http1("HTTP/1.1 SECRET OK\r\n\r\n"), broken + "malformed HTTP status code " + hidden},
+		"a version":                     {http1("SECRET 200 OK\r\n\r\n"), broken + "malformed HTTP version " + hidden},
+		"a length":                      {http1("HTTP/1.1 200 OK\r\nContent-Length: SECRET\r\n\r\n"), broken + "bad Content-Length " + hidden},
+		"two lengths":                   {http1("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: SECRET\r\n\r\n"), broken + "http: message cannot contain multiple Content-Length headers; got [" + hidden},
+		"a transfer encoding":           {http1("HTTP/1.1 200 OK\r\nTransfer-Encoding: SECRET\r\n\r\n"), broken + "unsupported transfer encoding: " + hidden},
+		"two transfer encodings":        {http1("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: SECRET\r\n\r\n"), broken + "too many transfer encodings: [" + hidden},
+		"a field name over HTTP/2":      {http2Answer(t, hpack.HeaderField{Name: "SECRET", Value: "x"}), "a malformed header or trailer line"}, // upper case, which HTTP/2 refuses
+		"a pseudo-header over HTTP/2":   {http2Answer(t, hpack.HeaderField{Name: ":SECRET", Value: "x"}), "a malformed header or trailer line"},
+		"a closing reason, over HTTP/2": {http2Answer(t), "http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=" + hidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer tc.srv.Close()
+			res, err := tc.srv.Client().Get(tc.srv.URL)
+			if err == nil {
+				_, err = io.ReadAll(res.Body)
+				_ = res.Body.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "SECRET") {
+				t.Fatalf("the client's error = %v, want one quoting the answer", err)
+			}
+			got := BodyError(err).Error()
+			if ue := (*url.Error)(nil); errors.As(err, &ue) {
+				got = strings.TrimPrefix(URLError(err).Error(), `Get "`+tc.srv.URL+`": `)
+			}
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// http2Answer is an HTTP/2 server that answers a request with 200 and trailer, or with none given closes the
+// connection for the reason SECRET.
+func http2Answer(t *testing.T, trailer ...hpack.HeaderField) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	srv.TLS = &tls.Config{NextProtos: []string{"h2"}}
 	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){"h2": func(_ *http.Server, c *tls.Conn, _ http.Handler) {
@@ -167,31 +211,23 @@ func TestARealTransportsRefusedHTTP2TrailerNameIsNotQuoted(t *testing.T) {
 			if in.Header().Type != http2.FrameHeaders {
 				continue
 			}
-			var block bytes.Buffer
-			enc := hpack.NewEncoder(&block)
-			_ = enc.WriteField(hpack.HeaderField{Name: ":status", Value: "200"})
-			_ = f.WriteHeaders(http2.HeadersFrameParam{StreamID: in.Header().StreamID, BlockFragment: block.Bytes(), EndHeaders: true})
-			block.Reset()
-			_ = enc.WriteField(hpack.HeaderField{Name: "SECRET", Value: "x"}) // upper case, which HTTP/2 refuses
-			_ = f.WriteHeaders(http2.HeadersFrameParam{StreamID: in.Header().StreamID, BlockFragment: block.Bytes(), EndHeaders: true, EndStream: true})
+			if len(trailer) == 0 {
+				_ = f.WriteGoAway(in.Header().StreamID, http2.ErrCodeNo, []byte("SECRET"))
+				return
+			}
+			for i, fields := range [][]hpack.HeaderField{{{Name: ":status", Value: "200"}}, trailer} {
+				var block bytes.Buffer
+				enc := hpack.NewEncoder(&block)
+				for _, field := range fields {
+					_ = enc.WriteField(field)
+				}
+				_ = f.WriteHeaders(http2.HeadersFrameParam{StreamID: in.Header().StreamID, BlockFragment: block.Bytes(), EndHeaders: true, EndStream: i == 1})
+			}
 		}
 	}}
 	srv.StartTLS()
-	defer srv.Close()
-	client := srv.Client()
-	client.Transport.(*http.Transport).ForceAttemptHTTP2 = true
-	res, err := client.Get(srv.URL)
-	if err != nil {
-		t.Fatalf("the request failed before the body: %v", err)
-	}
-	_, err = io.ReadAll(res.Body)
-	_ = res.Body.Close()
-	if err == nil || !strings.Contains(err.Error(), "SECRET") {
-		t.Fatalf("reading the body = %v, want an error quoting the refused name", err)
-	}
-	if got := BodyError(err); got.Error() != "a malformed header or trailer line" {
-		t.Fatalf("BodyError = %v, want the refused field named without its text", got)
-	}
+	srv.Client().Transport.(*http.Transport).ForceAttemptHTTP2 = true
+	return srv
 }
 
 // A request trailer line Go's server refuses fails the handler's body read the same way, quoting the
@@ -300,6 +336,8 @@ func TestABodyErrorIsReplacedOnlyForARefusedLine(t *testing.T) {
 		"text only, a control character":        {timeoutText(`malformed MIME header line: "X-Sid: SECRET\x01" (Client.Timeout exceeded while awaiting headers)`), true, true},
 		"text only, without a colon":            {timeoutText(`malformed MIME header: missing colon: "Cookie sid=SECRET" (Client.Timeout or context cancellation while reading body)`), true, true},
 		"text only, a first line after a space": {timeoutText(`malformed MIME header initial line: " Cookie: sid=SECRET" (Client.Timeout exceeded while awaiting headers)`), true, true},
+		"text only, an HTTP/2 field's name":     {timeoutText(`stream error: stream ID 1; PROTOCOL_ERROR; invalid header field name "SECRET" (Client.Timeout or context cancellation while reading body)`), true, true},
+		"an HTTP/2 error that quotes nothing":   {errors.New("stream error: stream ID 1; PROTOCOL_ERROR; received from peer"), false, false},
 		"a cut-off body":                        {io.ErrUnexpectedEOF, false, false},
 		"a cancelled read":                      {context.Canceled, false, false},
 		"no error":                              {nil, false, false},

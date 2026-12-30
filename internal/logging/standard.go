@@ -21,10 +21,6 @@ func TakeStandardLog(log *slog.Logger) (restore func()) {
 type standardLog struct{ log *slog.Logger }
 
 func (l standardLog) Write(p []byte) (int, error) {
-	said, _, quotes := strings.Cut(strings.TrimSpace(string(p)), `"`)
-	if quotes {
-		said += "… (not shown: it quotes what was received)"
-	}
-	l.log.Warn("Go's standard library logged a warning", "reason", said)
+	l.log.Warn("Go's standard library logged a warning", "reason", unquoted(strings.TrimSpace(string(p))))
 	return len(p), nil
 }

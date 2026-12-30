@@ -874,6 +874,31 @@ the log, an upstream's malformed trailer line | password cut across JSON, a pass
 the log, an upstream's malformed trailer line | U+034F combining grapheme joiner | kept out
 the log, an upstream's malformed trailer line | U+FE0F variation selector-16 | kept out
 the log, an upstream's malformed trailer line | U+3164 Hangul filler | kept out
+the log, an upstream's answer that is no HTTP | userinfo | kept out
+the log, an upstream's answer that is no HTTP | DSN key=value | kept out
+the log, an upstream's answer that is no HTTP | GitHub token | kept out
+the log, an upstream's answer that is no HTTP | Slack token | kept out
+the log, an upstream's answer that is no HTTP | JWT | kept out
+the log, an upstream's answer that is no HTTP | GitHub token after a line break | kept out
+the log, an upstream's answer that is no HTTP | GitHub token percent-escaped | kept out
+the log, an upstream's answer that is no HTTP | opaque Bearer credential | kept out
+the log, an upstream's answer that is no HTTP | DSN in a JSON line | kept out
+the log, an upstream's answer that is no HTTP | password key after a vertical tab | kept out
+the log, an upstream's answer that is no HTTP | byward access token | kept out
+the log, an upstream's answer that is no HTTP | byward authorization code | kept out
+the log, an upstream's answer that is no HTTP | byward refresh token | kept out
+the log, an upstream's answer that is no HTTP | password key after an escaped backslash in a JSON line | kept out
+the log, an upstream's answer that is no HTTP | DSN with JSON-escaped slashes, outside JSON | kept out
+the log, an upstream's answer that is no HTTP | JSON line naming an origin, then an email | kept out
+the log, an upstream's answer that is no HTTP | password cut across JSON before the : | kept out
+the log, an upstream's answer that is no HTTP | password cut across JSON at the : | kept out
+the log, an upstream's answer that is no HTTP | password cut across JSON after an all-digit part | kept out
+the log, an upstream's answer that is no HTTP | password cut across JSON, text before the scheme | kept out
+the log, an upstream's answer that is no HTTP | password cut across JSON, a percent-encoded @ | kept out
+the log, an upstream's answer that is no HTTP | password cut across JSON, a password trimmed away | kept out
+the log, an upstream's answer that is no HTTP | U+034F combining grapheme joiner | kept out
+the log, an upstream's answer that is no HTTP | U+FE0F variation selector-16 | kept out
+the log, an upstream's answer that is no HTTP | U+3164 Hangul filler | kept out
 the log, what an upstream sends on an idle connection | userinfo | kept out
 the log, what an upstream sends on an idle connection | DSN key=value | kept out
 the log, what an upstream sends on an idle connection | GitHub token | kept out

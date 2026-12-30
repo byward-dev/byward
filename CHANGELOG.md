@@ -384,11 +384,13 @@ What changed in each byward release, for the operators who run it. The format fo
   sources is in [ADR-0018](docs/adr/0018-hardening.md). See
   [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
 - **An HTTP upstream's own text no longer reaches byward's log** ([#1304](https://github.com/byward-dev/byward/issues/1304)).
+- **byward's log no longer quotes what an HTTP upstream answers in place of an MCP answer** ([#1304](https://github.com/byward-dev/byward/issues/1304), [#1333](https://github.com/byward-dev/byward/pull/1333)).
   An upstream gets the credential you set for it, and some log lines quoted what it answered, so an upstream that
   repeats its request could put that credential in the log. This was so for a gateway upstream's error to a
-  `subscriptions/listen`, an answer whose trailer line Go refuses, and what a server sends on an idle connection,
-  which went to stderr outside byward's log. byward now logs a JSON-RPC error's code, `a malformed header or
-  trailer line`, and `Go's standard library logged a warning` without the quoted text. A gateway's log lines no
+  `subscriptions/listen`, an answer Go can't read as HTTP, one whose trailer line Go refuses, and what a server
+  sends on an idle connection, which went to stderr outside byward's log. byward now logs a JSON-RPC error's
+  code, `a malformed header or trailer line`, and Go's other errors and warnings up to the first text they quote,
+  followed by `… (not shown: it quotes what was received)`. An IdP's answers are treated the same way. A gateway's log lines no
   longer name an unexpected content type, nor a protocol version that is no date. If an upstream with a
   credential may have done this, look for the credential in your stored logs.
 - **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1270](https://github.com/byward-dev/byward/pull/1270), [#1176](https://github.com/byward-dev/byward/issues/1176)).

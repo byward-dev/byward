@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/textproto"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -62,8 +63,8 @@ func MarkedURL(raw string) string {
 // URLError is err, an error the HTTP client returned, with the URL its *url.Error quotes shown as
 // URL shows it. The type and the cause are kept, so callers can still tell a network failure or a
 // timeout (net.Error) from a definite answer. A cause that quotes a URL or a header is replaced: a
-// parse error's (invalid port ":secret"), a redirect's Location the client could not parse, and a
-// header line the transport refused.
+// parse error's (invalid port ":secret"), a redirect's Location the client could not parse, and what
+// BodyError replaces.
 func URLError(err error) error {
 	ue, ok := err.(*url.Error) //nolint:errorlint // the client returns *url.Error itself; its text is what is rewritten
 	if !ok {
@@ -79,20 +80,27 @@ func URLError(err error) error {
 	return &url.Error{Op: ue.Op, URL: URL(ue.URL), Err: cause}
 }
 
-// BodyError is err, an error from reading an HTTP body (an answer's, or a client's request whose
-// trailer the server parsed), without a header or trailer line the transport refused: textproto
-// quotes the whole line, and over HTTP/2 the transport quotes the field's name, either of which can
-// hold a cookie or a code. Go's client keeps only the text of an
-// error that ends in its Client.Timeout, so that text is matched too, and the timeout is kept. Any
-// other error is left as it is.
+// BodyError is err, an error from an HTTP answer or from reading a body (an answer's, or a client's request
+// whose trailer the server parsed), without what it quotes of them, which can hold a cookie, a code or a
+// credential: textproto quotes the whole header or trailer line it refuses, over HTTP/2 the transport
+// quotes the field's name, and quotesAnswer has the rest. Go's client keeps only the text of an error that
+// ends in its Client.Timeout, so the text is what is matched, and the timeout is kept. Any other error is
+// left as it is.
 func BodyError(err error) error {
-	if err == nil || !errors.As(err, new(textproto.ProtocolError)) && !strings.Contains(err.Error(), refusedLine) && !strings.Contains(err.Error(), refusedField) {
-		return err
+	if err == nil {
+		return nil
+	}
+	said, shown := err.Error(), errBadHeader
+	if !errors.As(err, new(textproto.ProtocolError)) && !strings.Contains(said, refusedLine) && !strings.Contains(said, refusedField) {
+		if !slices.ContainsFunc(quotesAnswer, func(wording string) bool { return strings.Contains(said, wording) }) {
+			return err
+		}
+		shown = errors.New(unquoted(said))
 	}
 	if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
-		return timedOut{errBadHeader}
+		return timedOut{shown}
 	}
-	return errBadHeader
+	return shown
 }
 
 const (
@@ -100,6 +108,22 @@ const (
 	refusedLine  = "malformed MIME header"    // all three of textproto's wordings
 	refusedField = "PROTOCOL_ERROR; invalid " // HTTP/2's, for a header or a pseudo-header; its error type is internal to net/http
 )
+
+// quotesAnswer are net/http's other wordings that quote what a server answered (#1304): its status line, the
+// length, transfer encoding and trailer names it gives, and over HTTP/2 the reason it closes the
+// connection with. Their error types are internal to net/http.
+var quotesAnswer = []string{"malformed HTTP response ", "malformed HTTP status code ", "malformed HTTP version ",
+	"bad Content-Length ", "multiple Content-Length headers; got ", "unsupported transfer encoding: ", "too many transfer encodings: ",
+	"bad trailer key ", "http2: server sent GOAWAY and closed the connection; "}
+
+// unquoted is said, a text of Go's own packages, up to the first thing it quotes.
+func unquoted(said string) string {
+	said, _, quotes := strings.Cut(said, `"`)
+	if quotes {
+		said += "… (not shown: it quotes what was received)"
+	}
+	return said
+}
 
 // timedOut is a replaced error that was a timeout, so callers still class it as one.
 type timedOut struct{ error }
