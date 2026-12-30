@@ -44,9 +44,11 @@ func TestAFailedTraceExportIsLoggedWithoutTheEndpointsPathOrTheAnswer(t *testing
 	}))
 	t.Cleanup(silent.Close)
 	forbidden, busy := answering(http.StatusForbidden), answering(http.StatusServiceUnavailable)
+	plain := strings.Replace(forbidden, "http://", "https://", 1)
 	const hidden = "the reason is not shown, since it can quote what the collector or an environment proxy answered"
 	for _, tc := range []struct{ name, protocol, endpoint, proxy, want string }{
 		{"the collector refuses", "http/protobuf", forbidden, "", "the trace export to " + forbidden + " failed: the answer was HTTP 403"},
+		{"the collector speaks plain HTTP", "http/protobuf", plain, "", "the trace export to " + plain + " failed: the endpoint is https, but the answer was plain HTTP"},
 		{"the collector never answers", "http/protobuf", silent.URL, "", "the trace export to " + silent.URL + " failed: it did not end in time"},
 		{"the collector is busy", "http/protobuf", busy, "", "the trace export failed: the answer was HTTP 429, 502, 503 or 504"},
 		{"a proxy refuses, over HTTP", "http/protobuf", "https://collector.example:4318", refusing(), "the trace export to https://collector.example:4318 failed: " + hidden},

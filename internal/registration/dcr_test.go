@@ -332,6 +332,19 @@ func TestAnIDTheRegistryNeverIssuedIsUnknownWithoutAStoreRead(t *testing.T) {
 	}
 }
 
+// A client registered with any release still resolves after an upgrade: v0.1.0 to v0.9.1 all issued dcr- and 22
+// characters of unpadded base64url, as here, whose alphabet has - and _.
+func TestAClientIDOfAnEarlierReleaseStillResolves(t *testing.T) {
+	c, st := newClock(), memory.New()
+	rec := store.Client{ID: "dcr--_0aZ9bY8cX7dW6eV5fU4g", Metadata: []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"]}`), CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
+	if err := st.CreateClient(context.Background(), rec, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newDCR(st, c.Now, 0).Client(context.Background(), rec.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A store failure is a store outage (ErrStoreUnavailable): never a refusal of the client, and never
 // the CIMD "metadata could not be fetched" (ErrUnavailable), which the broker answers differently.
 func TestAStoreFailureIsAStoreOutageNotARefusal(t *testing.T) {

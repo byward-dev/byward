@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -79,6 +80,8 @@ func exportCause(err error, said string, answer []string) string {
 		return logging.BodyError(op).Error()
 	case errors.As(err, &ue) && slices.Contains(timedOut, ue.Err.Error()):
 		return "it did not end in time"
+	case errors.Is(err, http.ErrSchemeMismatch):
+		return "the endpoint is https, but the answer was plain HTTP"
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return "the connection was closed before an answer"
 	}
