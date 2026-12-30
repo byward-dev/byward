@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -36,6 +37,9 @@ type identityProvider struct {
 	// userKey checks and canonicalises an operator's user key for revoke-user, as the IdP's
 	// subjects look.
 	userKey func(string) (string, bool)
+	// logFailedKeyReloads has the adapter log failed reloads of the IdP's signing keys; the serving
+	// proxy calls it before the adapter is used.
+	logFailedKeyReloads func(*slog.Logger)
 	// diagnose is doctor's check of the IdP.
 	diagnose func(ctx context.Context, now time.Time) []doctor.Result
 	// startWarnings are the warnings logged at startup and reported by check that doctor reports
@@ -97,6 +101,7 @@ func newEntraIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect
 		return nil, fmt.Errorf("entra settings (BYWARD_ENTRA_*): %w", err)
 	}
 	return &identityProvider{name: cfg.IdP, redirect: redirect, label: "Microsoft Entra", adapter: p, entra: p, scope: p.Scope(), gateIdP: gate.Entra, userKey: entra.UserKey, appTokens: p,
+		logFailedKeyReloads: p.LogFailedKeyReloads,
 		diagnose: func(ctx context.Context, now time.Time) []doctor.Result {
 			out := p.Diagnose(ctx, diag)
 			switch {
@@ -166,7 +171,7 @@ func newOIDCIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect 
 			" refuses for client assertions", Setting: keyAlgSetting, Fix: oidc.RefusedAssertionAdvice(info.SigningAlgorithm(), oidc.Presets[preset])}
 	}
 	ip := &identityProvider{name: cfg.IdP, redirect: redirect, label: oidcLabel(cfg), adapter: p, oidc: p, scope: p.Scope(), gateIdP: gate.Generic, userKey: p.UserKey,
-		credentialDesc: credentialDesc,
+		credentialDesc: credentialDesc, logFailedKeyReloads: p.LogFailedKeyReloads,
 		diagnose: func(ctx context.Context, _ time.Time) []doctor.Result {
 			out := append(diagnoseExchangeDiscovery(ctx, cfg, p, diagnoseDiscovery(ctx, p, cfg.ShownIssuer(), loopbackHTTP)), p.DiagnoseKeys(ctx))
 			out = append(out, withCredential(p.DiagnoseClient(ctx, oidcDiagnosis(cfg)), credentialDesc, refused))

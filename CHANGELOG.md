@@ -371,6 +371,14 @@ What changed in each byward release, for the operators who run it. The format fo
   expired, as Microsoft states no maximum lifetime for them; the audit reason is `too_old`. Repeat
   recent revocations after the upgrade: see
   [upgrading](docs/how-to/upgrade.md#v010-repeat-recent-revocations-of-app-only-callers).
+- **A signing key the IdP withdraws is refused within an hour** ([#1336](https://github.com/byward-dev/byward/pull/1336), [#1300](https://github.com/byward-dev/byward/issues/1300)).
+  byward loaded the IdP's signing keys again only when a token named a key it didn't know, so a withdrawn
+  key stayed trusted until then or until a restart. This mattered for app-only tokens
+  (`BYWARD_APP_TOKENS=entra`) and the ID-JAG grant. byward now loads the keys again every hour while in
+  use. When that fails, it uses the ones it has until 24 hours after the last successful load, and logs a
+  warning with that time. If an OIDC IdP moves its keys to another URL, restart byward
+  ([upgrading](docs/how-to/upgrade.md#v010-restart-byward-when-an-oidc-idp-moves-its-signing-keys)). The keys at
+  a client's `jwks_uri` follow the same rule, without the warning.
 - **With Google, byward warns when only email domains limit who may sign in** ([#1328](https://github.com/byward-dev/byward/pull/1328), [#1297](https://github.com/byward-dev/byward/issues/1297)).
   The Google guide showed `BYWARD_GATE_EMAIL_DOMAINS` for a company, but a personal Google Account can have
   a verified address at the company's domain, a former employee's for example, and byward let it in. The

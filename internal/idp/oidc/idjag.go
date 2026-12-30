@@ -161,7 +161,7 @@ func (p *Provider) idjagKeySet(ctx context.Context, issuer string) (*idp.KeySet,
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.idjagKeys == nil {
-		p.idjagKeys = idp.NewKeySet(p.fetch, m.JWKSURI, p.cfg.Now)
+		p.idjagKeys = p.newKeySet(m.JWKSURI)
 	}
 	return p.idjagKeys, nil
 }

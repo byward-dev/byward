@@ -250,17 +250,11 @@ func (e *severalEnv) signIn(extra url.Values) (code string, hint []*http.Cookie)
 func (e *severalEnv) token(form url.Values) (int, map[string]any) { return e.post("/token", form) }
 
 // post posts form, with the test client's binding, to the broker's endpoint and returns the status
-// and body, as postRefresh does for a refresh at /token.
+// and body.
 func (e *severalEnv) post(endpoint string, form url.Values) (int, map[string]any) {
 	e.t.Helper()
 	form.Set("client_id", "test-app")
-	r := httptest.NewRequest(http.MethodPost, severalPublic+endpoint, strings.NewReader(form.Encode()))
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	w := httptest.NewRecorder()
-	e.public.ServeHTTP(w, r)
-	var body map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	return w.Code, body
+	return postForm(e.public, severalPublic+endpoint, form)
 }
 
 // redeem redeems code, naming resource when it is not "", and returns the access and refresh tokens.

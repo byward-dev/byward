@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -108,6 +109,9 @@ func New(cfg Config) (*Provider, error) {
 	p.keys = idp.NewKeySet(p.fetch, p.endpoint("/discovery/v2.0/keys"), cfg.Now)
 	return p, nil
 }
+
+// LogFailedKeyReloads has log told when the tenant's signing keys could not be loaded again.
+func (p *Provider) LogFailedKeyReloads(log *slog.Logger) { p.keys.LogFailedReloads(log, "") }
 
 func (p *Provider) endpoint(path string) string { return tenantURL(p.cfg.Tenant, path) }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,7 +18,10 @@ import (
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/closedport"
+	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
 // broker is the audience an ID-JAG must name: the broker's issuer.
@@ -188,10 +192,14 @@ func TestOktaIDJAGsComeFromTheOrgAuthorizationServer(t *testing.T) {
 			"token_endpoint": org.URL + "/token", "jwks_uri": fake.Issuer() + "/keys"})
 	}))
 	t.Cleanup(org.Close)
-	p, err := New(Config{Preset: "okta", Issuer: org.URL + "/oauth2/default", ClientID: "c", RedirectURL: redirect, AllowLoopbackHTTP: true, Now: now})
+	clock := fakeclock.New(now())
+	p, err := New(Config{Preset: "okta", Issuer: org.URL + "/oauth2/default", ClientID: "c", RedirectURL: redirect, AllowLoopbackHTTP: true, Now: clock.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.fetch.Backoff = 0
+	logs := &logsink.Buffer{}
+	p.LogFailedKeyReloads(slog.New(slog.NewJSONHandler(logs, nil)))
 	if p.IDJAGIssuer() != org.URL {
 		t.Fatalf("IDJAGIssuer() = %s, want the origin %s", p.IDJAGIssuer(), org.URL)
 	}
@@ -203,6 +211,13 @@ func TestOktaIDJAGsComeFromTheOrgAuthorizationServer(t *testing.T) {
 	if _, _, err := p.VerifyIDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL+"/oauth2/default", u)), broker); idp.ClassOf(err) != idp.Fatal || err == nil {
 		t.Fatalf("custom server's ID-JAG: err = %v, want Fatal", err)
 	}
+	// The origin's keys are a set of their own, whose failed reload is logged as the issuer's is (#1300).
+	fake.Set(fakeidp.WithJWKSUnavailable(true))
+	clock.Advance(idp.JWKSReloadAge)
+	_, _, _ = p.VerifyIDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL, u)), broker)
+	poll.Until(t, "the failed reload of the org server's keys to be logged", 5*time.Second, time.Millisecond, func() bool {
+		return strings.Contains(logs.String(), "reloading the IdP's signing keys failed")
+	})
 	// A discovery document at the origin that names another issuer is refused, as at sign-in.
 	orgIssuer = func() string { return org.URL + "/oauth2/default" }
 	p2, _ := New(Config{Preset: "okta", Issuer: org.URL + "/oauth2/default", ClientID: "c", RedirectURL: redirect, AllowLoopbackHTTP: true, Now: now})

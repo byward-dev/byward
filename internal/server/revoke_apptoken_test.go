@@ -48,13 +48,7 @@ func TestAnOperatorRevocationOutlivesTheAppTokensItCutOff(t *testing.T) {
 					defer end()
 					running.background(ctx) // returns at the deadline
 				}
-				// The delegated token in TestAUsersEntraTokenIsRefusedAtTheMCPEndpoint is minted the same way.
-				issue := func() string {
-					now := time.Now()
-					return fake.Mint(map[string]any{"iss": "https://login.microsoftonline.com/" + fixtureTenant + "/v2.0", "aud": fixtureClientID, "tid": fixtureTenant,
-						"oid": app, "sub": app, "azp": app, "ver": "2.0", "idtyp": "app", "roles": []string{"MCP.Invoke"},
-						"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(2 * store.CutOffRetention).Unix()})
-				}
+				issue := func() string { return fake.Mint(entraClaims(app, app, 2*store.CutOffRetention, nil)) }
 				// reason is why a refuses tok, "" when it accepts it.
 				reason := func(a *auth, tok string) string {
 					t.Helper()

@@ -112,13 +112,13 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 		if code != http.StatusOK || access == "" {
 			t.Fatalf("refresh on B: %d %v", code, body)
 		}
-		if code := mcpPing(a.s, access); code != http.StatusOK {
+		if code := mcpPing(a.s.Public.Handler, access).Code; code != http.StatusOK {
 			t.Fatalf("A with the token B issued: %d, want 200", code)
 		}
 		if err := b.wired.Store.RevokeGrant(context.Background(), "g1", time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		eventually(t, "A refuses the revoked grant's token", func() bool { return mcpPing(a.s, access) == http.StatusUnauthorized })
+		eventually(t, "A refuses the revoked grant's token", func() bool { return mcpPing(a.s.Public.Handler, access).Code == http.StatusUnauthorized })
 	})
 
 	t.Run("revoke-all through the operator command reaches every replica", func(t *testing.T) {
@@ -126,13 +126,13 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 		rt := seedSignedInUser(t, b.wired, "g2", time.Now())
 		code, body := postRefresh(t, a.s, rt)
 		access, _ := body["access_token"].(string)
-		if code != http.StatusOK || mcpPing(b.s, access) != http.StatusOK {
+		if code != http.StatusOK || mcpPing(b.s.Public.Handler, access).Code != http.StatusOK {
 			t.Fatalf("before revoke-all: refresh %d %v", code, body)
 		}
 		if _, err := RevokeAll(context.Background(), cfg, discard); err != nil {
 			t.Fatal(err)
 		}
-		eventually(t, "B refuses every token", func() bool { return mcpPing(b.s, access) == http.StatusUnauthorized })
+		eventually(t, "B refuses every token", func() bool { return mcpPing(b.s.Public.Handler, access).Code == http.StatusUnauthorized })
 		// #337: each replica records the operator's revocation in its own audit stream, once.
 		replicas := map[string]*replica{"A": a, "B": b}
 		for name, r := range replicas {
@@ -345,15 +345,6 @@ func startReplica(t *testing.T, cfg *config.Config) *replica {
 		}
 	})
 	return r
-}
-
-// mcpPing sends an MCP ping with the access token to the replica and returns the status.
-func mcpPing(s *Servers, access string) int {
-	r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-	r.Header = mcpHeader(access)
-	w := httptest.NewRecorder()
-	s.Public.Handler.ServeHTTP(w, r)
-	return w.Code
 }
 
 // restoreLineNames reports whether the restore warning in logs (`"reason":"store_restore"`) has want

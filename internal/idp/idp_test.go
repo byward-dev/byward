@@ -356,8 +356,11 @@ func TestGetJSONRetriesOnlyTransientStatuses(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var n atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				i := n.Add(1) - 1
+				if got := r.Header.Get("Cache-Control"); got != "no-cache" {
+					t.Errorf("try %d: Cache-Control %q, want no-cache on every try", i+1, got)
+				}
 				w.WriteHeader(tc.statuses[i])
 				_, _ = w.Write([]byte(`{"ok":true}`))
 			}))

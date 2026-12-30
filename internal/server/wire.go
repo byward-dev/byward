@@ -82,6 +82,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		return nil, err
 	}
 	ring, ip, static, g := parts.ring, parts.idp, parts.static, parts.gate
+	ip.logFailedKeyReloads(log)
 	auditStartup(o.Audit, ring, static.IDs())
 	log.Info("client sources", "static_clients", len(static.IDs()), "cimd", cfg.CIMD, "dcr", cfg.DCR)
 	// What check and doctor report too, the PostgreSQL store's need for the same keys included.

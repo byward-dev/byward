@@ -331,10 +331,25 @@ func seedSignedInUserAs(t *testing.T, wired *broker.Config, id, subject string, 
 func postRefresh(t *testing.T, s *Servers, rt string) (int, map[string]any) {
 	t.Helper()
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {"test-app"}}
-	r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/token", strings.NewReader(form.Encode()))
+	return postForm(s.Public.Handler, "https://mcp.example.com/token", form)
+}
+
+// mcpPing sends an MCP ping with the access token to the public handler.
+func mcpPing(public http.Handler, access string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	r.Header = mcpHeader(access)
+	w := httptest.NewRecorder()
+	public.ServeHTTP(w, r)
+	return w
+}
+
+// postForm posts form to target through h, without a connection, and returns the status and the
+// decoded body, nil when it is not a JSON object.
+func postForm(h http.Handler, target string, form url.Values) (int, map[string]any) {
+	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
-	s.Public.Handler.ServeHTTP(w, r)
+	h.ServeHTTP(w, r)
 	var body map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
 	return w.Code, body

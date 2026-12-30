@@ -65,8 +65,8 @@ func TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire(t *testing.T) {
 	}
 }
 
-// A registered client that replaces its key under the same key ID, which KeySet never refetches
-// for, authenticates with the new key once its kept key set expires, at DCRKeysTTL (#1230): it is
+// A registered client that replaces its key under the same key ID, which KeySet refetches
+// for only after an hour, authenticates with the new key once its kept key set expires, at DCRKeysTTL (#1230): it is
 // locked out for at most a minute, not for as long as a longer-lived cache would keep the old key.
 func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 	if DCRKeysTTL != time.Minute {
@@ -98,6 +98,40 @@ func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 	clock.Set(now.Add(DCRKeysTTL))
 	if err := authenticate(); err != nil {
 		t.Fatalf("the new key at DCRKeysTTL: %v, want the key set fetched again", err)
+	}
+}
+
+// A CIMD client's key set lives as long as its document, a day at most, but a key the client withdraws
+// is refused once the set is an hour old (#1300). The key server is the second copy of the one in
+// TestARegisteredClientsReplacedKeyVerifiesWithinAMinute.
+func TestACIMDClientsWithdrawnKeyIsRefusedAfterAnHour(t *testing.T) {
+	e := newAuthEnv(t)
+	var served atomic.Pointer[string]
+	jwks := publicJWKS(t, e.cert)
+	served.Store(&jwks)
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(*served.Load()))
+	}))
+	t.Cleanup(keys.Close)
+	clock := newClock()
+	document := &fakeFetch{replies: map[string][]reply{cimdID: {{cache: "max-age=86400", body: doc(map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": "https://keys.example/jwks"})}}}}
+	r := NewCIMDRegistry(CIMDConfig{Fetch: document, KeysClient: &http.Client{Transport: rewrite(keys.URL)}, JTI: e.jti, Now: clock.Now})
+	authenticate := func() error { return e.authAs(t, r, cimdID, e.cert, clock.Now()) }
+	if err := authenticate(); err != nil {
+		t.Fatalf("while the key is listed: %v", err)
+	}
+	none := `{"keys":[]}`
+	served.Store(&none)
+	clock.Advance(time.Hour - time.Second)
+	if err := authenticate(); err != nil {
+		t.Fatalf("just under an hour after the last load: %v, want the set still in use", err)
+	}
+	clock.Advance(time.Second)
+	if err := authenticate(); !errors.Is(err, ErrInvalidClient) || errors.Is(err, ErrUnavailable) {
+		t.Fatalf("an hour after the last load: %v, want the withdrawn key refused", err)
+	}
+	if n := document.calls.Load(); n != 1 {
+		t.Fatalf("the document was fetched %d times: the refusal may be the new document's", n)
 	}
 }
 
