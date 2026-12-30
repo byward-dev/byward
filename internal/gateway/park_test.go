@@ -169,8 +169,9 @@ func TestACallParksOnTheUpstreamsElicitationAndTheClientsAnswersResumeIt(t *test
 				}
 			}
 			l.Lock()
-			caps, outside := slices.Clone(l.Caps), l.Outside
+			caps := slices.Clone(l.Caps)
 			l.Unlock()
+			outside := l.SentOutside()
 			if len(caps) != 1 || caps[0] != `{"elicitation":{}}` || outside != 0 {
 				t.Errorf("sessions declared %v, %d answers outside their call's slot; want one declaring elicitation, none outside", caps, outside)
 			}
@@ -449,10 +450,7 @@ func TestACallersParkedCallsAreCappedAndAnotherCallerStillParks(t *testing.T) {
 			if got := ev.recorded(&ev.refused); !slices.Equal(got, []string{"l elicitation/create park_cap"}) {
 				t.Errorf("refusals told %v, want one park_cap", got)
 			}
-			l.Lock()
-			outside := l.Outside
-			l.Unlock()
-			if outside != 0 {
+			if outside := l.SentOutside(); outside != 0 {
 				t.Errorf("%d answers outside their call's slot, want none", outside)
 			}
 			park(t, g, "tid:b")

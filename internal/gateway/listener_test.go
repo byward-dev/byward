@@ -173,9 +173,7 @@ func TestARequestTheUpstreamSendsOnTheGetStreamIsAnswered(t *testing.T) {
 			if !strings.Contains(got, c.want) {
 				t.Errorf("the upstream got %s for its request, want %s", got, c.want)
 			}
-			l.Lock()
-			outside := l.Outside
-			l.Unlock()
+			outside := l.SentOutside()
 			mu.Lock()
 			defer mu.Unlock()
 			if !slices.Equal(recorded, c.recorded) {

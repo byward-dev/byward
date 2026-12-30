@@ -193,10 +193,8 @@ func TestAnUpstreamsRequestWithADecidedKeyGivenTwoWaysNeverReachesTheClient(t *t
 			}
 			inSlot := func(l *fakelegacy.Upstream) { // else a busy upstream's slots could refuse the refusal
 				t.Helper()
-				l.Lock()
-				defer l.Unlock()
-				if l.Outside != 0 {
-					t.Errorf("%d refusals sent outside the call's own in-flight slot, want none", l.Outside)
+				if n := l.SentOutside(); n != 0 {
+					t.Errorf("%d refusals sent outside the call's own in-flight slot, want none", n)
 				}
 			}
 			told := []string{"l  ambiguous"}

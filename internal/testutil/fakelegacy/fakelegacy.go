@@ -500,6 +500,13 @@ func (f *Upstream) Record() (inits, deletes []string, probes int) {
 	return slices.Clone(f.Inits), slices.Clone(f.Deletes), f.Probes
 }
 
+// SentOutside is Outside, read under f's lock.
+func (f *Upstream) SentOutside() int {
+	f.Lock()
+	defer f.Unlock()
+	return f.Outside
+}
+
 // Answered is what the proxy answered the upstream's requests, so far.
 func (f *Upstream) Answered() []string {
 	f.Lock()
