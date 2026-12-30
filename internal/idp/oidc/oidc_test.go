@@ -801,7 +801,7 @@ func TestGooglePresetAcceptsBothIssuerForms(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Point the key set at the fake; discovery of the real Google is not needed for this rule.
-	p.keys = idp.NewKeySet(idp.NewFetcher(nil), fake.JWKSURL(""), now)
+	p.doc.keys = idp.NewKeySet(idp.NewFetcher(nil), fake.JWKSURL(""), now)
 	for iss, ok := range map[string]bool{"https://accounts.google.com": true, "accounts.google.com": true, "https://accounts.google.com/": false} {
 		_, err := p.identity(context.Background(), fake.Mint(validClaims(iss, "cid")), "nonce-1")
 		if ok != (err == nil) {

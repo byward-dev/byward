@@ -196,12 +196,12 @@ func TestDoctorReportsAClientCheckItCouldNotMake(t *testing.T) {
 			"did not answer in full", "check that the proxy's host reaches http://", "/token and gets its whole answer"},
 		{"a token endpoint with user information and a query, shown without them", func(e *env) {
 			e.ready(t)
-			e.p.meta.TokenEndpoint = strings.Replace(e.p.meta.TokenEndpoint, "http://", "http://u:LEAKED@", 1) + "?p=LEAKED"
+			e.p.doc.meta.TokenEndpoint = strings.Replace(e.p.doc.meta.TokenEndpoint, "http://", "http://u:LEAKED@", 1) + "?p=LEAKED"
 			e.p.fetch.Client = &http.Client{Transport: refused{}}
 		}, doctor.Fail, "did not answer in full", "check that the proxy's host reaches http://", "/token and gets its whole answer"},
 		{"an answer that is not JSON, from a token endpoint with user information and a query", func(e *env) {
 			e.ready(t)
-			e.p.meta.TokenEndpoint = strings.Replace(e.p.meta.TokenEndpoint, "http://", "http://u:LEAKED@", 1) + "?p=LEAKED"
+			e.p.doc.meta.TokenEndpoint = strings.Replace(e.p.doc.meta.TokenEndpoint, "http://", "http://u:LEAKED@", 1) + "?p=LEAKED"
 			e.p.fetch.Client = &http.Client{Transport: answering{status: 404, body: "<html>not here</html>"}}
 		}, doctor.Fail, "gave no OAuth answer", "it must be the IdP's token endpoint", "/token: it must be the IdP's token endpoint"},
 		{"an answer cut off mid-body", func(e *env) { e.ready(t); e.p.fetch.Client = &http.Client{Transport: cutOff{io.ErrUnexpectedEOF}} }, doctor.Fail,
@@ -358,7 +358,7 @@ func TestDoctorChecksTheIdPsKeySet(t *testing.T) {
 // Without discovery there is no jwks_uri to read: the check is skipped, as the client check is.
 func TestDoctorSkipsTheKeySetWhenDiscoveryFails(t *testing.T) {
 	e := newEnv(t, Config{})
-	e.p.cfg.Issuer += "/other"
+	e.fake.Set(fakeidp.WithDiscoveryMember("issuer", e.fake.Issuer()+"/other"))
 	r := e.p.DiagnoseKeys(context.Background())
 	if want := doctor.CheckSigningKeys.Result(doctor.Skip, "not probed: discovery failed", ""); r != want {
 		t.Fatalf("result %+v; want %+v", r, want)

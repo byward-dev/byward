@@ -356,7 +356,7 @@ func TestOnlyAKeySetReplacesTheKeys(t *testing.T) {
 func TestAFailedReloadIsLoggedWithTheSetsAgeAndEnd(t *testing.T) {
 	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		logs := &logsink.Buffer{}
-		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "what else to do")
+		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)))
 		lines := func() []map[string]any { return logsink.Records[map[string]any](t, logs.String()) }
 		end := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
 		u.down = true
@@ -372,18 +372,12 @@ func TestAFailedReloadIsLoggedWithTheSetsAgeAndEnd(t *testing.T) {
 			t.Fatalf("%d lines for two failed reloads:\n%s", len(got), logs.String())
 		}
 		for i, want := range []string{
-			"the keys loaded 2h0m0s ago are used until " + end + ", unless a later try succeeds; what else to do",
-			"the keys loaded 24h0m0s ago have not been used since " + end + ", so tokens the IdP signed are refused, unless a later try succeeds; what else to do",
+			"the keys loaded 2h0m0s ago are used until " + end + ", unless a later try succeeds",
+			"the keys loaded 24h0m0s ago have not been used since " + end + ", so tokens the IdP signed are refused, unless a later try succeeds",
 		} {
 			if got[i]["level"] != "WARN" || got[i]["reason"] != want || got[i]["error"] != "GET https://idp.example/keys: status 503" {
 				t.Errorf("line %d: %v\nwant reason %q", i+1, got[i], want)
 			}
-		}
-		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
-		time.Sleep(time.Minute)
-		keyState(ks, "a")
-		if got = lines(); len(got) != 3 || !strings.HasSuffix(got[2]["reason"].(string), "unless a later try succeeds") {
-			t.Errorf("without a hint:\n%s", logs.String())
 		}
 	})
 }
@@ -393,7 +387,7 @@ func TestAFailedFirstLoadIsNotLoggedAsAReload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logsink.Buffer{}
 		ks := NewKeySet(&Fetcher{Client: &http.Client{Transport: &jwksTransport{down: true}}}, "https://idp.example/keys", time.Now)
-		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
+		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)))
 		if got := keyState(ks, "a"); got != "unavailable" || logs.String() != "" {
 			t.Fatalf("%s, logged %q; want unavailable and nothing logged", got, logs.String())
 		}
@@ -417,7 +411,7 @@ func TestAFailedReloadIsLoggedAfterTheLockAndTheCallersAreReleased(t *testing.T)
 			default:
 			}
 		})
-		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
+		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)))
 		u.down = true
 		time.Sleep(time.Hour)
 		ks.refetch(context.Background(), done)

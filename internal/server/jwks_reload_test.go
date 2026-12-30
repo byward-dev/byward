@@ -27,8 +27,6 @@ type keyReloadCase struct {
 	unavailable int
 	record      string
 	logs        *logsink.Buffer
-	// discovered says the keys' URL came from the discovery document, so a restart can find a new one.
-	discovered bool
 }
 
 func appTokenReload(t *testing.T) keyReloadCase {
@@ -52,11 +50,14 @@ func appTokenReload(t *testing.T) keyReloadCase {
 		}}
 }
 
-func idJAGReload(t *testing.T) keyReloadCase {
+func idJAGReload(t *testing.T) keyReloadCase { return idJAGReloadOver(t, http.DefaultTransport) }
+
+// idJAGReloadOver is idJAGReload with byward's requests to the IdP going through base.
+func idJAGReloadOver(t *testing.T, base http.RoundTripper) keyReloadCase {
 	t.Helper()
-	useIdPClient(t, &http.Client{Transport: oneShot{http.DefaultTransport}})
+	useIdPClient(t, &http.Client{Transport: oneShot{base}})
 	e := newIDJAGEnv(t)
-	return keyReloadCase{fake: e.fake, refused: http.StatusBadRequest, unavailable: http.StatusServiceUnavailable, record: "temporarily_unavailable", logs: e.logs, discovered: true,
+	return keyReloadCase{fake: e.fake, refused: http.StatusBadRequest, unavailable: http.StatusServiceUnavailable, record: "temporarily_unavailable", logs: e.logs,
 		mint: func() string {
 			now := time.Now()
 			return e.fake.MintWithHeader("RS256", fakeidp.TypIDJAG, map[string]any{"iss": e.fake.Issuer(), "sub": e.fake.User().Subject, "aud": oboPublic,
@@ -123,9 +124,6 @@ func TestTokensAreAcceptedForADayWhileTheIdPsKeysCannotBeReloaded(t *testing.T) 
 				if !strings.Contains(warned, "reloading the IdP's signing keys failed") || !strings.Contains(warned, "are used until "+loaded.Add(24*time.Hour).UTC().Format(time.RFC3339)) {
 					t.Errorf("no warning that says when the keys stop being used:\n%s", warned)
 				}
-				if got := strings.Contains(warned, "if the IdP has moved its keys, restart byward"); got != c.discovered {
-					t.Errorf("the warning advises a restart: %v, want %v:\n%s", got, c.discovered, warned)
-				}
 				time.Sleep(time.Until(loaded.Add(24*time.Hour + time.Minute)))
 				if s := c.present(t, c.mint()); s != c.unavailable {
 					t.Errorf("a day after the last load: %d, want %d", s, c.unavailable)
@@ -137,6 +135,72 @@ func TestTokensAreAcceptedForADayWhileTheIdPsKeysCannotBeReloaded(t *testing.T) 
 				time.Sleep(time.Minute)
 				if s := c.present(t, c.mint()); s != http.StatusOK {
 					t.Errorf("once the JWKS answers again: %d, want 200", s)
+				}
+			})
+		})
+	}
+}
+
+// movedKeys is an IdP that serves its keys at /moved-keys too, where the fake's own path then answers
+// as old says.
+type movedKeys struct {
+	old func(*http.Request) (*http.Response, error) // nil until the keys have moved
+}
+
+func (m *movedKeys) RoundTrip(r *http.Request) (*http.Response, error) {
+	switch {
+	case r.URL.Path == "/moved-keys":
+		r = r.Clone(r.Context())
+		r.URL.Path = "/keys"
+	case r.URL.Path == "/keys" && m.old != nil:
+		return m.old(r)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// #1337: an IdP that moves its keys to another URL is followed without a restart, whether its old URL
+// is gone or still serves the old keys: the new key works at the first token that names it, and a
+// withdrawn one is refused once the keys byward has are an hour old.
+func TestKeysTheIdPMovedToAnotherURLAreFollowed(t *testing.T) {
+	for name, old := range map[string]func(oldKeys string) (int, string){
+		"the old URL is gone":                   func(string) (int, string) { return http.StatusNotFound, "" },
+		"the old URL still serves the old keys": func(oldKeys string) (int, string) { return http.StatusOK, oldKeys },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &movedKeys{}
+			c := idJAGReloadOver(t, m)
+			res, err := (&http.Client{Transport: oneShot{http.DefaultTransport}}).Get(c.fake.JWKSURL(""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldKeys, err := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if err != nil || res.StatusCode != http.StatusOK {
+				t.Fatalf("setup: the keys before they move: %d, %v", res.StatusCode, err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				if s := c.present(t, c.mint()); s != http.StatusOK {
+					t.Fatalf("setup: a token signed by a published key: %d", s)
+				}
+				m.old = func(r *http.Request) (*http.Response, error) {
+					status, body := old(string(oldKeys))
+					return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+				}
+				c.fake.Set(fakeidp.WithDiscoveryMember("jwks_uri", c.fake.Issuer()+"/moved-keys"))
+				time.Sleep(time.Hour + time.Minute)
+				withdrawn := c.mint()
+				c.fake.RotateKeys(t)
+				c.fake.RetireOldKeys()
+				if s := c.present(t, withdrawn); s != c.refused {
+					t.Errorf("a token signed by the withdrawn key: %d, want %d", s, c.refused)
+				}
+				if s := c.present(t, c.mint()); s != http.StatusOK {
+					t.Errorf("a token signed by the new key: %d, want 200", s)
+				}
+				c.fake.RotateKeys(t)
+				time.Sleep(time.Minute)
+				if s := c.present(t, c.mint()); s != http.StatusOK {
+					t.Errorf("a token signed by a key added at the new URL within the hour: %d, want 200", s)
 				}
 			})
 		})
