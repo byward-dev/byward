@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	stdlog "log"
 	"log/slog"
@@ -181,6 +182,8 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 			}
 			neutralType(res.Header)
 			res.Header.Del("WWW-Authenticate")
+			// The request ID a client quotes to the operator is the one in byward's log (#1321).
+			res.Header.Del("X-Request-Id")
 			// Strict-Transport-Security is the proxy's, from its public URL (#225): an upstream's
 			// would come first, or alone after an informational response, and browsers keep only the
 			// first (RFC 6797 §8.1).
@@ -290,7 +293,7 @@ func rewrite(target url.URL, o options) func(*httputil.ProxyRequest) {
 		pr.Out.Header.Del("Upgrade")
 		pr.Out.Header.Del("Connection")
 		// A token in the query never reaches the upstream, with or without authentication.
-		pr.Out.URL.RawQuery = withoutAccessToken(pr.Out.URL.RawQuery)
+		pr.Out.URL.RawQuery = printable(withoutAccessToken(pr.Out.URL.RawQuery))
 		// Ours, after the strip: trace context (the body, `params._meta`, is never touched) and the
 		// identity assertion.
 		for _, inject := range o.inject {
@@ -327,12 +330,14 @@ var informationalHeaders = map[string]bool{"Link": true, "Mcp-Session-Id": true}
 //   - drop an interim 101, which an HTTP/2 upstream can send through that hook, never through
 //     ModifyResponse's refusal; written, it would end the response before the final one;
 //   - on the final response, put back the headers the proxy set before the relay ran (CORS,
-//     X-Request-Id) that the clear took, never over one the final response has; a body written
-//     with no status first (the header-timeout answer) is a final 200 too.
+//     X-Request-Id) that the clear took, never over one the final response has, but Vary beside the
+//     upstream's, as without a 1xx; a body written with no status first (the header-timeout answer) is
+//     a final 200 too.
 type informational struct {
 	http.ResponseWriter
-	ours  http.Header // the proxy's own headers, as they were before the relay ran
-	final bool        // the final status is written
+	ours    http.Header // the proxy's own headers, as they were before the relay ran
+	interim bool        // a 1xx came, so ReverseProxy cleared the proxy's headers
+	final   bool        // the final status is written
 }
 
 func (w *informational) Write(p []byte) (int, error) {
@@ -344,6 +349,7 @@ func (w *informational) Write(p []byte) (int, error) {
 
 func (w *informational) WriteHeader(code int) {
 	h := w.Header()
+	w.interim = w.interim || code < 200
 	switch {
 	case code == http.StatusSwitchingProtocols:
 		clear(h)
@@ -359,6 +365,8 @@ func (w *informational) WriteHeader(code int) {
 		for k, v := range w.ours {
 			if _, ok := h[k]; !ok {
 				h[k] = v
+			} else if k == "Vary" && w.interim {
+				h[k] = slices.Concat(v, h[k])
 			}
 		}
 	}
@@ -435,22 +443,36 @@ func (l proxyErrorLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// withoutAccessToken drops every access_token parameter and keeps every other byte of the query in
-// its original order: url.Values.Encode would sort and re-escape it (ADR-0003, byte-transparent).
+// withoutAccessToken drops every parameter an upstream may read as access_token
+// (resource.NamesAccessToken) and keeps every other byte of the query in its original order:
+// url.Values.Encode would sort and re-escape it (ADR-0003, byte-transparent).
 func withoutAccessToken(raw string) string {
-	if !strings.Contains(raw, "access_token") && !strings.Contains(raw, "%") {
-		return raw
-	}
 	parts := strings.Split(raw, "&")
 	kept := parts[:0]
 	for _, p := range parts {
 		key, _, _ := strings.Cut(p, "=")
-		if k, err := url.QueryUnescape(key); err == nil && k == "access_token" {
+		if k, err := url.QueryUnescape(key); err == nil && resource.NamesAccessToken(k) {
 			continue
 		}
 		kept = append(kept, p)
 	}
 	return strings.Join(kept, "&")
+}
+
+// printable is the query raw with each byte percent-encoded that can't stand in an HTTP/1.1 request line's
+// target: a space, a control character, a byte that is not ASCII, and a "#", which would end the query. HTTP/2
+// carries them in :path and Go's server accepts them, but the transport writes the query as it is, so a space
+// would split the line the upstream reads (#1321). Every other byte stays.
+func printable(raw string) string {
+	var b strings.Builder
+	for i := range len(raw) {
+		if c := raw[i]; c <= ' ' || c >= 0x7f || c == '#' {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // strip removes from h every header the relay never passes on (builtIn), each of extra, and every

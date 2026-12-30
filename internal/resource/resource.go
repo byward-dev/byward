@@ -274,8 +274,10 @@ const (
 func Guard(m Metadata, v Validator, rec *audit.Log, next http.Handler) http.Handler {
 	challenge := `Bearer resource_metadata="` + m.PathInsertedURL() + `", scope="` + m.Scope + `"`
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		_, inQuery := q["access_token"]
+		inQuery := false
+		for k := range r.URL.Query() {
+			inQuery = inQuery || NamesAccessToken(k)
+		}
 		auth := r.Header.Values("Authorization")
 		if len(auth) > 1 || (inQuery && len(auth) > 0) {
 			writeError(w, http.StatusBadRequest, "", "invalid_request", "The token must be sent once, in the Authorization header")
@@ -318,6 +320,22 @@ func Guard(m Metadata, v Validator, rec *audit.Log, next http.Handler) http.Hand
 		}
 		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 	})
+}
+
+// NamesAccessToken reports whether an upstream may read key, a query parameter's decoded name, as
+// access_token (#1321). PHP turns a ".", a space and a "[" that nothing closes into "_", skips leading
+// spaces and ends a name at a NUL; PHP, Node's qs and Rack read access_token[…] as an array of that name;
+// qs reads [access_token] as it; and ASP.NET ignores letter case.
+func NamesAccessToken(key string) bool {
+	const name = "access_token"
+	key, _, _ = strings.Cut(strings.TrimLeft(key, " "), "\x00")
+	if inner, ok := strings.CutPrefix(key, "["); ok {
+		key, _, _ = strings.Cut(inner, "]")
+	}
+	if len(key) < len(name) || len(key) > len(name) && key[len(name)] != '[' {
+		return false
+	}
+	return strings.EqualFold(strings.NewReplacer(".", "_", " ", "_", "[", "_").Replace(key[:len(name)]), name)
 }
 
 func bearer(auth []string) (string, bool) {
