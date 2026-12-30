@@ -189,7 +189,7 @@ func (st *upstreamState) hear(ctx context.Context, s *legacySession, id *resourc
 		return sw.status, nil
 	}
 	if ct, _, _ := mime.ParseMediaType(sw.header.Get("Content-Type")); ct != "text/event-stream" {
-		return sw.status, fmt.Errorf("it answered the GET with %q, not an event stream", ct)
+		return sw.status, errNoEventStream
 	}
 	err = eachEvent(sw, func(msg []byte) bool {
 		e, err := mcpmessage.ParseEnvelope(msg)

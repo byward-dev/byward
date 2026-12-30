@@ -81,11 +81,12 @@ func URLError(err error) error {
 
 // BodyError is err, an error from reading an HTTP body (an answer's, or a client's request whose
 // trailer the server parsed), without a header or trailer line the transport refused: textproto
-// quotes the whole line, which can hold a cookie or a code. Go's client keeps only the text of an
+// quotes the whole line, and over HTTP/2 the transport quotes the field's name, either of which can
+// hold a cookie or a code. Go's client keeps only the text of an
 // error that ends in its Client.Timeout, so that text is matched too, and the timeout is kept. Any
 // other error is left as it is.
 func BodyError(err error) error {
-	if err == nil || !errors.As(err, new(textproto.ProtocolError)) && !strings.Contains(err.Error(), refusedLine) {
+	if err == nil || !errors.As(err, new(textproto.ProtocolError)) && !strings.Contains(err.Error(), refusedLine) && !strings.Contains(err.Error(), refusedField) {
 		return err
 	}
 	if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
@@ -95,8 +96,9 @@ func BodyError(err error) error {
 }
 
 const (
-	badLocation = "failed to parse Location header"
-	refusedLine = "malformed MIME header" // all three of textproto's wordings
+	badLocation  = "failed to parse Location header"
+	refusedLine  = "malformed MIME header"    // all three of textproto's wordings
+	refusedField = "PROTOCOL_ERROR; invalid " // HTTP/2's, for a header or a pseudo-header; its error type is internal to net/http
 )
 
 // timedOut is a replaced error that was a timeout, so callers still class it as one.

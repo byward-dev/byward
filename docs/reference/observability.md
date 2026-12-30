@@ -282,6 +282,9 @@ An upstream may start its response before the client has sent all of the request
 body, and relays the response whole. The error line `relay cannot keep the request body flowing once the response
 starts` means it could not, and such a response can be held back or cut: it is a byward bug, please report it.
 
+`Go's standard library logged a warning` carries, in `reason`, a line Go's own packages wrote, such as one about a
+server that sent something on an idle connection. It is cut at the first text it quotes, which that server chose.
+
 IdP sign-in and refresh failures (the `the IdP ended the session; grant revoked` line among them) and refused On-Behalf-Of and token exchanges log the IdP's error code (`idp_error_code`, the
 AADSTS number for Entra), `trace_id` and `correlation_id`, each only when the IdP sent it;
 with Entra, `correlation_id` equals our `request_id`, so a user's reference finds both logs.

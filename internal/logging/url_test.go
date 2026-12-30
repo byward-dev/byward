@@ -1,7 +1,9 @@
 package logging
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +16,9 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 
 	"github.com/byward-dev/byward/internal/testutil/rawanswer"
 )
@@ -142,6 +147,50 @@ func TestARealTransportsRefusedTrailerLineIsNotQuoted(t *testing.T) {
 	}
 	if got := BodyError(err); got == nil || got.Error() != "a malformed header or trailer line" {
 		t.Fatalf("BodyError = %v, want the refused line named without its text", got)
+	}
+}
+
+// Over HTTP/2 the transport quotes the name of a trailer field it refuses, which the server chose;
+// BodyError keeps none of it (#1304). The answer comes over a real HTTP/2 connection.
+func TestARealTransportsRefusedHTTP2TrailerNameIsNotQuoted(t *testing.T) {
+	srv := httptest.NewUnstartedServer(nil)
+	srv.TLS = &tls.Config{NextProtos: []string{"h2"}}
+	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){"h2": func(_ *http.Server, c *tls.Conn, _ http.Handler) {
+		_, _ = io.ReadFull(c, make([]byte, len(http2.ClientPreface)))
+		f := http2.NewFramer(c, c)
+		_ = f.WriteSettings()
+		for {
+			in, err := f.ReadFrame()
+			if err != nil {
+				return
+			}
+			if in.Header().Type != http2.FrameHeaders {
+				continue
+			}
+			var block bytes.Buffer
+			enc := hpack.NewEncoder(&block)
+			_ = enc.WriteField(hpack.HeaderField{Name: ":status", Value: "200"})
+			_ = f.WriteHeaders(http2.HeadersFrameParam{StreamID: in.Header().StreamID, BlockFragment: block.Bytes(), EndHeaders: true})
+			block.Reset()
+			_ = enc.WriteField(hpack.HeaderField{Name: "SECRET", Value: "x"}) // upper case, which HTTP/2 refuses
+			_ = f.WriteHeaders(http2.HeadersFrameParam{StreamID: in.Header().StreamID, BlockFragment: block.Bytes(), EndHeaders: true, EndStream: true})
+		}
+	}}
+	srv.StartTLS()
+	defer srv.Close()
+	client := srv.Client()
+	client.Transport.(*http.Transport).ForceAttemptHTTP2 = true
+	res, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("the request failed before the body: %v", err)
+	}
+	_, err = io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err == nil || !strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("reading the body = %v, want an error quoting the refused name", err)
+	}
+	if got := BodyError(err); got.Error() != "a malformed header or trailer line" {
+		t.Fatalf("BodyError = %v, want the refused field named without its text", got)
 	}
 }
 
