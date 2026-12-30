@@ -51,7 +51,8 @@ keys protect are in the [token model](../security-posture.md#token-model).
 
 - **Trust anchors:** the system's trust store, or a private CA through `SSL_CERT_FILE` or
   `SSL_CERT_DIR` ([private CA](../how-to/private-ca.md)); for PostgreSQL, the connection string's
-  `sslrootcert`. The IdP's signing keys and a client's `jwks_uri` keys are fetched
+  `sslrootcert`. The IdP's signing keys and a client's `jwks_uri` keys are fetched, and again every
+  hour while in use, so a key withdrawn there is refused within the hour
   ([outbound connections](outbound-connections.md)).
 - **Hashes:** refresh tokens, spent logins, spent client-assertion `jti`s and answered consent flows'
   IDs are stored as SHA-256 digests, without a key.

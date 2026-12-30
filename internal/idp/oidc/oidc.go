@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -86,6 +87,8 @@ type Provider struct {
 	// idjagKeys are the ID-JAG issuer's keys when that issuer is not the configured one (ADR-0034
 	// §2, the okta preset); nil until first needed.
 	idjagKeys *idp.KeySet
+	// keyLog is told of failed reloads of both key sets; nil for none.
+	keyLog *slog.Logger
 }
 
 // metadata is the discovery document. The endpoints and issuer sign-in needs fail discovery when
@@ -203,9 +206,24 @@ func (p *Provider) discover(ctx context.Context) (*metadata, error) {
 	defer p.mu.Unlock()
 	if p.meta == nil {
 		p.meta = m
-		p.keys = idp.NewKeySet(p.fetch, m.JWKSURI, p.cfg.Now)
+		p.keys = p.newKeySet(m.JWKSURI)
 	}
 	return p.meta, nil
+}
+
+// LogFailedKeyReloads has log told when the IdP's signing keys, or the ID-JAG issuer's, could not be
+// loaded again. It is called before the provider is used: discovery makes the key sets.
+func (p *Provider) LogFailedKeyReloads(log *slog.Logger) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keyLog = log
+}
+
+// newKeySet caches the JWKS a discovery document names. Caller holds p.mu.
+func (p *Provider) newKeySet(jwksURI string) *idp.KeySet {
+	k := idp.NewKeySet(p.fetch, jwksURI, p.cfg.Now)
+	k.LogFailedReloads(p.keyLog, "if the IdP has moved its keys, restart byward: it reads the discovery document, which names their URL, only once")
+	return k
 }
 
 // fetchMetadata fetches issuer's discovery document: its issuer must be exactly issuer, and every

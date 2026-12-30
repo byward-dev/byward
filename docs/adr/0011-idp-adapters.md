@@ -53,6 +53,8 @@ rate-limit them (`oidc/jwks.go`).
    stay in memory if a refresh fails; readiness is false until discovery succeeds. Presets compare
    issuers exactly as configured and startup checks them against the discovered `issuer`.
    _Amended by ADR-0026:_ the key set is our own (go-jose only).
+   _Amended 2026-12-30 (#1300):_ a JWKS is also loaded again for its age, and a set that can't be is
+   used for a day at most (below).
 8. **Not in v0.1:** GitHub and other non-OIDC providers; several IdPs per proxy (the per-IdP callback
    keeps it possible); PAR, DPoP and IdP logout toward the IdP; on-disk discovery or JWKS caches.
 9. **Libraries:** `coreos/go-oidc` v3.21.0, `golang.org/x/oauth2` v0.37.0, `go-jose` v4.1.9.
@@ -110,3 +112,47 @@ gives no role or group. To admit one Google Workspace domain, use `BYWARD_GATE_H
 The list holds the names of the providers byward documents. Any other claim that many users share is
 still accepted ([known gaps](../security-posture.md#known-gaps)). A deployment that named one of the
 five stops starting, so this is a breaking change.
+
+## Amendment 2026-12-30 (#1300): a JWKS is reloaded hourly and used for a day at most
+
+§7 reloaded a JWKS only for an unknown `kid`, so a key the IdP had withdrawn stayed trusted until a
+token named a key byward didn't know, or until a restart. Now (`KeySet`, `internal/idp/jwks.go`):
+
+1. **A set is loaded again once it is 1 hour old,** at its next use. A key it no longer lists is
+   refused from then on.
+2. **When a reload fails, the old set is used until 24 hours after its last successful load.** After
+   that, checks fail as "keys unavailable", which can be retried, not as an invalid token.
+3. **Both numbers are Microsoft's advice for this cache:** "The time-to-live of keys in the cache
+   should be configured to 24 hours, with refreshes happening every hour. This makes sure the system
+   can respond quickly to keys being removed, but has enough cache duration to not be affected by
+   problems in fetching keys."
+   ([Signing key rollover](https://learn.microsoft.com/en-us/entra/identity-platform/signing-key-rollover),
+   read 2026-12-30.) The day doesn't end sign-in sooner in a full IdP outage: sign-ins and refreshes
+   need the token endpoint, so they fail from its start. It counts when only the JWKS can't be
+   fetched, and for app-only tokens and ID-JAGs, which byward checks without asking the IdP.
+4. **The caller that finds the set due waits for the reload,** as does every caller that comes while it
+   runs, since otherwise the first token after a quiet time would be checked against the old set. The
+   wait ends with the fetch: at most 18 s for the IdP's keys (three tries of 5 s each and the pauses
+   between them), 5 s for a client's. After a failure, later tries run in the background and nobody
+   waits, unless none was made for an hour.
+5. **One limit of one load a minute covers both reasons to reload,** and a load for either restarts the
+   hour. So unknown key IDs neither add fetches nor keep a withdrawn key in use.
+6. **An answer without a `keys` array is a failed reload.** An empty array is a set without keys: it
+   withdraws them all, and the next token brings another load a minute later.
+7. **The JWKS's `Cache-Control` is ignored.** Entra sends `max-age=86400`, which would make the reload
+   daily.
+8. **The same rule holds for a client's `jwks_uri`** (ADR-0008 §2, §4), where a set is also dropped with
+   the client's document or, for a DCR client, after a minute. Only a failed reload of the IdP's keys is
+   logged: a client could fill the log with its own.
+
+Other libraries, read at their latest release on 2026-12-30:
+
+| Library | Loads the keys again after | When that fails |
+|---|---|---|
+| go-oidc v3.22.0 | never for their age | not applicable |
+| panva/jose v6.3.1 | 10 minutes | the check fails; the old set is not used |
+| auth0/go-jwt-middleware v3.4.1 | the answer's `max-age`, or 15 minutes; in the background from 80% of it | the old set is used until that time, then the check fails |
+| Microsoft.IdentityModel 8.25.0 | 12 hours | the current set stays |
+
+The discovery document, with the JWKS's URL, is still read once per process
+([known gaps](../security-posture.md#known-gaps)).

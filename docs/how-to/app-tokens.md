@@ -155,6 +155,9 @@ Every request, since an app has no grant (ADR-0022 §3, §4):
   is in `BYWARD_GATE_TENANTS` when set;
 - `revoke-user` has not cut the caller off.
 
+byward loads the tenant's signing keys again every hour while tokens arrive, so a key Entra withdraws is refused
+within the hour. While the keys can't be fetched, it uses the ones it has for at most a day after the last load.
+
 The token's format picks the check: a token starting `byw_` is a proxy token and is checked only as
 one; a three-part JWT is checked only as an app-only token; a token that fails is never tried the
 other way.

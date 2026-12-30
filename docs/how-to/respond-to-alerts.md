@@ -133,6 +133,11 @@ The rule `BywardIdPUnavailable` fires when IdP calls keep ending with outcome `u
 Users who are already signed in keep working: MCP requests are checked locally, and the IdP is not
 part of `/readyz`. Refreshes answer `503 temporarily_unavailable` and keep the grant; new sign-ins fail.
 
+When only the signing keys can't be fetched, sign-ins, app-only tokens and ID-JAGs keep working for a day after
+the last successful load, with the keys byward has. Each failed try logs the warning `reloading the IdP's signing
+keys failed`, whose `reason` says until when. If an OIDC IdP has moved its keys to another URL, restart byward: it
+reads the discovery document, which names that URL, only once.
+
 **What to do.**
 
 1. Check the IdP's service status.
