@@ -1,6 +1,6 @@
 # Serve several MCP servers as one (gateway mode)
 
-Since v0.9.0, as a preview until v0.10 ([upgrade guide](upgrade.md#v09-gateway-mode-one-gateway-at-the-same-url)).
+Since v0.9.0; v0.9 called it a preview ([upgrade guide](upgrade.md#v09-gateway-mode-one-gateway-at-the-same-url)).
 How to put several MCP servers behind one byward URL, as one MCP server: one sign-in, one consent, one
 list of tools, prompts and resources. Background: [ADR-0036](../adr/0036-resource-modes.md). Terms:
 [CONTEXT.md](../../CONTEXT.md) (**gateway mode**, **direct mode**).
@@ -334,9 +334,14 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   ([security posture](../security-posture.md#known-gaps), [#969](https://github.com/byward-dev/byward/issues/969)).
 - **A 2025-11-25 upstream's elicitation reaches a 2025-11-25 client only in a sealed session.** In
   a session of the replica's own (the upstream had not answered at `initialize`, its session ID was
-  over 256 characters, or it ended the sealed one), the client's answer could reach another replica,
-  which does not hold that session, so the elicitation gets `-32602`
+  over 256 characters or not visible ASCII, or it ended the sealed one), the client's answer could
+  reach another replica, which does not hold that session, so the elicitation gets `-32602`. A session
+  with a stdio upstream is never sealed, so its elicitation always gets that answer
   ([security posture](../security-posture.md#known-gaps), [#978](https://github.com/byward-dev/byward/issues/978)).
+- **A 2025-11-25 upstream's question in URL mode never reaches a 2026-07-28 client.** Only a form
+  parks. byward answers the upstream `-32602`, with an `upstream_request_refused` audit record whose
+  reason is `not_declared`, and the call goes on without the user's input. A 2025-11-25 client that
+  declared `url` gets the question in a sealed session.
 - **A gateway resource in front of another byward's gateway resource refuses its parked calls'
   states.** That one's `requestState` starts with `byw_rs_`, as this one's own does, so the client's
   answer is refused as `-32602` here and the call ends without the user's input
@@ -345,6 +350,16 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   of that user's calls are in flight, since its messages don't say which call they belong to. The answer
   still reaches the question it answers ([security posture](../security-posture.md#known-gaps),
   [#1271](https://github.com/byward-dev/byward/issues/1271)).
+- **A 2025-11-25 upstream's list change can go unheard while a replica takes over its `GET`.** Another
+  replica takes over within 30 s of the holder's stop, or later after a host or network failure. A
+  change sent before that reaches clients when their list expires
+  ([security posture](../security-posture.md#known-gaps)).
+- **Resource templates list as empty.** An upstream's templates are not shown, and reading a URI made
+  from one gets "Resource not found", unless the caller's resources list holds that URI
+  ([#1250](https://github.com/byward-dev/byward/issues/1250)).
+- **Resource subscriptions, argument completion and log levels are not served.** `resources/subscribe`,
+  `resources/unsubscribe`, `completion/complete` and `logging/setLevel` get `-32601` "Method not
+  found".
 - **A Go SDK client loses its session, or its list changes, after some token lifetimes.** byward ends a
   gateway client's stream when its token expires. The Go SDK (v1.9.1) counts each ended `GET` stream of a
   2025-11-25 session as a failure, resets the count only for a new event ID, which byward's own gateway

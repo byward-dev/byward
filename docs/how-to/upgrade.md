@@ -268,7 +268,7 @@ filesystem server's root.
 
 ## v0.10: a gateway upstream that answers the version probe with 401 or 403 is unavailable
 
-Only for [gateway mode](gateway.md), a preview since v0.9. byward asks each upstream with
+Only for [gateway mode](gateway.md), served since v0.9. byward asks each upstream with
 `server/discover` which MCP version it speaks. v0.9 took a 401 or 403 for a 2025-11-25 server's
 answer, and sent the client's query with it. v0.10 takes a 401 or 403 for no answer, and sends no
 query (#1205). An upstream that always answers so worked on v0.9 and is now left out of every list, and

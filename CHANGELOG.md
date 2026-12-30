@@ -126,7 +126,7 @@ What changed in each byward release, for the operators who run it. The format fo
   the same way. `byward check --offline` connects to no database, so it can't report either. See
   [upgrading](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s).
 - **A gateway upstream that answers byward's version probe with 401 or 403 is unavailable** ([#1220](https://github.com/byward-dev/byward/pull/1220), [#1205](https://github.com/byward-dev/byward/issues/1205)).
-  Gateway mode, a preview since v0.9, asks each upstream with `server/discover` which MCP version it
+  Gateway mode asks each upstream with `server/discover` which MCP version it
   speaks. byward took a 401 or 403 for a 2025-11-25 server's answer, and sent the probe with the
   query of the client whose request came first. It now takes a 401 or 403 for no answer, and sends no
   query. So an upstream is unavailable when something before it refuses a method it doesn't know, or
