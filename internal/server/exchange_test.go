@@ -456,7 +456,10 @@ func TestAnExchangeAnsweredWithTheUsersOwnTokenReachesNoUpstream(t *testing.T) {
 	if sent == "" {
 		t.Fatal("byward asked for no token exchange")
 	}
-	if got := e.upstreamHeaders(); len(got) != 0 || strings.Contains(body, sent) || strings.Contains(e.logs.String(), sent) {
-		t.Fatalf("the call was answered %d with %d requests relayed; want none, and the IdP token in neither the answer nor the log", status, len(got))
+	if got := e.upstreamHeaders(); len(got) != 0 {
+		t.Errorf("%d requests relayed (the call was answered %d); want none", len(got), status)
+	}
+	if strings.Contains(body, sent) || strings.Contains(e.logs.String(), sent) {
+		t.Errorf("the IdP token is in the answer (%v) or the log (%v)", strings.Contains(body, sent), strings.Contains(e.logs.String(), sent))
 	}
 }

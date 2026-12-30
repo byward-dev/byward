@@ -39,6 +39,7 @@ type proxy struct {
 	// jwks_uri as written.
 	jwksMoved bool
 	hugeJWKS  bool
+	dropJWKS  bool // the connection breaks before the JWKS is answered
 	// noOpenIDJWKS leaves jwks_uri out of the OpenID document only, keeping it in RFC 8414's.
 	noOpenIDJWKS bool
 	// mlKey, when set, is the key ID the ML-DSA JWKS serves, and jwks_uri names that document (#817).
@@ -126,6 +127,9 @@ func (p proxy) handler(origin string) http.Handler {
 		if p.jwksKey == "" || p.jwks404 {
 			http.NotFound(w, r)
 			return
+		}
+		if p.dropJWKS {
+			panic(http.ErrAbortHandler)
 		}
 		if p.hugeJWKS {
 			_, _ = w.Write([]byte(`{"keys":[],"padding":"` + strings.Repeat("x", maxMetadata) + `"}`))
@@ -413,6 +417,7 @@ func TestSelfProbeFollowsDiscoveryToTheAssertionKey(t *testing.T) {
 		"discovery refused":                    {proxy{jwksKey: "k1", misdirect: true}, "answered 421", "HOSTS_SETTING"},
 		"discovery too large":                  {proxy{jwksKey: "k1", hugeMetadata: true}, "larger than", "pass this path through unchanged"},
 		"the JWKS too large":                   {proxy{jwksKey: "k1", hugeJWKS: true}, "larger than", "pass this path through unchanged"},
+		"the JWKS connection broken":           {proxy{jwksKey: "k1", dropJWKS: true}, "cannot reach ", "start the proxy"},
 		"jwks_uri only in RFC 8414's document": {proxy{jwksKey: "k1", noOpenIDJWKS: true}, "does not name the issuer", "pass this path through unchanged"},
 		"jwks_uri logs may not show, moved":    {proxy{jwksKey: "k1", jwksMoved: true}, "/jwks/moved)", "pass this path through unchanged"},
 		"jwks_uri at another address":          {proxy{jwksKey: "k1", jwksURI: "http://127.0.0.1:1/.well-known/jwks.json"}, "names the jwks_uri http://127.0.0.1:1/.well-known/jwks.json, which is not on http://127.0.0.1:", "pass this path through unchanged"},

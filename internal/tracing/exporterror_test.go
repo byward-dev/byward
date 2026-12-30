@@ -29,7 +29,7 @@ func TestAFailedTraceExportIsLoggedWithoutTheEndpointsPathOrTheAnswer(t *testing
 	answering := func(status int) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
-			_, _ = io.WriteString(w, "canary-body rpc error: code = canary-body desc = ")
+			_, _ = io.WriteString(w, "canary-body traces export: failed to send to https://canary.example/x: 403 rpc error: code = canary-body desc = ")
 		}))
 		t.Cleanup(srv.Close)
 		return srv.URL
@@ -38,11 +38,17 @@ func TestAFailedTraceExportIsLoggedWithoutTheEndpointsPathOrTheAnswer(t *testing
 		p := fakeenvproxy.Start(t, 1, func(c net.Conn) { _, _ = io.WriteString(c, "HTTP/1.1 407 canary-proxy\r\nContent-Length: 0\r\n\r\n") })
 		return "http://" + p.Addr
 	}
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // so the server sees the client leave
+		<-r.Context().Done()
+	}))
+	t.Cleanup(silent.Close)
 	forbidden, busy := answering(http.StatusForbidden), answering(http.StatusServiceUnavailable)
 	const hidden = "the reason is not shown, since it can quote what the collector or an environment proxy answered"
 	for _, tc := range []struct{ name, protocol, endpoint, proxy, want string }{
-		{"the collector refuses", "http/protobuf", forbidden, "", "the trace export to " + forbidden + " failed: the collector answered HTTP 403"},
-		{"the collector is busy", "http/protobuf", busy, "", "the trace export failed: the collector answered HTTP 429, 502, 503 or 504"},
+		{"the collector refuses", "http/protobuf", forbidden, "", "the trace export to " + forbidden + " failed: the answer was HTTP 403"},
+		{"the collector never answers", "http/protobuf", silent.URL, "", "the trace export to " + silent.URL + " failed: it did not end in time"},
+		{"the collector is busy", "http/protobuf", busy, "", "the trace export failed: the answer was HTTP 429, 502, 503 or 504"},
 		{"a proxy refuses, over HTTP", "http/protobuf", "https://collector.example:4318", refusing(), "the trace export to https://collector.example:4318 failed: " + hidden},
 		{"a proxy refuses, over gRPC", "grpc", "https://collector.example:4317", refusing(), "the trace export failed: gRPC code Unavailable: failed to do connect handshake"},
 	} {
@@ -74,11 +80,12 @@ func TestATracingErrorIsShownByItsCause(t *testing.T) {
 		want string
 	}{
 		"the SDK's own":         {errors.New("probe"), "probe"},
-		"spans rejected":        {errors.New("traces export: OTLP partial success: canary (1 spans rejected)"), "the trace export failed: the collector rejected some spans"},
+		"spans rejected":        {errors.New("traces export: OTLP partial success: canary (0 spans rejected)"), "the collector rejected some spans of a trace export, or answered it with a warning"},
 		"a certificate's names": {post(&tls.CertificateVerificationError{Err: x509.HostnameError{Host: "collector.example", Certificate: &x509.Certificate{DNSNames: []string{"canary"}}}}), failed + "the server's certificate is not valid for collector.example"},
 		"a failed dial":         {post(&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}), failed + "dial tcp: connection refused"},
 		"a closed connection":   {post(io.EOF), failed + "the connection was closed before an answer"},
 		"a cut answer":          {post(io.ErrUnexpectedEOF), failed + "the connection was closed before an answer"},
+		"a proxy's certificate": {post(&net.OpError{Op: "proxyconnect", Net: "tcp", Err: &tls.CertificateVerificationError{Err: x509.HostnameError{Host: "proxy.example", Certificate: &x509.Certificate{DNSNames: []string{"canary"}}}}}), failed + "the server's certificate is not valid for proxy.example"},
 		"a timeout":             {post(context.DeadlineExceeded), failed + "it did not end in time"},
 		"an end":                {post(context.Canceled), failed + "it did not end in time"},
 		"anything else":         {post(errors.New("canary")), failed + "the reason is not shown, since it can quote what the collector or an environment proxy answered"},

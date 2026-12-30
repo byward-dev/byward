@@ -16,8 +16,8 @@ import (
 )
 
 // Hosts allows only the given hosts (host[:port], compared as host.Canonical writes them:
-// case-insensitively, an IP address in any spelling as browsers serialize it). One default port,
-// :443 or :80, is ignored, once: a proxy behind a TLS-terminating load balancer may send the host
+// case-insensitively, an IP address in any spelling as browsers serialize it). A default port,
+// :443 or :80, is ignored when it is the only one: a proxy behind a TLS-terminating load balancer may send the host
 // with :80 (nginx's $host:$server_port), and a default port on the right host names no other site.
 // Mismatches get 421 Misdirected Request, never stored by a cache (Cache-Control: no-store, as every
 // MCP endpoint answer, #811), and an audit event, rate-limited per source because the sender is not

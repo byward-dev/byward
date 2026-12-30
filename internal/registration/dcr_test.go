@@ -321,13 +321,13 @@ func brokenClients() *memstore.Store {
 const storedID = DCRIDPrefix + "c3RvcmVkLWNsaWVudC0wMQ"
 
 // An ID the registry can't have issued is an unknown client, with nothing asked of the store: PostgreSQL refuses a
-// NUL or a byte that is not UTF-8, which would read as a store outage (#1321).
+// NUL or a byte that is not UTF-8, which would read as a store outage (#1321). A static or CIMD client's ID is one.
 func TestAnIDTheRegistryNeverIssuedIsUnknownWithoutAStoreRead(t *testing.T) {
 	r := newDCR(brokenClients(), newClock().Now, 0)
-	for _, id := range []string{"", DCRIDPrefix, DCRIDPrefix + "\x00", DCRIDPrefix + "\xff", DCRIDPrefix + "unknown", storedID[1:], storedID + "A",
+	for _, id := range []string{"static-app", cimdID, "", DCRIDPrefix, DCRIDPrefix + "\x00", DCRIDPrefix + "\xff", DCRIDPrefix + "unknown", storedID[1:], storedID + "A",
 		storedID[:len(storedID)-1], storedID[:len(storedID)-1] + "R", storedID + "==", storedID + "\n", "x" + storedID} {
-		if _, err := r.Client(context.Background(), id); !errors.Is(err, ErrUnknownClient) || errors.Is(err, ErrStoreUnavailable) {
-			t.Errorf("%q: %v, want an unknown client and no store read", id, err)
+		if _, err := r.Client(context.Background(), id); err != ErrUnknownClient {
+			t.Errorf("%q: %v, want the plain ErrUnknownClient without a store call", id, err)
 		}
 	}
 }
@@ -341,16 +341,6 @@ func TestAStoreFailureIsAStoreOutageNotARefusal(t *testing.T) {
 	for name, err := range map[string]error{"register": regErr, "lookup": lookupErr} {
 		if !errors.Is(err, ErrStoreUnavailable) || errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnknownClient) {
 			t.Errorf("%s: %v, want ErrStoreUnavailable only", name, err)
-		}
-	}
-}
-
-// Static and CIMD client IDs are not looked up in the store.
-func TestClientIDsTheRegistryDidNotIssueAreUnknownEvenWithTheStoreDown(t *testing.T) {
-	r := newDCR(brokenClients(), newClock().Now, 0)
-	for _, id := range []string{"static-app", cimdID} {
-		if _, err := r.Client(context.Background(), id); err != ErrUnknownClient {
-			t.Fatalf("%s: %v, want the plain ErrUnknownClient without a store call", id, err)
 		}
 	}
 }

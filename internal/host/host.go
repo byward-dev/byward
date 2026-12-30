@@ -282,7 +282,9 @@ func MatchKey(hostport string) string {
 func Origin(scheme, hostport string) string {
 	h := Canonical(hostport)
 	if p := DefaultPort(scheme); p != "" {
-		h = strings.TrimSuffix(h, ":"+p)
+		if _, port, _ := Split(h); port == ":"+p {
+			h = strings.TrimSuffix(h, port)
+		}
 	}
 	return scheme + "://" + h
 }

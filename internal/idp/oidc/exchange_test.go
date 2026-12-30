@@ -323,6 +323,9 @@ func TestTokenExchangeRefusesAnAnswerWithoutAUsableToken(t *testing.T) {
 			if idp.ClassOf(err) != idp.Fatal || err == nil || tok != (downstream.Token{}) {
 				t.Fatalf("token %+v, %v; want a Fatal refusal and no token", tok, err)
 			}
+			if ie := (*idp.Error)(nil); strings.Contains(c.body, "idp-token") && (!errors.As(err, &ie) || !strings.Contains(ie.OperatorHint, "instead of one for downstream-api")) {
+				t.Fatalf("%v; want a hint that names the audience", err)
+			}
 		})
 	}
 }
