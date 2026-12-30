@@ -679,6 +679,9 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 		cancel()
 		return response{}, false, err
 	}
+	// This request's own query and address, not those of the one that opened s, which can be another client's of
+	// the same user (#1321). byward's own requests in s keep the opening one's.
+	sub.URL.RawQuery, sub.URL.ForceQuery, sub.RemoteAddr = req.r.URL.RawQuery, req.r.URL.ForceQuery, req.r.RemoteAddr
 	watched, failure := answer.WatchFailure(sub.Context()) // this request's own, never one sent on its way (postAck)
 	sub = sub.WithContext(watched)
 	x := &exchange{st: st, failure: failure, c: c, s: s, id: id, method: method, caller: req.caller, r: req.r, ctx: ctx, cancel: cancel, client: req.r.Context(), unbind: func() bool { return false },
@@ -955,9 +958,14 @@ const (
 )
 
 // postAck sends one message of the adapter's own in s that the upstream acknowledges (a notification,
-// or an answer to its request): an answer other than HTTP 202 or 200 is an error.
+// or an answer to its request): an answer other than HTTP 202 or 200 is an error, and so is one byward wrote itself
+// (errProxyAnswered), such as the relay's 202 for a notification the upstream refused or never got (#1321).
 func (st *upstreamState) postAck(c conn, ctx context.Context, s *legacySession, body []byte) error {
+	ctx, byward := answer.WatchProxyAnswer(ctx)
 	w, err := st.post(c, ctx, s, body)
+	if err == nil && byward() {
+		return errProxyAnswered
+	}
 	if err == nil && w.status != http.StatusAccepted && w.status != http.StatusOK {
 		err = fmt.Errorf("it answered HTTP %d", w.status)
 	}
@@ -975,7 +983,7 @@ func (st *upstreamState) post(c conn, ctx context.Context, s *legacySession, bod
 
 // end sends s's DELETE, in ctx with the caller's identity, so it carries what the caller's requests
 // carry (§3 as amended: sessions get a DELETE). A session without an ID has nothing to end, and an
-// upstream that does not allow a DELETE (405) is no failure. An adopted session is never ended:
+// upstream that does not allow a DELETE (its own 405) is no failure. An adopted session is never ended:
 // another replica may be using it, and the upstream expires it (P5-5).
 func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
 	st.unlisten(s, nil)
@@ -989,10 +997,14 @@ func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
 		ctx = resource.WithIdentity(ctx, *id)
 	}
 	// byward's own cap refusing this DELETE is not why the request that ends s failed (answer.Unwatched)
-	sub, err := legacyRequest(own(answer.Unwatched(ctx)), s, http.MethodDelete, nil)
+	dctx, byward := answer.WatchProxyAnswer(answer.Unwatched(ctx))
+	sub, err := legacyRequest(own(dctx), s, http.MethodDelete, nil)
 	var w *capture
 	if err == nil {
 		w, err = c.captured(sub, maxControlBytes)
+	}
+	if err == nil && byward() { // the relay's 405 for a refusal is not the upstream's (#1321)
+		err = errProxyAnswered
 	}
 	if err == nil && w.status >= 300 && w.status != http.StatusMethodNotAllowed && w.status != http.StatusNotFound {
 		err = fmt.Errorf("it answered HTTP %d", w.status)

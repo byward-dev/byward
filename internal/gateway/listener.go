@@ -72,6 +72,13 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 			return
 		}
 		gctx, cancel := context.WithDeadline(ctx, until)
+		if id != nil {
+			go func() {
+				if contain(gctx, st.c.log, st.c.u.Name, func() { st.endWith(gctx, cancel, *id) }) != nil {
+					cancel() // a GET nothing checks any more does not go on
+				}
+			}()
+		}
 		began := time.Now()
 		status, err := st.hear(gctx, s, id, func(k *Kind) { st.heard(caller, k) })
 		checked := gctx.Err() != nil // the GET ran until the next check
@@ -121,11 +128,28 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 	}
 }
 
+// endWith cancels ctx, a GET's, once byward no longer acts for id, asked every keepAlive, as listenOnce asks it
+// (upstreamlisten.go; this is the 2nd copy). It returns once ctx ends (#1321).
+func (st *upstreamState) endWith(ctx context.Context, cancel context.CancelFunc, id resource.Identity) {
+	t := time.NewTicker(st.keepAlive)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if ended(id, st.now(), st.revoked) { // the next GET carries a newer identity, if any
+				cancel()
+				return
+			}
+		}
+	}
+}
+
 // listenable reports whether s's listener goes on, with the identity its next GET carries and when
 // it checks again: not once s is no longer st's session under key, nor once s is idle past idleFor,
 // which ends s (as expire ends an idle session, legacyup.go; this is the 2nd copy), nor once its
-// identity (usedBy) has ended (resource.Ended). Revocation is asked before each GET: a GET held
-// open meanwhile ends at the next check.
+// identity (usedBy) has ended (ended). A GET's own identity is checked while it is open (endWith).
 func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Identity, time.Time, bool) {
 	st.mu.Lock()
 	now := st.now()

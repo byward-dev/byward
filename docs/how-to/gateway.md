@@ -74,7 +74,7 @@ with it.
   others get `409`, counted in `byward_gateway_listener_contended_total`, and ask again every 30 s,
   so one of them takes over when the holder stops. A `GET` that fails, one refused with `401` or `403`
   or for want of a downstream token among them, is asked again after 1 s, then up to 30 s apart. The stream ends when the session goes unused for
-  10 minutes, at shutdown, or once the caller's token has expired or is revoked. A request the
+  10 minutes, at shutdown, or once the caller's token has expired or, within 15 s, is revoked. A request the
   upstream sends on that stream is answered in the session: a `ping` with its empty result, an
   `elicitation/create` with `-32602`, since no call waits on that stream to route it to, and any other
   request with `-32601`.
@@ -489,7 +489,8 @@ resource, not one per team.
 - **A link to a resource the upstream does not list cannot be followed.** A resource URI inside a
   result is prefixed only when the caller's resources list holds it. A tool's resource link need not
   be listed (the MCP spec says so), and such a link, or one to a resource the caller's tool
-  permissions hide, keeps the upstream's URI, so reading it back gets "Resource not found"
+  permissions hide, keeps the upstream's URI, so reading it back gets "Resource not found". So does one that
+  is another upstream's resource as the caller's list names it: it gets the answering upstream's name in front
   ([#1011](https://github.com/byward-dev/byward/issues/1011)). A call whose result holds a resource
   link reads the caller's resources list first, so when an upstream's list is slow, that call waits
   up to the 10 s list timeout, at most once per caller per minute at each replica (sooner after an

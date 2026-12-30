@@ -201,6 +201,27 @@ func TestALinkToALeftOutUpstreamsResourceKeepsItsPrefix(t *testing.T) {
 	}
 }
 
+// A link that is already another upstream's resource as the caller's list names it gets the answering upstream's
+// name too, in each typed field, so reading it back asks no other upstream (#1321). One that only looks like it, of a
+// resource no list holds, is left as it is: it reads back as not found.
+func TestALinkNamingAnotherUpstreamsResourceReadsNothingThere(t *testing.T) {
+	const theirs, unlisted = "b+file:///y", "b+file:///unlisted"
+	a, b := linking(map[string]string{
+		"x": `{"resultType":"complete","content":[{"type":"resource_link","uri":"` + theirs + `","name":"n"},{"type":"resource","resource":{"uri":"` + theirs + `","text":"t"}},{"type":"resource_link","uri":"` + unlisted + `","name":"n"}]}`,
+	})
+	g, _ := newGateway(t, time.Now, a, b)
+	_, out := postAs(g, "user", "alice", "tools/call", `"name":"a_x"`, time.Time{})
+	got := uris(t, out, []any{"content", 0, "uri"}, []any{"content", 1, "resource", "uri"}, []any{"content", 2, "uri"})
+	if !slices.Equal(got, []string{"a+" + theirs, "a+" + theirs, unlisted}) {
+		t.Fatalf("URIs %q, want b's resource under a's name twice, and the unlisted one as it was", got)
+	}
+	for _, uri := range got {
+		if _, read := postAs(g, "user", "alice", "resources/read", `"uri":"`+uri+`"`, time.Time{}); !strings.Contains(fmt.Sprint(read["error"]), "not found") {
+			t.Errorf("reading %s answered %v, want not found", uri, read)
+		}
+	}
+}
+
 // A real 2026-07-28 client, go-sdk's, follows a resource_link a tool returned, and reads an
 // embedded resource's URI back, through the gateway (#1011).
 func TestTheGoSDKClientFollowsAToolsResourceLinkThroughTheGateway(t *testing.T) {

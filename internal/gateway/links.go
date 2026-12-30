@@ -10,8 +10,10 @@ import (
 // result's typed fields named as the caller's resources catalogue names it, <upstream>+<uri>, so the
 // client can read it back (ADR-0036 §6 as amended, #1011): a resources/read's contents[].uri, and a
 // resource_link's uri and an embedded resource's resource.uri in a tools/call's content[] or a
-// prompts/get's messages[].content. A URI the catalogue does not hold for upstream, which a link to
-// an unlisted resource is, and every other field are left as the upstream gave them, as are an error
+// prompts/get's messages[].content. A URI that is another upstream's resource as the catalogue
+// names it gets upstream's name before it too, so reading it back asks no other upstream (#1321). Any other URI the
+// catalogue does not hold for upstream, which a link to an unlisted resource is, and every other field are left
+// as the upstream gave them, as are an error
 // and a result that is not an object. The catalogue is read, and fetched as route fetches it, only
 // when the result holds such a URI: a call with none asks no upstream for a list.
 func (g *Gateway) prefixLinks(req request, k *Kind, upstream string, res response) response {
@@ -22,14 +24,19 @@ func (g *Gateway) prefixLinks(req request, k *Kind, upstream string, res respons
 		req.r = req.r.WithContext(g.c.Detach(req.r.Context()))
 	}
 	prefixed := map[string]string{} // upstream's own URI -> the caller's prefixed one
+	others := map[string]bool{}     // the prefixed URIs of the caller's resources at other upstreams
 	for _, e := range g.catalogue(req, Resources, false).byName {
 		if e.upstream == upstream {
 			prefixed[e.original] = e.name
+		} else {
+			others[e.name] = true
 		}
 	}
 	res.Result = rewriteLinks(res.Result, k, func(uri string) (string, bool) {
-		p, ok := prefixed[uri]
-		return p, ok
+		if p, ok := prefixed[uri]; ok {
+			return p, true
+		}
+		return upstream + Resources.sep + uri, others[uri]
 	})
 	return res
 }

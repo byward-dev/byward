@@ -548,6 +548,7 @@ var outside = map[string]struct {
 	"leftOut":       {[]string{"g.drop"}, "after a panic, room for another retry loop"},
 	"listen":        {[]string{"st.unlisten"}, "the listener is let go"},
 	"listenOnce":    {[]string{"cancel"}, "after a panic, the listen ends"},
+	"listening":     {[]string{"cancel"}, "after a panic, the GET ends"},
 	"openUpstreams": {[]string{"g.c.Log.WarnContext", "o.u.st.closeLater"}, "a log line, and later, which contains"},
 	"streamed":      {[]string{"sw.end", "c.serve"}, "conn.serve contains the handler; its end closes the stream"},
 }

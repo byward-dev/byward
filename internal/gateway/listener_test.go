@@ -647,3 +647,34 @@ func TestCloseEndsTheListeners(t *testing.T) {
 }
 
 var _ http.Handler = (*fakelegacy.Upstream)(nil)
+
+// A session's open GET stream ends at the next keep-alive after its caller's token is revoked, not only at the
+// session's idle time, and none is opened after it (#1321). An unrevoked one stays open past many of them.
+func TestAnOpenGETEndsOnceItsCallerIsRevoked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		var revoked atomic.Bool
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub() // 0: the default, 10 minutes
+			c.Revoked = func(resource.Identity) bool { return revoked.Load() }
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(time.Hour))
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		if _, tries, open := getState(l); open != 1 || tries != 1 {
+			t.Fatalf("after 5 minutes: %d GET streams open of %d asked for, want the first still open", open, tries)
+		}
+		revoked.Store(true)
+		time.Sleep(16 * time.Second) // one keep-alive is 15 s
+		synctest.Wait()
+		if _, _, open := getState(l); open != 0 {
+			t.Fatal("the GET stream is still open 16 s after the revocation")
+		}
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		if _, tries, _ := getState(l); tries != 1 {
+			t.Errorf("%d GETs asked for, want none after the revocation", tries)
+		}
+	})
+}
