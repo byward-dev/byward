@@ -170,6 +170,7 @@ func TestTheStoresCloseHoldsTheExitOnlyUntilTheDeadline(t *testing.T) {
 		"a failed close is logged":                        {0, func() error { return errors.New("disk gone") }, 0, "closing the store failed", true},
 		"a close that never ends is left at the deadline": {0, func() error { <-never; return nil }, budget, "closing the store timed out", false},
 		"after a slow step it gets only what is left":     {budget * 9 / 10, func() error { <-never; return nil }, budget, "closing the store timed out", false},
+		"past the deadline it is started, not waited for": {budget * 11 / 10, func() error { <-never; return nil }, budget, "closing the store timed out", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var closed atomic.Bool
