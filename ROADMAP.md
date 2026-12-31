@@ -20,7 +20,8 @@ maturity work wins.
 
 Each new revision of the MCP specification is implemented within its release-candidate window, and
 the conformance lane is updated to match ([ADR-0004](docs/adr/0004-spec-revisions-pass-through.md),
-[ADR-0024](docs/adr/0024-testing-strategy.md)). This is a standing commitment, not a theme that
+[ADR-0024](docs/adr/0024-testing-strategy.md)). Its `schema.json` joins the ones byward's own answers
+are [tested against](internal/testutil/mcpschema/testdata/README.md). This is a standing commitment, not a theme that
 competes for time.
 
 ### Maturity, in this order
