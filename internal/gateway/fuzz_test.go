@@ -195,7 +195,8 @@ func fuzzItems(upstream string, k *Kind) []string {
 
 // badRequestCodes are the JSON-RPC codes of a 400: Parse's (a batch, a body that is no message, an
 // ambiguous one), an ambiguous or unsupported protocol version, and mirrored headers that do not
-// match the body (ADR-0036 §4).
+// match the body (ADR-0036 §4). A gateway also passes on some errors of an upstream's with 400 or 404 (errorStatus), which
+// fuzzUpstreams never send.
 var badRequestCodes = []int{mcpmessage.CodeParseError, mcpmessage.CodeInvalidRequest, codeUnsupportedVersion, mcpmessage.CodeHeaderMismatch}
 
 // answerFault is why an answer of status, content type ctype and body breaks the gateway's contract,

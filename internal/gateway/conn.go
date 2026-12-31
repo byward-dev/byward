@@ -29,6 +29,8 @@ type conn struct {
 type response struct {
 	Result json.RawMessage
 	Error  json.RawMessage
+	// status is the HTTP status of a 2026-07-28 upstream's Error, when not 200 (errorStatus).
+	status int
 	// asked is a legacy upstream's call parked on its elicitation/create, ask (park.go): the call
 	// waits for its client's answer, and has neither a result nor an error yet.
 	asked *exchange
@@ -58,7 +60,8 @@ var errNoAnswer = errors.New("it gave no answer to the request")
 // request's Mcp-Name, and the client's Mcp-Param-* headers go with it; a fan-out (name "") sends
 // neither (#917 G1). The core sets every MCP header itself, so no header of the client's reaches the
 // upstream by this path, its token included (invariant 1). An error is the upstream being
-// unavailable: unreachable, answering no JSON-RPC response, or over a bound.
+// unavailable: unreachable, answering no JSON-RPC response, over a bound, or refusing Version. A
+// JSON-RPC error with the HTTP status MCP gives it is the upstream's answer (errorStatus, #1366).
 func (c conn) send(req request, method string, params map[string]json.RawMessage, name string, limit int64) (response, error) {
 	if legacy, err := c.u.st.isLegacy(c, req); err != nil {
 		return response{}, err
@@ -75,16 +78,36 @@ func (c conn) send(req request, method string, params map[string]json.RawMessage
 		return response{}, err
 	}
 	ctx, failure := answer.WatchFailure(sub.Context()) // this request's own, never its probe's
+	ctx, byward := answer.WatchProxyAnswer(ctx)
 	w, err := c.captured(sub.WithContext(ctx), limit)
 	if err != nil {
 		return response{failed: failure()}, err
 	}
-	if w.status != http.StatusOK {
-		return response{failed: failure()}, fmt.Errorf("it answered HTTP %d", w.status)
-	}
 	res, err := readAnswer(w.header.Get("Content-Type"), &w.body, subID, nil)
+	code, own := errorCode(res.Error), !byward()
+	switch {
+	case w.status != http.StatusOK && (!own || err != nil || errorStatus(code) != w.status):
+		return response{failed: failure()}, fmt.Errorf("it answered HTTP %d", w.status)
+	case own && code == codeUnsupportedVersion: // the version byward chose for this request: nothing its client can change
+		return response{}, errors.New("it does not speak " + Version)
+	case own && (w.status != http.StatusOK || code == codeMissingCapability || code == mcpmessage.CodeHeaderMismatch): // 200 is all the stdio bridge, or a stream already begun, can send
+		res.status = errorStatus(code)
+	}
 	res.failed = failure()
 	return res, err
+}
+
+// errorStatus is the HTTP status MCP 2026-07-28 gives a JSON-RPC error of code: with it, the error is
+// the upstream's answer. 0 for any other code: passed on with 400, one could make a client take the
+// gateway for a 2025-11-25 server (2026-07-28 versioning).
+func errorStatus(code int) int {
+	switch code {
+	case mcpmessage.CodeHeaderMismatch, codeMissingCapability, mcpmessage.CodeInvalidParams:
+		return http.StatusBadRequest
+	case mcpmessage.CodeMethodNotFound:
+		return http.StatusNotFound
+	}
+	return 0
 }
 
 // request is method with params as a Version sub-request for req's caller. name, for a routed call,

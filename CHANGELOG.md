@@ -383,6 +383,14 @@ What changed in each byward release, for the operators who run it. The format fo
   downstream token could be had, the result lacked that field. The Python and TypeScript SDKs, as 2026-07-28 clients, raised an error of
   their own instead of showing byward's message. A 2025-11-25 client of a direct resource gets the field too, which that version allows; one of a
   gateway resource does not.
+- **A gateway resource no longer reports an upstream's refusal as an outage** ([#1380](https://github.com/byward-dev/byward/pull/1380), [#1366](https://github.com/byward-dev/byward/issues/1366)).
+  MCP 2026-07-28 sends some JSON-RPC errors with HTTP 400, such as `-32021` when a tool needs input the client
+  can't give, and `-32601` with 404. The gateway answered each with "temporarily unavailable; try again later" and audited it as
+  `upstream_unavailable`. A 2026-07-28 client now gets the upstream's error with its status, and a 2025-11-25
+  client gets it with `200`, or a message that says what the tool needs. A 2026-07-28 upstream without prompts or
+  resources that says so with 404, as MCP requires, is no longer left out of that list. `-32020` and `-32021` that
+  came with 200, as from a stdio upstream, get their 400 too, and `-32022`, which refuses the version byward chose,
+  counts as the upstream being unavailable.
 
 ### Security
 

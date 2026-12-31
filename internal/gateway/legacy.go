@@ -320,14 +320,27 @@ var modernOnly = []string{"resultType", "ttlMs", "cacheScope"}
 
 // legacyAnswer writes the core's answer to method, held in w, in 2025-11-25 terms: a result loses
 // modernOnly's keys, and a result that asks the client for input, which a 2025-11-25 client cannot
-// give through the gateway yet, becomes an error result.
+// give through the gateway yet, becomes an error result. A 2026-07-28 upstream's error with an
+// HTTP status (response.status) goes out with 200, since 404 would end this client's session; one the client
+// can do nothing about becomes an error result too (#1366).
 func legacyAnswer(out http.ResponseWriter, w *capture, method string, id json.RawMessage) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
 	var m map[string]json.RawMessage
-	if json.Unmarshal(w.body.Bytes(), &m) != nil || m["result"] == nil {
-		writeJSON(out, w.status, w.body.Bytes()) // an error, or an HTTP error the core wrote: as it is
+	if json.Unmarshal(w.body.Bytes(), &m) == nil && m["error"] != nil && w.status != http.StatusOK {
+		w.status = http.StatusOK
+		switch code := errorCode(m["error"]); {
+		case code == codeMissingCapability:
+			legacyCannot(out, w, method, id, asksForInput)
+			return
+		case code == mcpmessage.CodeHeaderMismatch && method == Tools.call: // coreRequest drops this client's Mcp-Param-*
+			legacyCannot(out, w, method, id, "needs request headers this client cannot send through the gateway")
+			return
+		}
+	}
+	if m["result"] == nil {
+		writeJSON(out, w.status, w.body.Bytes()) // an error: as it is
 		return
 	}
 	var res map[string]json.RawMessage
@@ -338,10 +351,7 @@ func legacyAnswer(out http.ResponseWriter, w *capture, method string, id json.Ra
 	var kind string
 	_ = json.Unmarshal(res["resultType"], &kind)
 	if kind != "" && kind != "complete" {
-		w.status = http.StatusOK
-		w.body.Reset()
-		w.body.Write(answer.JSONRPC(method, id, "The tool asked for input this client cannot give through the gateway; use a client that speaks MCP "+Version+".", nil))
-		legacyAnswer(out, w, method, id) // byward's own answer is in 2026-07-28 terms too
+		legacyCannot(out, w, method, id, asksForInput)
 		return
 	}
 	for _, k := range modernOnly {
@@ -349,6 +359,25 @@ func legacyAnswer(out http.ResponseWriter, w *capture, method string, id json.Ra
 	}
 	m["result"], _ = json.Marshal(res)
 	writeJSON(out, w.status, answer.Encode(m))
+}
+
+// asksForInput is why a 2025-11-25 client cannot make a call that needs its input.
+const asksForInput = "asked for input this client cannot give through the gateway"
+
+// legacyCannot answers method, in place of what w holds, that a 2025-11-25 client cannot make this
+// call, and why: what the tool, prompt or resource did. byward's own answer is in 2026-07-28 terms
+// too, so it goes through legacyAnswer.
+func legacyCannot(out http.ResponseWriter, w *capture, method string, id json.RawMessage, why string) {
+	noun := "server"
+	for _, k := range kinds {
+		if k.call == method {
+			noun = k.Noun
+		}
+	}
+	w.status = http.StatusOK
+	w.body.Reset()
+	w.body.Write(answer.JSONRPC(method, id, "The "+noun+" "+why+"; use a client that speaks MCP "+Version+".", nil))
+	legacyAnswer(out, w, method, id)
 }
 
 // randomID is 16 random bytes, base64url.

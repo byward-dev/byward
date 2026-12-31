@@ -96,6 +96,13 @@ func retryGateway(t *testing.T, b *recovering) (g *Gateway, ev *events, end cont
 	return g, ev, end
 }
 
+// pendingRetries is how many lists g has a retry loop for.
+func pendingRetries(g *Gateway) int {
+	g.retries.mu.Lock()
+	defer g.retries.mu.Unlock()
+	return len(g.retries.pending)
+}
+
 // callResult is the result of a call to name, nil for a JSON-RPC error.
 func callResult(g *Gateway, subject, name string, exp time.Time) map[string]any {
 	_, out := postAs(g, "user", subject, "tools/call", `"name":"`+name+`"`, exp)

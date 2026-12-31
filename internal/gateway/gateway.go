@@ -45,6 +45,10 @@ const Version = "2026-07-28"
 // (2026-07-28); its data names the versions it does, which a client retries its discovery with.
 const codeUnsupportedVersion = -32022
 
+// codeMissingCapability is the JSON-RPC error for a request that needs a capability its client did not
+// declare (2026-07-28), such as elicitation.
+const codeMissingCapability = -32021
+
 // Upstream is one upstream of a gateway resource: its name, the prefix of its tools (§6), and its
 // handler, which carries its own credential, assertion and header strips (§15).
 type Upstream struct {
@@ -544,7 +548,7 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 		return
 	}
 	g.failed(req, k, res.failed)
-	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, e.upstream, res).withID(req.id))
+	writeJSON(w, cmp.Or(res.status, http.StatusOK), g.prefixLinks(req, k, e.upstream, res).withID(req.id))
 }
 
 // unknown is the answer to a call of k whose name or URI the caller's catalogue lacks: -32602, with
