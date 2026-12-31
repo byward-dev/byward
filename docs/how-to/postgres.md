@@ -138,7 +138,9 @@ replica it reached.
   `expired`, and the hint says whether to call the tool again or to check first, as the call may have
   run. When the store is down, or the replica the answer reached is killed, nothing is marked: the call
   runs until it ends, at most until those 10 minutes after the round are over, or, when the upstream
-  asks again, until that question's own 10 minutes are.
+  asks again, until that question's own 10 minutes are. A call whose upstream asks again just as the
+  client leaves (within one poll) can also stay parked for that question's 10 minutes, as can one whose
+  replica was unresponsive for over 5 seconds and then came back.
 - **The replica holding the call shuts down while the resumed call runs:** the call is cancelled at the
   upstream, and the client is told that the upstream is unavailable and that the call may have run.
 - **A replica that stops after it took the answer** (a crash, or a kill)

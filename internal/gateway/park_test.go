@@ -287,6 +287,9 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 			if reason := refusedState(out); code != http.StatusOK || reason != c.reason {
 				t.Errorf("answered %d %v, want 200 and -32602 with reason %s", code, out, c.reason)
 			}
+			if hint := stateHint(out); c.reason == StateUnreadable && hint != wantIfAnswered {
+				t.Errorf("hint %q, want %q", hint, wantIfAnswered)
+			}
 			if got := c.ev.takeStateRefused(); !slices.Equal(got, []string{c.told}) {
 				t.Errorf("StateRefused was told %q, want [%s]", got, c.told)
 			}

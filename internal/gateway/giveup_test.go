@@ -315,7 +315,7 @@ func TestEveryRelayedCallIsAskedAboutHoweverMany(t *testing.T) {
 // A requestState's hint says what its client can do: call again only when no answer to it can have
 // reached an upstream (#1370).
 func TestAStatesHintNeverSaysToCallAgainWhileItsCallMayRun(t *testing.T) {
-	const unanswered, spent, expired = "ended unanswered", "spent", "expired"
+	const unanswered, spent, expired, restarted = "ended unanswered", "spent", "expired", "restarted"
 	for _, c := range []struct {
 		name    string
 		relayed bool // the replicas share a store relay
@@ -324,6 +324,7 @@ func TestAStatesHintNeverSaysToCallAgainWhileItsCallMayRun(t *testing.T) {
 	}{
 		{"one replica, spent", false, spent, wantIfAnswered}, // no store tells it from a call that ended
 		{"one replica, expired", false, expired, wantIfAnswered},
+		{"one replica, restarted", false, restarted, wantIfAnswered}, // it may have resumed the call before
 		{"replicas, spent", true, spent, wantMayHaveRun},
 		{"replicas, expired", true, expired, wantIfAnswered},
 		{"replicas, its call ended unanswered", true, unanswered, wantIfAnswered}, // as after a crash emptied the table: the store cannot tell
@@ -332,13 +333,14 @@ func TestAStatesHintNeverSaysToCallAgainWhileItsCallMayRun(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				l := &fakelegacy.Upstream{Ask: "elicitation/create"}
 				clock := fakeclock.New(time.Now())
+				alone := withParks(t, clock)
 				var g *Gateway
 				if c.relayed {
 					var at *Gateway
 					g, at = replicas(t, clock, l, memory.New(), realTime)
 					defer closeSoon(g, at)
 				} else {
-					g = legacyUpGateway(t, clock, l, withParks(t, clock), realTime)
+					g = legacyUpGateway(t, clock, l, alone, realTime)
 					defer closeSoon(g)
 				}
 				state := park(t, g, "tid:oid")
@@ -349,6 +351,9 @@ func TestAStatesHintNeverSaysToCallAgainWhileItsCallMayRun(t *testing.T) {
 					clock.Advance(ParkTime + time.Second) // the box's clock
 				case unanswered:
 					g.closeParks()
+				case restarted:
+					g = legacyUpGateway(t, clock, l, alone, realTime)
+					defer closeSoon(g)
 				}
 				wantHint(t, c.name, answerOf(t, answeredAt(g, context.Background(), state)), c.want)
 			})

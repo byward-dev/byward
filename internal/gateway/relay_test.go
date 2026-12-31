@@ -347,6 +347,9 @@ func TestAnAnswerForACallNoLongerParkedIsRefusedAtOnce(t *testing.T) {
 		return served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
 	})
 	wantHint(t, "an answer for an ended call", refusal, wantIfAnswered)
+	if left := owner.relayed.running(); len(left) != 0 { // Close would wait for it
+		t.Errorf("the rounds %v still count as running, want none", left)
+	}
 	if routed, refused := ev.recorded(&ev.routed), ev.takeStateRefused(); !slices.Equal(routed, []string{"l/x"}) || !slices.Equal(refused, []string{"tool expired"}) {
 		t.Errorf("the waiting replica told Routed %q and StateRefused %q, want [l/x] and [tool expired]", routed, refused)
 	}
@@ -598,7 +601,11 @@ func TestACallAnsweredAtAnotherReplicaThatFailsIsReportedAsFailedThere(t *testin
 				var other *Gateway
 				owner, other, ev := replicasEvents(t, clock, l, relay, func(c *Config) { tc.fault(relay, func() *Gateway { return other }, c) })
 				state := inputRequired(t, served(owner, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
-				unavailableIn(t, pk, served(other, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), ev)
+				out := served(other, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`))
+				unavailableIn(t, pk, out, ev)
+				if b, _ := json.Marshal(out); !strings.Contains(string(b), "the call may have run") {
+					t.Errorf("answered %s, want that the call may have run", b)
+				}
 				if routed, refused := ev.recorded(&ev.routed), ev.takeStateRefused(); !slices.Equal(routed, []string{"l/" + pk.own}) || len(refused) != 0 {
 					t.Errorf("told Routed %q and StateRefused %q, want [l/%s] and nothing", routed, refused, pk.own)
 				}
