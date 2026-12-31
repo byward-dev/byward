@@ -655,7 +655,7 @@ func TestAnOpenGETEndsOnceItsCallerIsRevoked(t *testing.T) {
 		l := &fakelegacy.Upstream{Notices: make(chan string)}
 		var revoked atomic.Bool
 		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
-			c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub() // 0: the default, 10 minutes
+			c.Now, c.SessionIdle, c.Changes, c.RetryFirst, c.RetryMax = time.Now, 0, NewHub(), time.Second, 30*time.Second // SessionIdle 0: the default, 10 minutes
 			c.Revoked = func(resource.Identity) bool { return revoked.Load() }
 		})
 		defer func() { _ = g.Close(context.Background()) }()
@@ -675,6 +675,46 @@ func TestAnOpenGETEndsOnceItsCallerIsRevoked(t *testing.T) {
 		synctest.Wait()
 		if _, tries, _ := getState(l); tries != 1 {
 			t.Errorf("%d GETs asked for, want none after the revocation", tries)
+		}
+	})
+}
+
+// A deny list that can't be read for a moment ends a session's GET stream, as a revocation does, but byward opens
+// another once the list says the token still stands, with no request of the caller's (#1321).
+func TestAGETEndedByADenyListUnreadableForAMomentIsOpenedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		var stale atomic.Bool
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes, c.RetryFirst, c.RetryMax = time.Now, 0, NewHub(), time.Second, 30*time.Second
+			c.Revoked = func(resource.Identity) bool { return stale.Load() }
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		call := func() { postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(time.Hour)) }
+		call()
+		time.Sleep(time.Minute)
+		stale.Store(true)
+		time.Sleep(16 * time.Second) // one keep-alive is 15 s
+		synctest.Wait()
+		if _, _, open := getState(l); open != 0 {
+			t.Fatal("the GET stream is still open 16 s after the deny list could not be read")
+		}
+		stale.Store(false)
+		time.Sleep(31 * time.Second) // it asks again each RetryMax
+		synctest.Wait()
+		if _, tries, open := getState(l); tries != 2 || open != 1 {
+			t.Fatalf("31 s after the deny list could be read again: %d GETs asked for, %d open; want a second one, open", tries, open)
+		}
+		call()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if _, tries, open := getState(l); tries != 2 || open != 1 {
+			t.Errorf("after the next request: %d GETs asked for, %d open; want the second still open", tries, open)
+		}
+		time.Sleep(11 * time.Minute)
+		synctest.Wait()
+		if _, deletes, _ := l.Record(); len(deletes) != 1 {
+			t.Errorf("DELETEs %v once the session is idle, want one", deletes)
 		}
 	})
 }

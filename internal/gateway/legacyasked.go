@@ -279,7 +279,7 @@ func (g *Gateway) answerUpstream(w http.ResponseWriter, r *http.Request, st sess
 		err = errors.New("it ended the session")
 	}
 	if err == nil {
-		err = u.st.postAck(c, req.r.Context(), s, body)
+		err = u.st.postAck(c, req.r.Context(), s, req.r, body)
 		u.st.release(s)
 	}
 	if err != nil {

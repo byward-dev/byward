@@ -176,14 +176,15 @@ func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Ide
 
 // awaitIdle waits, for a listener whose caller's identity gone has ended, until s is idle, and ends it: a quiet
 // upstream gets no other request that would notice (expire). It reports whether the listener goes on instead,
-// since s got a request after gone's last. A later one starts another listener in its place (listen).
+// since s got a request after gone's last, or gone has not ended after all, asked again each RetryMax: a deny list that
+// could not be read for a moment says so of every token. A later request starts another listener in its place (listen).
 func (st *upstreamState) awaitIdle(ctx context.Context, s *legacySession, key string, gone *resource.Identity) bool {
 	for {
 		id, next, ok := st.idleAt(s, key, gone)
 		if !ok {
 			return false
 		}
-		if id != gone {
+		if id != gone || !resource.Ended(*gone, st.now(), st.revoked) {
 			st.mu.Lock()
 			if ctx.Err() == nil && s.listener != nil { // else listen put another in its place
 				s.listener.waits = false
@@ -191,7 +192,7 @@ func (st *upstreamState) awaitIdle(ctx context.Context, s *legacySession, key st
 			st.mu.Unlock()
 			return true
 		}
-		if !pause(ctx, next.Sub(st.now())) {
+		if !pause(ctx, min(next.Sub(st.now()), st.retryMax)) {
 			return false
 		}
 	}

@@ -536,6 +536,8 @@ decides something):
      in `resources/list`, so such a link cannot be followed through byward: a known gap.
      _Amended 2026-12-30 (#1321):_ a URI that is another upstream's resource as the caller's catalogue names it,
      `<other>+<uri>`, gets the answering upstream's name in front, so following it reads nothing at the other.
+     One the catalogue does not hold yet is left as it is, a known gap: prefixing every URI that starts with an
+     upstream's name and `+` would break ordinary ones, such as `git+https://…` beside an upstream named `git`.
      _Rejected for now:_ prefixing every absolute URI and routing a `resources/read` of an unlisted
      `<upstream>+<uri>` by its prefix, which would route by splitting a name and read URIs no list
      held; and leaving results as they are, which leaves every link unfollowable.

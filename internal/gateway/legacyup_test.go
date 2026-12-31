@@ -1645,6 +1645,34 @@ func TestACallInASharedSessionCarriesItsOwnQueryAndAddress(t *testing.T) {
 	l.Unlock()
 }
 
+// byward's own requests in a session keep the query of the request that opened it, whole past a "#" too, and never take
+// a later call's: its cancellation of that call here (#1321).
+func TestASessionsOwnRequestsKeepTheOpenersQuery(t *testing.T) {
+	const opener = "a=1#b&c=2"
+	query := func(q string) func(*http.Request) { return func(r *http.Request) { r.URL.RawQuery = q } }
+	hold, entered := make(chan struct{}), make(chan string, 1)
+	t.Cleanup(func() { close(hold) })
+	l := &fakelegacy.Upstream{}
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
+	post(g, "tools/list", "", time.Time{}, query(opener))
+	l.Lock()
+	l.Hold, l.HoldOn, l.Entered = hold, "tools/call", entered
+	l.Unlock()
+	post(g, "tools/call", `"name":"l_x"`, time.Time{}, query("d=4"), givenUpOnce(entered))
+	g.states["l"].closing.Wait()
+	l.Lock()
+	defer l.Unlock()
+	for _, method := range []string{"notifications/initialized", "notifications/cancelled"} {
+		i := slices.IndexFunc(l.Bodies, func(b string) bool { return strings.Contains(b, `"`+method+`"`) })
+		if i < 0 {
+			t.Fatalf("byward sent no %s: %q", method, l.Bodies)
+		}
+		if got := l.Calls[i].URL; got.RawQuery != opener || got.Fragment != "" {
+			t.Errorf("%s has the query %q and the fragment %q, want the opener's query whole", method, got.RawQuery, got.Fragment)
+		}
+	}
+}
+
 // A "#" in a call's query, which an HTTP/2 client can send, does not cut the query a 2026-07-28 upstream gets, as it
 // does not at a direct resource (#1321).
 func TestACallKeepsItsQueryPastANumberSign(t *testing.T) {

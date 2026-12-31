@@ -495,3 +495,9 @@ resource, not one per team.
   link reads the caller's resources list first, so when an upstream's list is slow, that call waits
   up to the 10 s list timeout, at most once per caller per minute at each replica (sooner after an
   upstream's `list_changed`).
+- **A link can name another upstream's resource before the caller's list holds it.** A URI such as
+  `other+file:///new` in one upstream's result gets that upstream's name in front only when the caller's
+  resources list holds it at that moment. If `other` lists the resource later, or its list could not be
+  fetched, a client that follows the link reads it at `other`, as the caller, who may read it there anyway.
+  byward can't tell such a URI by its form: `git+https://…` is an ordinary URI too
+  ([#1321](https://github.com/byward-dev/byward/issues/1321)).

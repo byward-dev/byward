@@ -98,6 +98,49 @@ func TestAnElicitationReachesTheClientsStreamAndItsAnswerTheUpstreamAtAnyReplica
 	}
 }
 
+// A client's answer to an upstream's elicitation carries the query and address of the request that brought it, which can
+// be another client's of the same user than the one whose request opened the session (#1321).
+func TestAnElicitationsAnswerCarriesItsOwnClientsQueryAndAddress(t *testing.T) {
+	from := func(query, remote string) func(*http.Request) {
+		return func(r *http.Request) { r.URL.RawQuery, r.RemoteAddr = query, remote }
+	}
+	opener, answerer := from("a=1", "192.0.2.1:1000"), from("b=2#c", "192.0.2.2:2000")
+	for _, c := range []struct {
+		client string
+		ask    func(t *testing.T, l http.Handler) // has the upstream ask in opener's call, and answerer answer
+	}{
+		{"2026-07-28", func(t *testing.T, l http.Handler) {
+			clock := fakeclock.New(time.Now())
+			g := legacyUpGateway(t, clock, l, withParks(t, clock))
+			state := inputRequired(t, served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`), opener))
+			served(g, "tid:oid", "tools/call", resumeOf(`"name":"l_x"`, state, "1"), elicits(`{}`), answerer)
+		}},
+		{"2025-11-25", func(t *testing.T, l http.Handler) {
+			g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l)
+			sid := legacyPost(g, "tid:oid", "", initializeBody, opener).Header().Get("Mcp-Session-Id")
+			call := askedCall(g, "tid:oid", sid, opener)
+			if w := legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":"l.InVwLTEi","result":{"action":"decline"}}`, answerer); w.Code != http.StatusAccepted {
+				t.Fatalf("the client's answer: %d %s, want 202", w.Code, w.Body)
+			}
+			<-call
+		}},
+	} {
+		t.Run(c.client, func(t *testing.T) {
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", AskID: `"up-1"`}
+			c.ask(t, l)
+			l.Lock()
+			defer l.Unlock()
+			if len(l.Answers) != 1 {
+				t.Fatalf("the upstream got the answers %q, want one", l.Answers)
+			}
+			got := l.Calls[slices.Index(l.Bodies, l.Answers[0])]
+			if got.URL.RawQuery != "b=2#c" || got.RemoteAddr != "192.0.2.2:2000" {
+				t.Errorf("the answer reached the upstream with the query %q from %s, want its own client's", got.URL.RawQuery, got.RemoteAddr)
+			}
+		})
+	}
+}
+
 // relayID names the upstream before the upstream's own ID, so two upstreams asking with one ID are
 // told apart; parseRelayID gives back the ID byte for byte, and refuses any ID relayID did not make.
 func TestARelayedRequestsIDNamesItsUpstream(t *testing.T) {
