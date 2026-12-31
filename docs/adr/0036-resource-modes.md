@@ -456,7 +456,8 @@ decides something):
      Go, Python and TypeScript SDKs list the tools again and resend once at most, which is how a
      client that had not listed the tool recovers. A 2025-11-25 client gets 200, since 404 ends its
      session, and for `-32020` and `-32021`, which it can do nothing about, a tool result with `isError`.
-     `-32022` stays a failure: it refuses the version byward chose, not the client's.
+     `-32022` stays a failure: it refuses the version byward chose, not the client's. A `-32021` that
+     came with 200, as every error of a stdio upstream does, is answered as one with 400.
    - An On-Behalf-Of exchange the IdP refuses affects only that user.
    - No "required upstream" flag, since no one has asked for one; the docs say clearly that a resource
      degrades by default. A resource-wide strict switch is added only if asked.

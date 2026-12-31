@@ -193,11 +193,10 @@ func TestAPanicInARetryLoopLetsAnotherStart(t *testing.T) {
 		}
 		return ctx
 	}
-	pending := func() int { g.retries.mu.Lock(); defer g.retries.mu.Unlock(); return len(g.retries.pending) }
 	post(g, "tools/list", "", time.Time{})
-	waitFor(t, func() bool { return panics(logs) == 1 && pending() == 0 })
+	waitFor(t, func() bool { return panics(logs) == 1 && pendingRetries(g) == 0 })
 	post(g, "tools/list", "", time.Time{})
-	waitFor(t, func() bool { return detached.Load() == 2 && pending() == 0 }) // it answered the second loop
+	waitFor(t, func() bool { return detached.Load() == 2 && pendingRetries(g) == 0 }) // it answered the second loop
 }
 
 // A recovery notice that panics ends alone: the list that saw the upstream answer is served.
@@ -448,9 +447,7 @@ func TestAListThatPanicsIsRetried(t *testing.T) {
 	g.c.RetryFirst = time.Hour
 	g.c.Upstreams[1].st = nil
 	post(g, "tools/list", "", time.Time{})
-	g.retries.mu.Lock()
-	defer g.retries.mu.Unlock()
-	if n := len(g.retries.pending); n != 1 {
+	if n := pendingRetries(g); n != 1 {
 		t.Errorf("%d retry loops, want 1", n)
 	}
 }

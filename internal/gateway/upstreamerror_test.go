@@ -29,7 +29,7 @@ func answering(method string, status int, body string, byward bool) http.Handler
 
 const upstreamError = `{"jsonrpc":"2.0","id":1,"error":{"code":%d,"message":"no","data":{"k":"v"}}}`
 
-// calls is a call of each kind's one item at answering.
+// calls is a call of each kind's one item at answering, as parkKinds (park_test.go) is at its upstream.
 var calls = []struct {
 	k      *Kind
 	params string
@@ -37,16 +37,17 @@ var calls = []struct {
 
 // #1366: MCP 2026-07-28 gives some JSON-RPC errors an HTTP status: 400 for -32020, -32021 and -32602,
 // 404 for -32601. Such an answer is the upstream's own, so a 2026-07-28 client gets it whole, with that
-// status, and nothing calls the upstream unavailable.
+// status, and nothing calls the upstream unavailable. -32021 gets its 400 even when it came with 200, as
+// from a stdio upstream.
 func TestAnUpstreamsErrorWithItsHTTPStatusReachesTheClient(t *testing.T) {
 	for _, c := range calls {
-		for _, e := range []struct{ status, code int }{{400, -32020}, {400, -32021}, {400, -32602}, {404, -32601}, {200, -32603}} {
-			t.Run(fmt.Sprintf("%s %d %d", c.k.Noun, e.status, e.code), func(t *testing.T) {
+		for _, e := range []struct{ sent, code, want int }{{400, -32020, 400}, {400, -32021, 400}, {200, -32021, 400}, {400, -32602, 400}, {404, -32601, 404}, {200, -32603, 200}} {
+			t.Run(fmt.Sprintf("%s %d %d", c.k.Noun, e.sent, e.code), func(t *testing.T) {
 				g, ev := newGateway(t, time.Now)
-				setUpstreams(g, Upstream{Name: "a", Handler: answering(c.k.call, e.status, fmt.Sprintf(upstreamError, e.code), false)})
+				setUpstreams(g, Upstream{Name: "a", Handler: answering(c.k.call, e.sent, fmt.Sprintf(upstreamError, e.code), false)})
 				status, out := post(g, c.k.call, c.params, time.Time{})
-				if got, _ := out["error"].(map[string]any); status != e.status || got["code"] != float64(e.code) || got["message"] != "no" || !equalJSON(got["data"], map[string]any{"k": "v"}) {
-					t.Errorf("%d %v, want %d and the upstream's own error", status, out, e.status)
+				if got, _ := out["error"].(map[string]any); status != e.want || got["code"] != float64(e.code) || got["message"] != "no" || !equalJSON(got["data"], map[string]any{"k": "v"}) {
+					t.Errorf("%d %v, want %d and the upstream's own error", status, out, e.want)
 				}
 				if failed := ev.recorded(&ev.failed); len(failed) != 0 {
 					t.Errorf("Failed was told %q, want nothing: the upstream answered", failed)
@@ -107,9 +108,7 @@ func TestAListsErrorWithItsHTTPStatusIsTheUpstreamsAnswer(t *testing.T) {
 				setUpstreams(g, Upstream{Name: "a", Handler: answering(c.k.list, e.status, fmt.Sprintf(upstreamError, e.code), false)})
 				status, out := post(g, c.k.list, "", time.Now().Add(time.Hour)) // ttlMs is capped at the token's life
 				res, _ := out["result"].(map[string]any)
-				g.retries.mu.Lock()
-				retried := len(g.retries.pending) != 0
-				g.retries.mu.Unlock()
+				retried := pendingRetries(g) != 0
 				if left := e.omitted != nil; retried != left || (res["ttlMs"] == float64(0)) != left {
 					t.Errorf("retried %v, ttlMs %v; want a retry and a partial list only when a is left out", retried, res["ttlMs"])
 				}
@@ -129,12 +128,13 @@ func TestALegacyClientIsToldWhatAnUpstreamsErrorMeans(t *testing.T) {
 		status, code int
 		told         string // "" for the upstream's own error
 	}{
+		{200, -32021, "The tool asked for input this client cannot give through the gateway"},
 		{400, -32021, "The tool asked for input this client cannot give through the gateway"},
 		{400, -32020, "The tool needs request headers this client cannot send through the gateway"},
 		{400, -32602, ""},
 		{404, -32601, ""},
 	} {
-		t.Run(fmt.Sprint(c.code), func(t *testing.T) {
+		t.Run(fmt.Sprint(c.status, c.code), func(t *testing.T) {
 			g, _ := legacyGateway(t, legacyRing(t), time.Now)
 			setUpstreams(g, Upstream{Name: "a", Handler: answering("tools/call", c.status, fmt.Sprintf(upstreamError, c.code), false)})
 			sid := initialized(t, g, "tid:oid")

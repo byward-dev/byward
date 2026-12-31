@@ -320,8 +320,8 @@ var modernOnly = []string{"resultType", "ttlMs", "cacheScope"}
 
 // legacyAnswer writes the core's answer to method, held in w, in 2025-11-25 terms: a result loses
 // modernOnly's keys, and a result that asks the client for input, which a 2025-11-25 client cannot
-// give through the gateway yet, becomes an error result. A 2026-07-28 upstream's error sent with an
-// HTTP status (refusal) goes out with 200, since 404 would end this client's session; one the client
+// give through the gateway yet, becomes an error result. A 2026-07-28 upstream's error with an
+// HTTP status (response.status) goes out with 200, since 404 would end this client's session; one the client
 // can do nothing about becomes an error result too (#1366).
 func legacyAnswer(out http.ResponseWriter, w *capture, method string, id json.RawMessage) {
 	if w.status == 0 {

@@ -29,7 +29,8 @@ type conn struct {
 type response struct {
 	Result json.RawMessage
 	Error  json.RawMessage
-	// status is the HTTP status a 2026-07-28 upstream sent its Error with, when not 200 (refusal).
+	// status is the HTTP status of a 2026-07-28 upstream's Error, when not 200: the one it came with
+	// (refusal), or 400 for codeMissingCapability.
 	status int
 	// asked is a legacy upstream's call parked on its elicitation/create, ask (park.go): the call
 	// waits for its client's answer, and has neither a result nor an error yet.
@@ -90,6 +91,9 @@ func (c conn) send(req request, method string, params map[string]json.RawMessage
 		return response{failed: failure()}, fmt.Errorf("it answered HTTP %d", w.status)
 	}
 	res, err := readAnswer(w.header.Get("Content-Type"), &w.body, subID, nil)
+	if errorCode(res.Error) == codeMissingCapability { // MCP's status for it, which the stdio bridge, or a stream already begun, cannot give
+		res.status = http.StatusBadRequest
+	}
 	res.failed = failure()
 	return res, err
 }
