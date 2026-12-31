@@ -4,11 +4,11 @@ package stdio
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/mcpschema"
 )
 
@@ -22,28 +22,27 @@ func TestEveryMessageTheStdioBridgeWritesKeepsToMCPsSchema(t *testing.T) {
 		legacy = mcpschema.V20251125
 		modern = mcpschema.V20260728
 	)
-	text := func(t *testing.T, res *http.Response) string {
-		b, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
 	// inSession posts body in a session, and is what the client got.
 	inSession := func(body string, header ...string) func(*testing.T) string {
 		return func(t *testing.T) string {
 			b := newBridge(t, nil)
-			return text(t, b.do(t, context.Background(), http.MethodPost, "alice", b.initialize(t, "alice"), body, header...))
+			return answerbody.Read(t, b.do(t, context.Background(), http.MethodPost, "alice", b.initialize(t, "alice"), body, header...))
 		}
 	}
 	// posted posts body without a session to a 2026-07-28 upstream.
 	posted := func(body string, header ...string) func(*testing.T) string {
 		return func(t *testing.T) string {
-			return text(t, newModernBridge(t, nil).do(t, context.Background(), http.MethodPost, "alice", "", body, header...))
+			return answerbody.Read(t, newModernBridge(t, nil).do(t, context.Background(), http.MethodPost, "alice", "", body, header...))
+		}
+	}
+	// asked sends a 2026-07-28 request with its headers.
+	asked := func(body string) func(*testing.T) string {
+		return func(t *testing.T) string {
+			return answerbody.Read(t, newModernBridge(t, nil).modern(t, "alice", body))
 		}
 	}
 	call := modernBody(`5`, "tools/call", "", `"name":"x"`)
-	badToken := modernBody(`5`, "tools/call", `"progressToken":{}`, `"name":"x"`)
+	badToken := modernBody(`5`, "tools/call", `"progressToken":1.5`, `"name":"x"`)
 	mcpschema.Table(t, ".", []string{"writeRPCError"}, map[string]string{
 		"cancel: literal": "the fake upstream tells only the request ID of a cancellation",
 	}, []mcpschema.Row{
@@ -56,27 +55,27 @@ func TestEveryMessageTheStdioBridgeWritesKeepsToMCPsSchema(t *testing.T) {
 			b := newBridge(t, nil)
 			sid := b.initialize(t, "alice")
 			eventsOf(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"hold"}`))
-			return text(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/list"}`))
+			return answerbody.Read(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/list"}`))
 		}},
 		{Site: "request: Timeout", Revision: legacy, Method: "initialize", Want: "did not answer in time", Send: func(t *testing.T) string {
 			b := timed(newBridge(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp", "-init=hold"} }))
-			return whenExpired(t, b, func() string { return text(t, b.post(t, "alice", "", initialize)) })
+			return whenExpired(t, b, func() string { return answerbody.Read(t, b.post(t, "alice", "", initialize)) })
 		}},
 		{Site: "request: Timeout #2", Revision: legacy, Method: "tools/call", Want: "did not answer in time", Send: func(t *testing.T) string {
 			b := timed(newBridge(t, nil))
 			sid := b.initialize(t, "alice")
 			return whenExpired(t, b, func() string {
-				return text(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"slow"}}`))
+				return answerbody.Read(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"slow"}}`))
 			})
 		}},
 		{Site: "request: upstream process exited", Revision: legacy, Method: "tools/list", Want: "upstream process exited", Send: inSession(`{"jsonrpc":"2.0","id":5,"method":"crash"}`)},
 		{Site: "modernPost: Invalid Request: no request awaits a client response", Revision: modern, Method: "tools/list", Want: "no request awaits", Breaks: nullID,
 			Send: posted(`{"jsonrpc":"2.0","id":5,"result":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}},"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`)},
-		{Site: "modernPost: Invalid Request:", Revision: modern, Method: "tools/call", Want: "Invalid Request: ", Breaks: nullID, Send: posted(badToken, modernHeaders(badToken)...)},
+		{Site: "modernPost: Invalid Request:", Revision: modern, Method: "tools/call", Want: "must be a string or an integer", Breaks: nullID, Send: asked(badToken)},
 		{Site: "modernPost: Header mismatch:", Revision: modern, Method: "tools/call", Want: "Header mismatch: ", Send: posted(call)},
 		{Site: "legacyFallback: Bad Request: this server speaks MCP 2025-11-25; start a session with initialize", Method: "tools/list", Want: "start a session with initialize", Breaks: nullID,
 			Send: func(t *testing.T) string {
-				return text(t, newBridge(t, nil).modern(t, "alice", modernBody(`5`, "tools/list", "", "")))
+				return answerbody.Read(t, newBridge(t, nil).modern(t, "alice", modernBody(`5`, "tools/list", "", "")))
 			}},
 		{Site: "request: ListenComplete", Revision: modern, Method: "subscriptions/listen", Want: `"complete"`, Send: func(t *testing.T) string {
 			b := newModernBridge(t, nil)
@@ -87,7 +86,13 @@ func TestEveryMessageTheStdioBridgeWritesKeepsToMCPsSchema(t *testing.T) {
 		}},
 		{Site: "request: Timeout #3", Revision: modern, Method: "tools/list", Want: "did not answer in time", Send: func(t *testing.T) string {
 			b := timed(newModernBridge(t, nil))
-			return whenExpired(t, b, func() string { return text(t, b.modern(t, "alice", modernBody(`5`, "hold", "", ""))) })
+			return whenExpired(t, b, func() string { return answerbody.Read(t, b.modern(t, "alice", modernBody(`5`, "hold", "", ""))) })
+		}},
+		{Site: "request: Timeout #3", Revision: modern, Method: "tools/call", Want: "did not answer in time", Send: func(t *testing.T) string {
+			b := timed(newModernBridge(t, nil))
+			return whenExpired(t, b, func() string {
+				return answerbody.Read(t, b.modern(t, "alice", modernBody(`5`, "tools/call", "", `"name":"slow"`)))
+			})
 		}},
 		{Site: "exitAnswer: ListenComplete", Revision: modern, Method: "subscriptions/listen", Want: `"complete"`, Send: func(t *testing.T) string {
 			b := newModernBridge(t, nil)
@@ -95,8 +100,8 @@ func TestEveryMessageTheStdioBridgeWritesKeepsToMCPsSchema(t *testing.T) {
 			b.bridge.Drain()
 			return strings.Join(listen.all(), "")
 		}},
-		{Site: "exitAnswer: upstream process exited", Revision: modern, Method: "tools/list", Want: "upstream process exited", Send: posted(modernBody(`5`, "crash", "", ""), modernHeaders(modernBody(`5`, "crash", "", ""))...)},
-		{Site: "routeResponse: the upstream sent an ambiguous response", Revision: modern, Method: "tools/list", Want: "ambiguous response", Send: posted(modernBody(`5`, "dupid", "", ""), modernHeaders(modernBody(`5`, "dupid", "", ""))...)},
+		{Site: "exitAnswer: upstream process exited", Revision: modern, Method: "tools/list", Want: "upstream process exited", Send: asked(modernBody(`5`, "crash", "", ""))},
+		{Site: "routeResponse: the upstream sent an ambiguous response", Revision: modern, Method: "tools/list", Want: "ambiguous response", Send: asked(modernBody(`5`, "dupid", "", ""))},
 
 		// what byward sends the upstream
 		{Site: "probeRequest: literal", Revision: modern, Want: "server/discover", Send: func(*testing.T) string { return string(probeRequest) }},
@@ -129,7 +134,7 @@ func TestEveryMessageTheStdioBridgeWritesKeepsToMCPsSchema(t *testing.T) {
 func whenExpired(t *testing.T, b *bridgeHarness, send func() string) string {
 	t.Helper()
 	got := make(chan string, 1)
-	go func() { got <- send() }()
+	go func() { defer close(got); got <- send() }() // closed also when send fails t
 	b.expire(t)
 	return <-got
 }

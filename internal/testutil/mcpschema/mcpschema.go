@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,9 @@ const (
 	V20251125 = "2025-11-25"
 	V20260728 = "2026-07-28"
 )
+
+// revisionsHere are all of them.
+var revisionsHere = []string{V20251125, V20260728}
 
 //go:embed testdata/*.json
 var files embed.FS
@@ -44,47 +48,85 @@ var results = map[string]string{
 	"resources/templates/list": "ListResourceTemplatesResult",
 	"resources/read":           "ReadResourceResult",
 	"subscriptions/listen":     "SubscriptionsListenResult",
+	"completion/complete":      "CompleteResult",
 	"elicitation/create":       "ElicitResult",
 }
 
+// asksForInput are the requests an InputRequiredResult may answer, in a revision that has one.
+var asksForInput = []string{"tools/call", "prompts/get", "resources/read"}
+
 // Check is why msg breaks revision's schema, nil when it does not. msg answers a request with method,
-// or is a request or notification of its own, whose method tells its definition. A message the schema
-// does not define is an error too.
+// or is a request or notification of its own, whose method tells its definition. A result of a request
+// the revision does not define, and a request or notification it does not define, are errors too.
 func Check(revision, method string, msg []byte) error {
 	var m struct {
 		Method string          `json:"method"`
 		Result json.RawMessage `json:"result"`
-		Error  json.RawMessage `json:"error"`
+		Error  *struct {
+			Code float64 `json:"code"`
+		} `json:"error"`
 	}
 	if err := json.Unmarshal(msg, &m); err != nil {
 		return err
 	}
+	defs, err := definitions(revision)
+	if err != nil {
+		return err
+	}
 	switch {
 	case m.Method != "":
-		return validate(revision, "", m.Method, msg)
+		return validate(revision, withMethod(defs, m.Method), m.Method, msg)
 	case m.Error != nil:
-		return validate(revision, "JSONRPCErrorResponse", method, msg)
+		return validate(revision, cmp.Or(withCode(defs, m.Error.Code), "JSONRPCErrorResponse"), method, msg)
+	case withMethod(defs, method) == "":
+		return fmt.Errorf("MCP %s defines no %s", revision, method)
 	}
 	if err := validate(revision, "JSONRPCResultResponse", method, msg); err != nil {
 		return err
 	}
 	def := results[method]
 	if def == "" {
-		return fmt.Errorf("MCP defines no result of %q that results names", method)
+		return fmt.Errorf("results in mcpschema.go lacks the result of %s: add it", method)
 	}
 	var kind struct {
 		ResultType string `json:"resultType"`
 	}
-	if _ = json.Unmarshal(m.Result, &kind); kind.ResultType == "input_required" && revision != V20251125 {
+	if _ = json.Unmarshal(m.Result, &kind); kind.ResultType == "input_required" && slices.Contains(asksForInput, method) && defs["InputRequiredResult"] != nil {
 		def = "InputRequiredResult"
 	}
 	return validate(revision, def, method, m.Result)
 }
 
+// withMethod is the name of the request or notification with method in defs, "" when none has it.
+func withMethod(defs map[string]*jsonschema.Schema, method string) string {
+	return named(defs, func(d *jsonschema.Schema) bool { return isConst(d.Properties["method"], method) })
+}
+
+// withCode is the name of the error response in defs that has code for its own, "" when none has.
+func withCode(defs map[string]*jsonschema.Schema, code float64) string {
+	return named(defs, func(d *jsonschema.Schema) bool {
+		e := d.Properties["error"]
+		return e != nil && slices.ContainsFunc(e.AllOf, func(s *jsonschema.Schema) bool { return isConst(s.Properties["code"], code) })
+	})
+}
+
+// named is the first name in defs, in order, whose definition is has.
+func named(defs map[string]*jsonschema.Schema, is func(*jsonschema.Schema) bool) string {
+	for _, name := range slices.Sorted(maps.Keys(defs)) {
+		if is(defs[name]) {
+			return name
+		}
+	}
+	return ""
+}
+
+func isConst(s *jsonschema.Schema, v any) bool { return s != nil && s.Const != nil && *s.Const == v }
+
+// validate is why raw breaks revision's definition def, of a message about method.
 func validate(revision, def, method string, raw json.RawMessage) error {
-	s, err := definition(revision, def, method)
+	s, err := definition(revision, def)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", method, err)
 	}
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {
@@ -95,35 +137,49 @@ func validate(revision, def, method string, raw json.RawMessage) error {
 
 var (
 	mu       sync.Mutex
+	parsed   = map[string]map[string]*jsonschema.Schema{}
 	resolved = map[[2]string]*jsonschema.Resolved{}
 )
 
-// definition is revision's definition def, or, when def is "", its request or notification with method,
-// ready to validate with.
-func definition(revision, def, method string) (*jsonschema.Resolved, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	key := [2]string{revision, cmp.Or(def, method)}
-	if r := resolved[key]; r != nil {
-		return r, nil
-	}
+// load reads revision's schema.
+func load(revision string) (*jsonschema.Schema, error) {
 	b, err := files.ReadFile("testdata/" + revision + ".json")
 	if err != nil {
 		return nil, err
 	}
-	var s jsonschema.Schema
-	if err := json.Unmarshal(b, &s); err != nil {
+	s := &jsonschema.Schema{}
+	return s, json.Unmarshal(b, s)
+}
+
+// definitions are revision's definitions, to look one up in.
+func definitions(revision string) (map[string]*jsonschema.Schema, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	if defs := parsed[revision]; defs != nil {
+		return defs, nil
+	}
+	s, err := load(revision)
+	if err != nil {
 		return nil, err
 	}
-	if def == "" {
-		for name, d := range s.Defs {
-			if m := d.Properties["method"]; m != nil && m.Const != nil && *m.Const == any(method) {
-				def = name
-			}
-		}
+	parsed[revision] = s.Defs
+	return s.Defs, nil
+}
+
+// definition is revision's definition def, ready to validate with.
+func definition(revision, def string) (*jsonschema.Resolved, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	key := [2]string{revision, def}
+	if r := resolved[key]; r != nil {
+		return r, nil
+	}
+	s, err := load(revision)
+	if err != nil {
+		return nil, err
 	}
 	if s.Defs[def] == nil {
-		return nil, fmt.Errorf("MCP %s defines no %s %s", revision, method, def)
+		return nil, fmt.Errorf("MCP %s defines no such message %s", revision, def)
 	}
 	s.Ref = "#/$defs/" + def
 	r, err := s.Resolve(nil)
@@ -165,7 +221,7 @@ func Table(t *testing.T, dir string, writers []string, uncovered map[string]stri
 	for _, r := range rows {
 		revisions := []string{r.Revision}
 		if r.Revision == "" {
-			revisions = []string{V20251125, V20260728}
+			revisions = revisionsHere
 		}
 		t.Run(r.Site+"/"+r.Revision+" "+r.Method, func(t *testing.T) {
 			if !slices.Contains(sites, r.Site) {

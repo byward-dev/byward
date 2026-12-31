@@ -25,11 +25,13 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		// JSON-RPC 2.0 §5 has the id null when the request's could not be read; MCP's schema has it
 		// a string, an integer or absent (to be left out in v0.11, #1362).
 		nullID = "RequestId"
-		// The groups add-on's methods are its own (ADR-0036 §22), so MCP's schema defines no result.
+		// The groups add-on's methods are its own (ADR-0036 §22), and 2026-07-28 has no ping, which the
+		// gateway answers all the same.
 		notMCPs = "defines no"
 		legacy  = mcpschema.V20251125
 		modern  = mcpschema.V20260728
 	)
+	// one upstream: these rows check a message's shape, which does not depend on how many there are.
 	items := func() *fakeUpstream {
 		return &fakeUpstream{name: "a", tools: []string{"x"}, prompts: []string{"p"}, uris: []string{"file:///r"}}
 	}
@@ -45,12 +47,16 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 			return postID(g, caller("alice"), method, params, edit...).Body.String()
 		}
 	}
-	// at20251125 sends body in a 2025-11-25 client's session, with a as at20260728 has it.
-	at20251125 := func(method, params string) func(*testing.T) string {
+	// inSession sends body in a 2025-11-25 client's session with a gateway over a.
+	inSession := func(a *fakeUpstream, body string) func(*testing.T) string {
 		return func(t *testing.T) string {
-			g, _ := legacyGateway(t, legacyRing(t), time.Now, items())
-			return legacyPost(g, "alice", initialized(t, g, "alice"), `{"jsonrpc":"2.0","id":7,"method":"`+method+`","params":{`+params+`}}`).Body.String()
+			g, _ := legacyGateway(t, legacyRing(t), time.Now, a)
+			return legacyPost(g, "alice", initialized(t, g, "alice"), body).Body.String()
 		}
+	}
+	// at20251125 sends a request with method and params in one.
+	at20251125 := func(method, params string) func(*testing.T) string {
+		return inSession(items(), `{"jsonrpc":"2.0","id":7,"method":"`+method+`","params":{`+params+`}}`)
 	}
 	// opening sends body as a 2025-11-25 client that has no session yet.
 	opening := func(body string) func(*testing.T) string {
@@ -74,6 +80,8 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 			return then(g, inputRequired(t, decoded(t, w))).Body.String()
 		}
 	}
+	// stream is msgs as an event stream's text.
+	stream := func(msgs []string) string { return "data: " + strings.Join(msgs, "\ndata: ") }
 	// listened is a listen of every list to its end, with a change of the tools list on it.
 	listened := func(t *testing.T) string {
 		g, srv := listenGateway(t, time.Hour)
@@ -84,21 +92,16 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		g.changed("user\x00alice", "a", Tools)
 		events = append(events, next(t, data))
 		revoked.Store(true) // byward ends it
-		return "data: " + strings.Join(append(events, next(t, data)), "\ndata: ")
+		return stream(append(events, next(t, data)))
 	}
 	whole := func(body string) func(*http.Request) {
 		return func(r *http.Request) {
 			r.Body, r.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
 		}
 	}
-	// asksForInput is a's answer to a call, which a 2025-11-25 client cannot give what it asks for.
-	asksForInput := func(t *testing.T) string {
-		a := items()
-		a.results = map[string]string{"x": `{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":{}}},"requestState":"s"}`}
-		g, _ := legacyGateway(t, legacyRing(t), time.Now, a)
-		return legacyPost(g, "alice", initialized(t, g, "alice"), `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"a_x"}}`).Body.String()
-	}
-
+	// asking answers a call with a request for input, which a 2025-11-25 client can't give.
+	asking := items()
+	asking.results = map[string]string{"x": `{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":{}}},"requestState":"s"}`}
 	// got is what l got, as an event stream's text, once drive has a gateway with it: l_x is its tool.
 	got := func(l *fakelegacy.Upstream, drive func(t *testing.T, g *Gateway), edit ...func(*Config)) func(*testing.T) string {
 		return func(t *testing.T) string {
@@ -108,22 +111,42 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 			drive(t, g)
 			l.Lock()
 			defer l.Unlock()
-			return "data: " + strings.Join(l.Bodies, "\ndata: ")
+			return stream(l.Bodies)
 		}
 	}
 	callsL := func(edit ...func(*http.Request)) func(*testing.T, *Gateway) {
 		return func(_ *testing.T, g *Gateway) { postID(g, caller("alice"), "tools/call", `"name":"l_x"`, edit...) }
 	}
-	// gotModern is what a 2026-07-28 upstream got for one request.
-	gotModern := func(method, params string) func(*testing.T) string {
+	// gotModern is the first message with method a 2026-07-28 upstream got, once drive has a gateway with it.
+	gotModern := func(method string, drive func(t *testing.T, g *Gateway)) func(*testing.T) string {
 		return func(t *testing.T) string {
-			a := items()
-			g, _ := newGateway(t, time.Now, a)
-			postID(g, caller("alice"), method, params)
-			_, bodies := a.requests()
-			return "data: " + strings.Join(bodies, "\ndata: ")
+			sent := make(chan string, 1)
+			g, _ := newGateway(t, time.Now)
+			c := g.c
+			c.Resource, c.Changes = "g", NewHub()
+			c.RetryFirst, c.RetryMax = time.Second, time.Second
+			c.Upstreams = []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: bywardAnswers(items(), func(_ http.ResponseWriter, _ *http.Request, body []byte) bool {
+				if strings.Contains(string(body), `"method":"`+method+`"`) {
+					select {
+					case sent <- string(body):
+					default:
+					}
+				}
+				return false
+			})}}
+			g = New(c)
+			t.Cleanup(func() { _ = g.Close(context.Background()) })
+			drive(t, g)
+			select {
+			case body := <-sent:
+				return body
+			case <-time.After(5 * time.Second):
+				t.Fatalf("the upstream got no %s", method)
+				return ""
+			}
 		}
 	}
+	callsA := func(_ *testing.T, g *Gateway) { postID(g, caller("alice"), "tools/call", `"name":"a_x"`) }
 	entered := make(chan string, 1)
 
 	mcpschema.Table(t, ".", []string{"writeResult"}, nil, []mcpschema.Row{
@@ -132,10 +155,8 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		{Site: "ServeHTTP: Error", Revision: legacy, Method: "tools/list", Want: "-32600", Breaks: nullID, Send: opening(`[]`)},
 		{Site: "ServeHTTP: Invalid Request: this server sent no request to answer", Revision: modern, Method: "tools/list", Want: "sent no request", Breaks: nullID,
 			Send: at20260728("tools/list", "", whole(`{"jsonrpc":"2.0","id":7,"result":{}}`))},
-		{Site: "answerUpstream: Invalid Request: this server sent no request to answer", Revision: legacy, Method: "tools/list", Want: "sent no request", Breaks: nullID, Send: func(t *testing.T) string {
-			g, _ := legacyGateway(t, legacyRing(t), time.Now, items())
-			return legacyPost(g, "alice", initialized(t, g, "alice"), `{"jsonrpc":"2.0","id":7,"result":{}}`).Body.String()
-		}},
+		{Site: "answerUpstream: Invalid Request: this server sent no request to answer", Revision: legacy, Method: "tools/list", Want: "sent no request", Breaks: nullID,
+			Send: inSession(items(), `{"jsonrpc":"2.0","id":7,"result":{}}`)},
 		{Site: "legacy: Invalid Request: initialize is a request", Revision: legacy, Method: "initialize", Want: "initialize is a request", Breaks: nullID,
 			Send: opening(`{"jsonrpc":"2.0","method":"initialize","params":{}}`)},
 
@@ -158,7 +179,7 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		{Site: "initialize: Invalid params: the client's info and capabilities are too large", Revision: legacy, Method: "initialize", Want: "too large",
 			Send: opening(initializeDeclaring(`{"experimental":{"x":{"y":"` + strings.Repeat("n", maxSessionState) + `"}}}`))},
 		{Site: "legacy: Method not found", Revision: legacy, Method: "server/discover", Want: "Method not found", Send: at20251125("server/discover", "")},
-		{Site: "legacyAnswer: The tool asked for input this client cannot give through the gateway; use a client that speaks MCP", Revision: legacy, Method: "tools/call", Want: "asked for input", Send: asksForInput},
+		{Site: "legacyAnswer: The tool asked for input this client cannot give through the gateway; use a client that speaks MCP", Revision: legacy, Method: "tools/call", Want: "asked for input", Send: inSession(asking, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"a_x"}}`)},
 		{Site: "Write: Internal error", Revision: legacy, Method: "tools/call", Want: "Internal error", Send: func(t *testing.T) string {
 			w := &lockedRecorder{header: http.Header{}}
 			cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`7`), every: time.Hour}
@@ -174,7 +195,7 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		// the methods the gateway answers itself
 		{Site: "dispatch: writeResult", Revision: modern, Method: "server/discover", Want: "supportedVersions", Send: at20260728("server/discover", "")},
 		{Site: "discoverResult: map", Revision: modern, Method: "server/discover", Want: "supportedVersions", Send: at20260728("server/discover", "")},
-		{Site: `dispatch: {"resultType":"complete"}`, Revision: modern, Method: "ping", Want: `"result"`, Send: at20260728("ping", "")},
+		{Site: `dispatch: {"resultType":"complete"}`, Revision: modern, Method: "ping", Want: `"result"`, Breaks: notMCPs, Send: at20260728("ping", "")},
 		{Site: `dispatch: {"resultType":"complete"}`, Revision: legacy, Method: "ping", Want: `"result"`, Send: at20251125("ping", "")},
 		{Site: `dispatch: {"resultType":"complete","resourceTemplates":[],"cacheScope":"private","ttlMs":0}`, Revision: modern, Method: "resources/templates/list", Want: "resourceTemplates", Send: at20260728("resources/templates/list", "")},
 		{Site: `dispatch: {"resultType":"complete","resourceTemplates":[],"cacheScope":"private","ttlMs":0}`, Revision: legacy, Method: "resources/templates/list", Want: "resourceTemplates", Send: at20251125("resources/templates/list", "")},
@@ -251,8 +272,12 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		{Site: "Serve: map #2", Revision: modern, Method: "groups/get", Want: `"a_x"`, Breaks: notMCPs, Send: at20260728("groups/get", `"name":"a"`)},
 
 		// what byward sends an upstream
-		{Site: "request: map", Revision: modern, Want: `"tools/call"`, Send: gotModern("tools/call", `"name":"a_x"`)},
-		{Site: "request: map", Revision: modern, Want: `"prompts/list"`, Send: gotModern("prompts/list", "")},
+		{Site: "request: map", Revision: modern, Want: `"tools/call"`, Send: gotModern("tools/call", callsA)},
+		{Site: "request: map", Revision: modern, Want: `"tools/list"`, Send: gotModern("tools/list", callsA)},
+		{Site: "request: map", Revision: modern, Want: `"server/discover"`, Send: gotModern("server/discover", callsA)},
+		{Site: "request: map", Revision: modern, Want: `"subscriptions/listen"`, Send: gotModern("subscriptions/listen", func(t *testing.T, g *Gateway) {
+			listen(t, streamServer(t, g, time.Hour), "alice", allLists)
+		})},
 		{Site: "initialize: map", Revision: legacy, Want: `"initialize"`, Send: func(t *testing.T) string {
 			var init string // fakelegacy keeps no initialize
 			callsL()(t, legacyUpGateway(t, fakeclock.New(time.Now()), bywardAnswers(&fakelegacy.Upstream{}, func(_ http.ResponseWriter, _ *http.Request, body []byte) bool {

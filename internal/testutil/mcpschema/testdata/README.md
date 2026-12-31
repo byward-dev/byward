@@ -12,5 +12,5 @@ Tests only; nothing of it is in the binary.
 **License:** the project is moving from the MIT License to Apache-2.0, so parts of these files are under
 one and parts under the other. `LICENSE` is its license file, unchanged.
 
-**A new revision:** add its `schema.json` here with its commit, name it in `mcpschema.go`, and add its
-rows to the tables that call `mcpschema.Check`.
+**A new revision:** add its `schema.json` here with its commit, name it in `mcpschema.go` (`revisionsHere`
+too), and add its rows to the tables that call `mcpschema.Table`.

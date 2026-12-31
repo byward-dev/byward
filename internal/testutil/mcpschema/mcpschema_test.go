@@ -22,6 +22,10 @@ func TestCheckHoldsAMessageToItsRevisionsSchema(t *testing.T) {
 		{"a result of its method's own shape", V20260728, "tools/list", `{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","ttlMs":0,"cacheScope":"private","tools":[]}}`, ""},
 		{"a result lacking a member of its method's", V20260728, "tools/list", `{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","tools":[]}}`, "ttlMs"},
 		{"a call that asks for input", V20260728, "tools/call", `{"jsonrpc":"2.0","id":1,"result":{"resultType":"input_required","requestState":"s"}}`, ""},
+		{"a call that asks for input, not one of those that may", V20260728, "tools/list", `{"jsonrpc":"2.0","id":1,"result":{"resultType":"input_required","requestState":"s"}}`, "tools"},
+		{"an error with a shape of its own", V20260728, "tools/list", `{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"no","data":{"requested":"x"}}}`, "supported"},
+		{"the same code before it had one", V20251125, "tools/list", `{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"no"}}`, ""},
+		{"a result of a request the revision has not", V20260728, "ping", `{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete"}}`, "defines no"},
 		{"an error", V20251125, "ping", `{"jsonrpc":"2.0","id":"a","error":{"code":-32601,"message":"no"}}`, ""},
 		{"an error whose id is null", V20251125, "ping", `{"jsonrpc":"2.0","id":null,"error":{"code":-32601,"message":"no"}}`, "RequestId"},
 		{"a notification", V20260728, "subscriptions/listen", `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`, ""},
@@ -115,5 +119,20 @@ func TestEveryPackageThatBuildsAnAnswerHasATable(t *testing.T) {
 		if err != nil || !strings.Contains(string(src), "mcpschema.Table(") {
 			t.Errorf("%s has no table: %v", dir, err)
 		}
+	}
+}
+
+// Every schema file is one Table checks a message of every revision against.
+func TestEverySchemaHereIsARevisionTheTablesCheck(t *testing.T) {
+	entries, err := files.ReadDir("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, strings.TrimSuffix(e.Name(), ".json"))
+	}
+	if !slices.Equal(got, revisionsHere) {
+		t.Errorf("schemas of %q, revisionsHere %q", got, revisionsHere)
 	}
 }
