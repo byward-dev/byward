@@ -117,7 +117,7 @@ func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 				if err != nil {
 					log.Warn("closing the store failed", "error", err)
 				}
-			case <-exit.context().Done(): // a silent PostgreSQL holds it for 15 s per connection given up (pgx v5.13.0, asyncClose; #1374)
+			case <-exit.context().Done(): // as with a PostgreSQL that stopped answering (Store.Close there, #1374)
 				log.Warn("closing the store timed out", "error", exit.context().Err())
 			}
 		}()

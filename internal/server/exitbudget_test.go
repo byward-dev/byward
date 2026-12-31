@@ -61,6 +61,14 @@ func TestEveryShutdownStepFitsInsideTheExitBudget(t *testing.T) {
 
 var internalListenLine = regexp.MustCompile(`"msg":"internal listener","listen":"([^"]+)"`)
 
+// shortenStopBudget makes Run's shutdown budget d for the test.
+func shortenStopBudget(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := stopBudget
+	stopBudget = d
+	t.Cleanup(func() { stopBudget = old })
+}
+
 // Every step of a shutdown shares one deadline (#710): a request that finishes late, an internal
 // connection that never sends its headers and an upstream that never stops all end by it, and Run
 // returns within it, where each step once had a fresh ShutdownTimeout of its own. The upstream's
@@ -68,9 +76,7 @@ var internalListenLine = regexp.MustCompile(`"msg":"internal listener","listen":
 // only after the listeners and the upstream are done, as a request finishing detached still uses it.
 func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 	const budget, late = 1500 * time.Millisecond, 1000 * time.Millisecond
-	old := stopBudget
-	stopBudget = budget
-	t.Cleanup(func() { stopBudget = old })
+	shortenStopBudget(t, budget)
 
 	var mu sync.Mutex
 	var steps []string
@@ -148,11 +154,9 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 // Closing the store shares the exit's deadline (#1374): Run waits for a close that fits, and leaves one
 // that never ends, as with a PostgreSQL that stopped answering, to the process's exit. Neither is a
 // failure of Run's, so the exit code stays 0.
-func TestTheStoresCloseEndsWithTheExitBudget(t *testing.T) {
+func TestTheStoresCloseHoldsTheExitOnlyUntilTheDeadline(t *testing.T) {
 	const budget = 1000 * time.Millisecond
-	old := stopBudget
-	stopBudget = budget
-	t.Cleanup(func() { stopBudget = old })
+	shortenStopBudget(t, budget)
 	never := make(chan struct{})
 	t.Cleanup(func() { close(never) })
 	for name, tc := range map[string]struct {
@@ -161,9 +165,9 @@ func TestTheStoresCloseEndsWithTheExitBudget(t *testing.T) {
 		wantLog    string
 		wantClosed bool
 	}{
-		"a slow close is waited for": {func() error { time.Sleep(budget / 4); return nil }, budget / 4, "", true},
-		"a failed close is logged":   {func() error { return errors.New("disk gone") }, 0, "closing the store failed", true},
-		"a close that never ends":    {func() error { <-never; return nil }, budget, "closing the store timed out", false},
+		"a slow close is waited for":                      {func() error { time.Sleep(budget / 4); return nil }, budget / 4, "", true},
+		"a failed close is logged":                        {func() error { return errors.New("disk gone") }, 0, "closing the store failed", true},
+		"a close that never ends is left at the deadline": {func() error { <-never; return nil }, budget, "closing the store timed out", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var closed atomic.Bool
@@ -193,6 +197,39 @@ func TestTheStoresCloseEndsWithTheExitBudget(t *testing.T) {
 				t.Errorf("log %q, want %q and no other line on the store's close", out, tc.wantLog)
 			}
 		})
+	}
+}
+
+// A server that cannot listen exits by the same deadline, which starts then, when its store's close never ends.
+func TestAFailedListenWaitsForTheStoresCloseOnlyUntilTheDeadline(t *testing.T) {
+	const budget = 300 * time.Millisecond
+	shortenStopBudget(t, budget)
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = taken.Close() })
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		done <- Run(context.Background(), &Servers{
+			Public:     &http.Server{Addr: taken.Addr().String(), ReadHeaderTimeout: time.Minute, Handler: http.NotFoundHandler()},
+			Health:     health.New(discard),
+			closeStore: func() error { <-never; return nil },
+		}, discard)
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.HasPrefix(err.Error(), "listen: ") {
+			t.Errorf("Run = %v, want the failed listen", err)
+		}
+	case <-time.After(budget + 5*time.Second):
+		t.Fatal("Run did not return")
+	}
+	if took := time.Since(start); took < budget {
+		t.Errorf("Run returned after %s, want the store's close given its budget %s", took, budget)
 	}
 }
 
@@ -270,9 +307,7 @@ func TestARequestThatIgnoresTheShutdownHoldsItOnlyUntilTheDeadline(t *testing.T)
 func heldUntilTheDeadline(t *testing.T, http2 bool) {
 	t.Helper()
 	const budget = 800 * time.Millisecond
-	old := stopBudget
-	stopBudget = budget
-	t.Cleanup(func() { stopBudget = old })
+	shortenStopBudget(t, budget)
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) }) // after Run has returned: cleanups run last first
 	inRequest := make(chan context.Context, 1)

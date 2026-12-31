@@ -119,7 +119,8 @@ func tlsMode(c *pgconn.Config) string {
 }
 
 // Close stops the relay's LISTEN connection and closes the pool, waiting for connections in use to
-// be returned.
+// be returned, and up to 15 s for each connection given up in a statement that a silent server never
+// answered (pgx v5.13.0, pgconn.asyncClose): its caller bounds the wait (server.Run, #1374).
 func (s *Store) Close() error {
 	s.listen.close()
 	s.pool.Close()
