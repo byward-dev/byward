@@ -3,19 +3,17 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
 )
@@ -31,31 +29,12 @@ func TestIntegrationACallParkedAtAnInnerGatewayIsAnsweredThroughTheOuterOneAtAny
 	pair := func(upstream map[string]any, env ...string) [2]*replica { // two replicas of a byward with the gateway resource g over upstream
 		t.Helper()
 		raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/mcp", "upstreams": []any{upstream}}}})
-		cfg, _, err := config.Load(nil, append(append(gatewayPostgresEnv(t, srv), env...), "BYWARD_PUBLIC_URL="+replicaPublic,
-			"BYWARD_RESOURCES_FILE="+fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)), os.ReadFile)
-		if err != nil {
-			t.Fatal(err)
-		}
+		cfg := loadResourcesFile(t, append(gatewayPostgresEnv(t, srv), env...), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
 		rs := [2]*replica{startReplica(t, cfg), startReplica(t, cfg)}
 		for _, r := range rs {
-			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				if err := r.s.closeUpstream(ctx); err != nil {
-					t.Error(err)
-				}
-			})
+			r.closeAtEnd(t)
 		}
 		return rs
-	}
-	signIn := func(rs [2]*replica, id, subject string) string {
-		t.Helper()
-		code, body := postRefresh(t, rs[0].s, seedSignedInUserAs(t, rs[0].wired, id, subject, time.Now()))
-		access, _ := body["access_token"].(string)
-		if code != http.StatusOK || access == "" {
-			t.Fatalf("refresh for %s: %d %v", id, code, body)
-		}
-		return access
 	}
 
 	legacy := &fakelegacy.Upstream{Tool: "y", Ask: "elicitation/create", Rounds: 2}
@@ -70,9 +49,9 @@ func TestIntegrationACallParkedAtAnInnerGatewayIsAnsweredThroughTheOuterOneAtAny
 	t.Cleanup(front.Close)
 	outer := pair(map[string]any{"name": "in", "upstream-url": front.URL + "/mcp", "upstream-credential-env": "INNER_CREDENTIAL",
 		"assertion-header": "X-Byward-Assertion"},
-		"INNER_CREDENTIAL=Bearer "+signIn(inner, "g-service", signedInSubject))
-	ann := signIn(outer, "g-ann", signedInSubject)
-	bob := signIn(outer, "g-bob", fixtureTenant+":22222222-2222-2222-2222-2222222222ee")
+		"INNER_CREDENTIAL=Bearer "+inner[0].accessAs(t, "g-service", signedInSubject))
+	ann := outer[0].accessAs(t, "g-ann", signedInSubject)
+	bob := outer[0].accessAs(t, "g-bob", fixtureTenant+":22222222-2222-2222-2222-2222222222ee")
 
 	call := func(replica int32, bearer string, extra map[string]any) map[string]any {
 		t.Helper()
@@ -85,8 +64,8 @@ func TestIntegrationACallParkedAtAnInnerGatewayIsAnsweredThroughTheOuterOneAtAny
 		return map[string]any{"requestState": state, "inputResponses": map[string]any{"elicitation": map[string]any{"action": "accept", "content": map[string]any{"n": n}}}}
 	}
 	first := parkedState(t, call(0, ann, nil))
-	if er, _ := call(1, bob, answering(first, 9))["error"].(map[string]any); er["code"] != float64(-32602) {
-		t.Errorf("another user's answer got %v, want -32602", er)
+	if out := call(1, bob, answering(first, 9)); !strings.Contains(fmt.Sprint(out["error"]), "reason:"+gateway.StateOtherCaller) {
+		t.Errorf("another user's answer got %v, want it refused as %s", out, gateway.StateOtherCaller)
 	}
 	second := parkedState(t, call(1, ann, answering(first, 1)))
 	done, _ := json.Marshal(call(0, ann, answering(second, 2)))

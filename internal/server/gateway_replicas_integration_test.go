@@ -60,11 +60,7 @@ func TestIntegrationALegacyGatewaySessionMovesBetweenReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b := startReplica(t, cfg), startReplica(t, cfg)
-	code, body := postRefresh(t, b.s, seedSignedInUser(t, a.wired, "g1", time.Now()))
-	access, _ := body["access_token"].(string)
-	if code != http.StatusOK || access == "" {
-		t.Fatalf("refresh: %d %v", code, body)
-	}
+	access := b.accessAs(t, "g1", signedInSubject)
 	const target = replicaPublic + "/mcp"
 	sid := legacySession(t, a.s.Public.Handler, target, access)
 	if got := readAnswer(t, legacyRPC(t, b.s.Public.Handler, target, access, sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
@@ -107,11 +103,7 @@ func TestIntegrationALegacyUpstreamSessionIsSealedAndAdoptedAcrossReplicas(t *te
 	}
 	cfg := at(up.URL)
 	a, b := startReplica(t, cfg), startReplica(t, cfg)
-	code, body := postRefresh(t, b.s, seedSignedInUser(t, a.wired, "g1", time.Now()))
-	access, _ := body["access_token"].(string)
-	if code != http.StatusOK || access == "" {
-		t.Fatalf("refresh: %d %v", code, body)
-	}
+	access := b.accessAs(t, "g1", signedInSubject)
 	const target = replicaPublic + "/mcp"
 	sid := legacySession(t, a.s.Public.Handler, target, access)
 	for i, r := range []*replica{b, a, b} {
@@ -170,22 +162,12 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	}
 	one, two := startReplica(t, cfg), startReplica(t, cfg)
 	for _, r := range []*replica{one, two} { // before b closes: their listeners hold its GETs
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := r.s.closeUpstream(ctx); err != nil {
-				t.Error(err)
-			}
-		})
+		r.closeAtEnd(t)
 	}
 	const target = replicaPublic + "/mcp"
 	access := map[string]string{}
 	for who, subject := range map[string]string{"alice": signedInSubject, "bob": fixtureTenant + ":22222222-2222-2222-2222-2222222222ee"} {
-		code, body := postRefresh(t, two.s, seedSignedInUserAs(t, one.wired, "g-"+who, subject, time.Now()))
-		access[who], _ = body["access_token"].(string)
-		if code != http.StatusOK || access[who] == "" {
-			t.Fatalf("refresh for %s: %d %v", who, code, body)
-		}
+		access[who] = two.accessAs(t, "g-"+who, subject)
 	}
 	type stream struct {
 		who, at string
@@ -353,11 +335,7 @@ func TestIntegrationAnElicitationsAnswerReachesTheUpstreamThroughAnotherReplica(
 		t.Fatal(err)
 	}
 	a, b := startReplica(t, cfg), startReplica(t, cfg)
-	code, body := postRefresh(t, b.s, seedSignedInUser(t, a.wired, "g1", time.Now()))
-	access, _ := body["access_token"].(string)
-	if code != http.StatusOK || access == "" {
-		t.Fatalf("refresh: %d %v", code, body)
-	}
+	access := b.accessAs(t, "g1", signedInSubject)
 	const target = replicaPublic + "/mcp"
 	declared := strings.Replace(legacyInitialize, `"capabilities":{}`, `"capabilities":{"elicitation":{}}`, 1)
 	w := legacyRPC(t, a.s.Public.Handler, target, access, "", declared)

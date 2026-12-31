@@ -20,15 +20,8 @@ import (
 // inFront is a gateway resource whose one upstream, o, is inner, a gateway of another byward or a fake.
 func inFront(t *testing.T, clock *fakeclock.Clock, inner http.Handler, edit ...func(*Config)) (*Gateway, *events) {
 	t.Helper()
-	base, ev := newGateway(t, clock.Now)
-	c := base.c
-	c.Upstreams = []Upstream{{Name: "o", Handler: inner, URL: "https://inner.example/mcp"}}
-	c.Resource, c.ListTimeout = "outer", 5*time.Second
-	withParks(t, clock)(&c)
-	for _, e := range edit {
-		e(&c)
-	}
-	return New(c), ev
+	outer := func(c *Config) { c.Resource, c.Upstreams[0].Name = "outer", "o" }
+	return legacyUpGatewayEvents(t, clock, inner, append([]func(*Config){onlyL, outer, withParks(t, clock)}, edit...)...)
 }
 
 // A call that a gateway behind this one parked is resumed through this one (#1207), a tool's, a
@@ -59,10 +52,9 @@ func TestACallParkedAtAnInnerGatewayResumesThroughTheOuterOne(t *testing.T) {
 // gateway's own, or t fails.
 func carriedState(t *testing.T, out map[string]any, theirs string) string {
 	t.Helper()
-	res, _ := out["result"].(map[string]any)
-	state, _ := res["requestState"].(string)
-	if res["resultType"] != "input_required" || !strings.HasPrefix(state, "byw_rs_") || state == theirs {
-		t.Fatalf("the call answered %v, want input_required with this gateway's own requestState", out)
+	state := inputRequired(t, out)
+	if state == theirs {
+		t.Fatalf("the call answered %v, want this gateway's own requestState", out)
 	}
 	return state
 }
@@ -70,16 +62,15 @@ func carriedState(t *testing.T, out map[string]any, theirs string) string {
 // asking is an upstream o whose tool x answers input_required with state, and whose y answers as a tool does.
 func asking(state string) *fakeUpstream {
 	raw, _ := json.Marshal(map[string]any{"resultType": "input_required", "requestState": state,
-		"inputRequests": map[string]any{"q": map[string]any{"method": "elicitation/create", "params": map[string]any{}}}})
+		"inputRequests": map[string]any{"elicitation": map[string]any{"method": "elicitation/create", "params": map[string]any{}}}})
 	return &fakeUpstream{name: "o", tools: []string{"x", "y"}, results: map[string]string{"x": string(raw)}}
 }
 
 // callStates are the requestStates of the tools/calls up was sent, "" for a call without one.
 func callStates(up *fakeUpstream) []string {
-	up.mu.Lock()
-	defer up.mu.Unlock()
+	_, bodies := up.requests()
 	var states []string
-	for _, b := range up.bodies {
+	for _, b := range bodies {
 		var m struct {
 			Method string `json:"method"`
 			Params struct {
@@ -103,6 +94,7 @@ func TestAnUpstreamsStateInBywardsFormGoesBackToThatUpstream(t *testing.T) {
 			up := asking(theirs)
 			g, ev := inFront(t, clock, up)
 			state := carriedState(t, served(g, "tid:oid", "tools/call", `"name":"o_x"`), theirs)
+			clock.Advance(ParkTime - time.Second) // the client has a parked call's whole time to answer
 			carriedState(t, served(g, "tid:oid", "tools/call", `"name":"o_x","requestState":"`+state+`","inputResponses":{"q":{"action":"decline"}}`), theirs)
 			if got := callStates(up); !slices.Equal(got, []string{"", theirs}) {
 				t.Errorf("the upstream got requestStates %q, want none, then its own", got)
@@ -128,11 +120,10 @@ func TestACarriedStateGoesOnlyWithItsOwnCallersCall(t *testing.T) {
 	g, ev := inFront(t, clock, up, withRelay(t, clock, ring, memory.New()))
 	h, hev := inFront(t, clock, up, withRelay(t, clock, ring, memory.New()), func(c *Config) { c.Resource = "another" })
 	state := carriedState(t, served(g, "tid:oid", "tools/call", `"name":"o_x"`), theirs)
-	var c stateClaims
-	if err := g.c.Parks.Box.OpenJSON(strings.TrimPrefix(state, statePrefix), &c); err != nil {
-		t.Fatal(err)
-	}
-	elsewhere := func(edit func(*stateClaims)) string { // as sealed while the name was another upstream's or item's
+	c := claimsOf(t, g, state)
+	// as sealed while the name was another upstream's or item's; the 2nd copy of a state's reseal
+	// (TestAStateResumesOnlyAtTheGatewayResourceThatParkedIt)
+	elsewhere := func(edit func(*stateClaims)) string {
 		c := c
 		edit(&c)
 		sealed, err := g.c.Parks.Box.SealJSON(c, c.expires())
@@ -196,8 +187,9 @@ func TestACarriedStatesRetryIsDecidedAgainByTheToolPermissions(t *testing.T) {
 	}
 }
 
-// A result whose requestState is not in byward's form reaches the client byte for byte.
-func TestAnUpstreamsOwnStateReachesTheClientAsWritten(t *testing.T) {
+// A result whose requestState is not in byward's form reaches the client unchanged, but for the whitespace
+// between its values.
+func TestAnUpstreamsStateWithoutBywardsPrefixReachesTheClientAsWritten(t *testing.T) {
 	for _, raw := range []string{
 		`{"resultType":"input_required",  "requestState":"theirs byw_rs_"}`,
 		`{"resultType":"input_required",  "requestState":""}`,
@@ -221,7 +213,7 @@ func TestAnUpstreamsOwnStateReachesTheClientAsWritten(t *testing.T) {
 }
 
 // A call whose upstream's state can't be sealed is answered unavailable: the client is not asked for an
-// answer that nothing could take.
+// answer that nothing could take. Its box is the 2nd copy of TestACallThatCannotBeParkedIsUnavailable's.
 func TestAStateThatCannotBeSealedIsAnsweredUnavailable(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	g, ev := inFront(t, clock, asking("byw_rs_theirs"), func(c *Config) {

@@ -61,6 +61,16 @@ func inputRequired(t *testing.T, out map[string]any) string {
 	return state
 }
 
+// claimsOf are the claims of state, a requestState g sealed.
+func claimsOf(t *testing.T, g *Gateway, state string) stateClaims {
+	t.Helper()
+	var c stateClaims
+	if err := g.c.Parks.Box.OpenJSON(strings.TrimPrefix(state, statePrefix), &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 // served is postAs as net/http serves a request: its context ends once its answer is written, so a
 // parked call must outlive the request that parked it.
 func served(g http.Handler, subject, method, params string, edit ...func(*http.Request)) map[string]any {
@@ -378,10 +388,7 @@ func TestAStateResumesOnlyAtTheGatewayResourceThatParkedIt(t *testing.T) {
 			}
 		})
 	}
-	var c stateClaims
-	if err := g.c.Parks.Box.OpenJSON(strings.TrimPrefix(state, statePrefix), &c); err != nil {
-		t.Fatal(err)
-	}
+	c := claimsOf(t, g, state)
 	c.Resource = ""
 	unnamed, err := g.c.Parks.Box.SealJSON(c, c.expires())
 	if err != nil {

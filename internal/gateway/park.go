@@ -243,7 +243,8 @@ func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMe
 // the form of byward's own replaced by one of this gateway's that carries it (#1207): the upstream may
 // be another byward's gateway resource, and its state would be refused here as unreadable. The retry
 // gives the upstream its own back (resume), whoever issued it. It expires a park time from now, so
-// never before that of a call parked behind it. Any other answer stays as it is.
+// never before that of a call parked behind it. Any other answer stays as it is. hold seals a parked
+// call's; this is the 2nd copy.
 func (g *Gateway) carryState(req request, k *Kind, e *entry, name string, res response) (response, error) {
 	var top map[string]json.RawMessage
 	if g.c.Parks.Box == nil || json.Unmarshal(res.Result, &top) != nil {

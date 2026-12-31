@@ -362,6 +362,31 @@ func startReplica(t *testing.T, cfg *config.Config) *replica {
 	return r
 }
 
+// closeAtEnd closes r's upstreams when the test ends, as its shutdown does: before the servers started
+// before this call close, whose requests they may hold.
+func (r *replica) closeAtEnd(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := r.s.closeUpstream(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// accessAs is an access token of subject's, whose grant id is seeded in the replicas' store and
+// refreshed at r.
+func (r *replica) accessAs(t *testing.T, id, subject string) string {
+	t.Helper()
+	code, body := postRefresh(t, r.s, seedSignedInUserAs(t, r.wired, id, subject, time.Now()))
+	access, _ := body["access_token"].(string)
+	if code != http.StatusOK || access == "" {
+		t.Fatalf("refresh for %s: %d %v", id, code, body)
+	}
+	return access
+}
+
 // restoreLineNames reports whether the restore warning in logs (`"reason":"store_restore"`) has want
 // in it: the startup line names the database too, so the whole log would not tell.
 func restoreLineNames(logs, want string) bool {
