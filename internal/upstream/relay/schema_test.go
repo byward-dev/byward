@@ -27,13 +27,18 @@ func TestEveryMessageTheRelayWritesKeepsToMCPsSchema(t *testing.T) {
 		})
 	}
 	refused := func(t *testing.T) http.Handler { return refuse(t, http.StatusForbidden, "") }
-	silent := func(t *testing.T) http.Handler { h, _, _ := stalled(t); return h }
+	timedOut := func(body string) func(*testing.T) string {
+		return func(t *testing.T) string {
+			h, _, _ := stalled(t)
+			return serveStalled(t, h, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))).Body.String()
+		}
+	}
 	mcpschema.Table(t, ".", nil, nil, []mcpschema.Row{
 		{Site: "Answer: JSONRPC", Method: "tools/call", Want: "refused here", Send: sent(answered, toolsCall)},
 		{Site: "Answer: JSONRPC", Method: "tools/list", Want: "refused here", Send: sent(answered, list)},
 		{Site: "synthesize: JSONRPC", Method: "tools/call", Want: "denied this request", Send: sent(refused, toolsCall)},
 		{Site: "synthesize: JSONRPC", Method: "tools/list", Want: "denied this request", Send: sent(refused, list)},
-		{Site: "answerTimeout: Timeout", Method: "tools/call", Want: "did not answer in time", Send: sent(silent, toolsCall)},
-		{Site: "answerTimeout: Timeout", Method: "tools/list", Want: "did not answer in time", Send: sent(silent, list)},
+		{Site: "answerTimeout: Timeout", Method: "tools/call", Want: "did not answer in time", Send: timedOut(toolsCall)},
+		{Site: "answerTimeout: Timeout", Method: "tools/list", Want: "did not answer in time", Send: timedOut(list)},
 	})
 }

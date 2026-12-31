@@ -23,23 +23,29 @@ func TestEveryMessageTheStdioBridgeWritesKeepsToMCPsSchema(t *testing.T) {
 		legacy = mcpschema.V20251125
 		modern = mcpschema.V20260728
 	)
+	// bounded is b, whose requests end once guard has passed: one never answered fails its row, not the run.
+	bounded := func(t *testing.T, b *bridgeHarness) *bridgeHarness {
+		end := time.AfterFunc(guard, b.srv.CloseClientConnections)
+		t.Cleanup(func() { end.Stop() })
+		return b
+	}
 	// inSession posts body in a session, and is what the client got.
 	inSession := func(body string, header ...string) func(*testing.T) string {
 		return func(t *testing.T) string {
-			b := newBridge(t, nil)
+			b := bounded(t, newBridge(t, nil))
 			return answerbody.Read(t, b.do(t, context.Background(), http.MethodPost, "alice", b.initialize(t, "alice"), body, header...))
 		}
 	}
 	// posted posts body without a session to a 2026-07-28 upstream.
 	posted := func(body string, header ...string) func(*testing.T) string {
 		return func(t *testing.T) string {
-			return answerbody.Read(t, newModernBridge(t, nil).do(t, context.Background(), http.MethodPost, "alice", "", body, header...))
+			return answerbody.Read(t, bounded(t, newModernBridge(t, nil)).do(t, context.Background(), http.MethodPost, "alice", "", body, header...))
 		}
 	}
 	// asked sends a 2026-07-28 request with its headers.
 	asked := func(body string) func(*testing.T) string {
 		return func(t *testing.T) string {
-			return answerbody.Read(t, newModernBridge(t, nil).modern(t, "alice", body))
+			return answerbody.Read(t, bounded(t, newModernBridge(t, nil)).modern(t, "alice", body))
 		}
 	}
 	call := modernBody(`5`, "tools/call", "", `"name":"x"`)
@@ -53,7 +59,7 @@ func TestEveryMessageTheStdioBridgeWritesKeepsToMCPsSchema(t *testing.T) {
 		{Site: "session: writeRPCError", Revision: legacy, Method: "tools/list", Want: "-32600", Breaks: nullID,
 			Send: inSession(`{"jsonrpc":"2.0","id":5,"method":"echo"}`, "MCP-Protocol-Version", "2025-06-18")},
 		{Site: "request: a request with this id is already in flight", Revision: legacy, Method: "tools/list", Want: "already in flight", Send: func(t *testing.T) string {
-			b := newBridge(t, nil)
+			b := bounded(t, newBridge(t, nil))
 			sid := b.initialize(t, "alice")
 			eventsOf(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"hold"}`))
 			return answerbody.Read(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/list"}`))
