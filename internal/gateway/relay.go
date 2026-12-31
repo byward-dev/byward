@@ -319,7 +319,7 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims, waiter string
 		if !now.Before(g.relayUntil(c)) {
 			return nil, errNoOutcome
 		}
-		if !picked && !now.Before(pickupBy) {
+		if ctx.Err() == nil && !picked && !now.Before(pickupBy) {
 			rctx, cancel := relayCtx(ctx)
 			back, err := g.c.Relay.TakeBack(rctx, c.round(), waiter, now)
 			if err == nil && !back && unsure { // withdrawn, then, by the one that failed: only this request withdraws it
@@ -338,6 +338,9 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims, waiter string
 			default:
 				picked = true // taken: its outcome comes, or its rows expire (P5-10)
 			}
+		}
+		if ctx.Err() != nil { // the select picks at random, and the tick is due too after a slow store call
+			return g.abandon(ctx, c, waiter)
 		}
 		select {
 		case <-ctx.Done():

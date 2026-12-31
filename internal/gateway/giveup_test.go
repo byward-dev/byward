@@ -299,6 +299,62 @@ func TestASecondAnswerToARunningRoundLeavesItsCallTracked(t *testing.T) {
 	})
 }
 
+// A request that ends while the store is slow to answer gives its round up as soon as that answer is in: it
+// reads and takes back nothing more first, so a shutdown is not held up. An answer nobody took is given up
+// too, though its take-back was due, so its client is told to call again. 10 rounds, as a select that finds
+// both the end and the next poll due picks one at random.
+func TestARequestThatEndsWhileTheStoreIsSlowGivesItsRoundUpNext(t *testing.T) {
+	for name, tc := range map[string]struct {
+		take     func(store.Relay, context.Context, string, time.Time, int) ([]store.RelayAnswer, error)
+		hint     string
+		answered int
+	}{
+		"an answer taken":       {nil, wantMayHaveRun, 1},
+		"an answer nobody took": {notTaken, wantCallAgain, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for range 10 {
+				synctest.Test(t, func(t *testing.T) {
+					ctx, end := context.WithCancel(context.Background())
+					defer end()
+					var late atomic.Int32
+					slow := func() error {
+						if ctx.Err() != nil {
+							late.Add(1)
+						}
+						time.Sleep(relayTimeout) // no shorter than PickupWait: the take-back is due after it
+						return errors.New("the store is silent")
+					}
+					relay := &steered{Relay: memory.New(), take: tc.take}
+					relay.read = func(store.Relay, context.Context, store.RelayRound, string, time.Time) ([]byte, bool, error) {
+						return nil, false, slow()
+					}
+					relay.back = func(store.Relay, context.Context, store.RelayRound, string, time.Time) (bool, error) {
+						return false, slow()
+					}
+					l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
+					g, at := replicas(t, fakeclock.New(time.Now()), l, relay, realTime)
+					defer closeSoon(g, at)
+					out := answeredAt(at, ctx, park(t, g, "tid:oid"))
+					time.Sleep(relayTimeout / 2)
+					end()
+					wantHint(t, "a request that ended", answerOf(t, out), tc.hint)
+					if n := late.Load(); n != 0 {
+						t.Errorf("%d reads and take-backs began after the request ended, want none before the give-up", n)
+					}
+					time.Sleep(time.Second)
+					if got := l.Answered(); len(got) != tc.answered {
+						t.Errorf("the upstream got the answers %v, want %d", got, tc.answered)
+					}
+					if tc.answered != 0 {
+						wantCancelled(t, l)
+					}
+				})
+			}
+		})
+	}
+}
+
 // An answer taken back by a store that then failed to say so is found withdrawn at the next poll: its
 // client is told to call again then, not once the rows expire.
 func TestAnAnswerTakenBackByAStoreThatFailedToSaySoIsFoundAtTheNextPoll(t *testing.T) {
