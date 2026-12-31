@@ -188,8 +188,8 @@ func TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack(t *testing.T) {
 	sent := len(l.SentFrom(0))
 	answeredAt := clock.Now()
 	refusal := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
-	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != hintCallAgain {
-		t.Fatalf("an answer nobody took: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, hintCallAgain)
+	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != wantCallAgain {
+		t.Fatalf("an answer nobody took: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, wantCallAgain)
 	}
 	if waited := clock.Now().Sub(answeredAt); waited < PickupWait || !clock.Now().Before(parkedAt.Add(ParkTime)) {
 		t.Errorf("refused %v after the answer, %v after the call parked; want taken back at PickupWait, %v, within the round", waited, clock.Now().Sub(parkedAt), PickupWait)
@@ -234,8 +234,8 @@ func TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound(t *testin
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, before PickupWait can pass
 	ticking(t, clock)
 	refusal := within(t, func() map[string]any { return <-out })
-	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != hintMayHaveRun {
-		t.Fatalf("an answer with no outcome: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, hintMayHaveRun)
+	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != wantMayHaveRun {
+		t.Fatalf("an answer with no outcome: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, wantMayHaveRun)
 	}
 	if refusal["id"] != float64(7) {
 		t.Errorf("answered the request id %v, want its own, 7", refusal["id"])
@@ -272,8 +272,8 @@ func TestAClientWhoseWaitingReplicaStopsIsNotToldToCallAgain(t *testing.T) {
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, and at its upstream
 	shutDown()
 	out := within(t, func() map[string]any { return <-got })
-	if reason, hint := refusedState(out), stateHint(out); status != http.StatusOK || reason != StateExpired || hint != hintMayHaveRun {
-		t.Errorf("HTTP %d, reason %q, hint %q; want 200, %s and %q", status, reason, hint, StateExpired, hintMayHaveRun)
+	if reason, hint := refusedState(out), stateHint(out); status != http.StatusOK || reason != StateExpired || hint != wantMayHaveRun {
+		t.Errorf("HTTP %d, reason %q, hint %q; want 200, %s and %q", status, reason, hint, StateExpired, wantMayHaveRun)
 	}
 }
 
@@ -290,8 +290,8 @@ func TestAnAnswerTheStoreCannotTakeBackMayHaveRun(t *testing.T) {
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, before PickupWait can pass
 	ticking(t, clock)
 	out := within(t, func() map[string]any { return <-got })
-	if reason, hint := refusedState(out), stateHint(out); reason != StateExpired || hint != hintMayHaveRun {
-		t.Errorf("reason %q, hint %q, want %s and %q", reason, hint, StateExpired, hintMayHaveRun)
+	if reason, hint := refusedState(out), stateHint(out); reason != StateExpired || hint != wantMayHaveRun {
+		t.Errorf("reason %q, hint %q, want %s and %q", reason, hint, StateExpired, wantMayHaveRun)
 	}
 	if waited := clock.Now().Sub(parkedAt); waited < 2*ParkTime-time.Second { // the round's expiry is in whole seconds
 		t.Errorf("answered %v after the call parked, want when the rows expire, %v: its result could still come", waited, 2*ParkTime)
@@ -336,8 +336,8 @@ func TestAnAnswerForACallNoLongerParkedIsRefusedAtOnce(t *testing.T) {
 	refusal := within(t, func() map[string]any {
 		return served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
 	})
-	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != hintCallAgain {
-		t.Errorf("an answer for an ended call: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, hintCallAgain)
+	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != wantCallAgain {
+		t.Errorf("an answer for an ended call: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, wantCallAgain)
 	}
 	if routed, refused := ev.recorded(&ev.routed), ev.takeStateRefused(); !slices.Equal(routed, []string{"l/x"}) || !slices.Equal(refused, []string{"tool expired"}) {
 		t.Errorf("the waiting replica told Routed %q and StateRefused %q, want [l/x] and [tool expired]", routed, refused)

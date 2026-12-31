@@ -53,6 +53,14 @@ const (
 	StateExpired     = "expired"      // spent, past its park time, or held by no call here
 )
 
+// What a client told that its requestState has no result should do: the data.hint of its -32602. None
+// tells it to call again while the call may still run (#1370).
+const (
+	hintCallAgain  = "call the tool again without requestState" // the answer reached no upstream
+	hintMayRun     = "the call may have run, or may still be running: check before calling the tool again"
+	hintIfAnswered = "if you already answered it, the call may have run: check first; otherwise call the tool again without requestState" // nobody knows whether it was answered
+)
+
 // stateClaims are what a requestState binds: the gateway resource that parked the call, the park,
 // its caller, the call's method and the name the client called, the round, the replica holding the
 // call, the upstream and the item's own name there, and when the round expires. Every gateway
@@ -235,21 +243,21 @@ func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMe
 func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, sealed string) {
 	var c stateClaims
 	if g.c.Parks.Box == nil {
-		g.refuseState(w, req, k, StateUnreadable)
+		g.refuseState(w, req, k, StateUnreadable, hintIfAnswered)
 		return
 	}
 	switch err := g.c.Parks.Box.OpenJSON(sealed, &c); {
 	case errors.Is(err, token.ErrBoxExpired):
-		g.refuseState(w, req, k, StateExpired)
+		g.refuseState(w, req, k, StateExpired, hintIfAnswered)
 		return
 	case err != nil, c.Resource != g.c.Resource:
-		g.refuseState(w, req, k, StateUnreadable)
+		g.refuseState(w, req, k, StateUnreadable, hintIfAnswered)
 		return
 	case c.Caller != req.caller:
-		g.refuseState(w, req, k, StateOtherCaller)
+		g.refuseState(w, req, k, StateOtherCaller, hintCallAgain)
 		return
 	case c.Method != k.call || c.Name != name:
-		g.refuseState(w, req, k, StateOtherCall)
+		g.refuseState(w, req, k, StateOtherCall, hintCallAgain)
 		return
 	}
 	var responses map[string]json.RawMessage
@@ -274,8 +282,8 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 	}
 	req.unbounded() // the call goes on at its upstream, here or at the replica holding it
 	if c.Replica != g.replica {
-		if g.c.Relay == nil {
-			g.refuseState(w, req, k, StateExpired)
+		if g.c.Relay == nil { // as this replica, restarted: it may have resumed the call before
+			g.refuseState(w, req, k, StateExpired, hintIfAnswered)
 			return
 		}
 		g.relayAnswer(w, req, k, c, rule, result) // relay.go
@@ -286,7 +294,10 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 	}
 	switch err := g.spend(req.r.Context(), c); {
 	case errors.Is(err, store.ErrConsumed):
-		g.refuseState(w, req, k, StateExpired)
+		g.refuseState(w, req, k, StateExpired, hintMayRun)
+		return
+	case errors.Is(err, errRoundExpired):
+		g.refuseState(w, req, k, StateExpired, hintIfAnswered)
 		return
 	case err != nil: // as an answer the store did not take, at another replica (relayAnswer): the call stays parked
 		g.c.Log.WarnContext(req.r.Context(), "gateway relay: a round not spent", "upstream", c.Upstream, "error", err)
@@ -295,14 +306,18 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 	}
 	p := g.parks.take(c.Park, c.Round)
 	if p == nil {
-		g.refuseState(w, req, k, StateExpired)
+		hint := hintCallAgain // the store had the round unspent, so its call ended unanswered
+		if g.c.Relay == nil {
+			hint = hintIfAnswered // spent, or its call ended: no store tells which
+		}
+		g.refuseState(w, req, k, StateExpired, hint)
 		return
 	}
 	p.timer.Stop()
 	links := func(res response) response { return g.prefixLinks(req, k, p.upstream, res) }
 	out, failed := g.proceed(req.r.Context(), req.r, p, result, req.id, links)
 	if out == nil { // never busy: the answer goes on the call's own in-flight slot (WithinCall)
-		g.fail(w, req, k, p.upstream, failed)
+		g.failRan(w, req, k, p.upstream, failed)
 		return
 	}
 	g.failed(req, k, failed)
@@ -365,18 +380,13 @@ func (g *Gateway) withdraw(ctx context.Context, c stateClaims) {
 }
 
 // refuseState answers a requestState of byward's that resumes nothing: -32602 with the reason and a
-// hint to call again, over HTTP 200. Never -32020, which makes the SDKs restart the call and ask the
+// hint of what to do, over HTTP 200. Never -32020, which makes the SDKs restart the call and ask the
 // user again, nor a 5xx or a 429 (§3 as amended, research Q1). StateRefused is told, for the audit.
-func (g *Gateway) refuseState(w http.ResponseWriter, req request, k *Kind, reason string) {
+func (g *Gateway) refuseState(w http.ResponseWriter, req request, k *Kind, reason, hint string) {
 	if g.c.StateRefused != nil {
 		g.c.StateRefused(req.r, k, reason)
 	}
-	writeJSON(w, http.StatusOK, stateRefusal(req.id, reason))
-}
-
-// stateRefusal is refuseState's answer to the request id.
-func stateRefusal(id json.RawMessage, reason string) []byte {
-	return stateError(id, reason, "call the tool again without requestState")
+	writeJSON(w, http.StatusOK, stateError(req.id, reason, hint))
 }
 
 // stateError is the error a requestState with no result gets, for the request id, with its reason and

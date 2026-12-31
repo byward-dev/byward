@@ -1071,7 +1071,8 @@ func (g *Gateway) Close(ctx context.Context) error {
 			if g.relayed.stop != nil {
 				g.relayed.stop() // no answer is taken any more, and a call resumed from one is cancelled
 			}
-			g.closeParks() // each parked call is cancelled at its upstream before the sessions end
+			g.closeParks()       // each parked call is cancelled at its upstream before the sessions end,
+			g.relayed.close(ctx) // and each resumed from an answer given at another replica
 			var wg sync.WaitGroup
 			for name, st := range g.states {
 				wg.Go(func() { _ = contain(ctx, g.c.Log, name, func() { st.close(ctx) }) })

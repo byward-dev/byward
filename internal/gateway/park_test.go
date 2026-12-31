@@ -228,10 +228,12 @@ func refusedState(out map[string]any) string {
 	return reason
 }
 
-// The hints of a requestState's error: a refused one's, and that of an answer whose call may have run.
+// The hints of a requestState's error: of one whose answer reached no upstream,
+// of one whose call may have run, and of one byward can't tell of. Literals, so a changed text fails.
 const (
-	hintCallAgain  = "call the tool again without requestState"
-	hintMayHaveRun = "the call may have run, or may still be running: check before calling the tool again"
+	wantCallAgain  = "call the tool again without requestState"
+	wantMayHaveRun = "the call may have run, or may still be running: check before calling the tool again"
+	wantIfAnswered = "if you already answered it, the call may have run: check first; otherwise call the tool again without requestState"
 )
 
 // stateHint is the hint of the requestState's error out, "" for another answer.

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"time"
 
@@ -149,12 +148,9 @@ func (s *Store) GivenUp(ctx context.Context, owner string, rounds []store.RelayR
 	if err := store.CheckGivenUp(rounds); err != nil {
 		return nil, err
 	}
-	parks, ns := make([]string, len(rounds)), make([]int32, len(rounds))
+	parks, ns := make([]string, len(rounds)), make([]int, len(rounds))
 	for i, r := range rounds {
-		if r.Round > math.MaxInt32 { // the column's type: no such round is held
-			return nil, store.ErrInvalid
-		}
-		parks[i], ns[i] = r.Park, int32(r.Round)
+		parks[i], ns[i] = r.Park, r.Round
 	}
 	rows, err := s.pool.Query(ctx, `SELECT r.park, r.round FROM gateway_relay r
 		JOIN unnest($1::text[], $2::integer[]) AS q (park, round) ON r.park = q.park AND r.round = q.round
