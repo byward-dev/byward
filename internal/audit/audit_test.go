@@ -29,6 +29,7 @@ var timestamp = regexp.MustCompile(`"time":"[^"]*"`)
 var samples = []Event{
 	{Name: Login, Outcome: Success, ClientID: "client-1", UserKey: "tid:oid", GrantID: "grant-1", IdP: "entra"},
 	{Name: Login, Outcome: Failure, Reason: "the IdP refused the sign-in", ClientID: "client-1", IdP: "entra"},
+	{Name: Login, Outcome: Failure, Reason: "the user declined to sign in", ClientID: "client-1", IdP: "entra", Unconfirmed: true},
 	{Name: AccessDenied, Outcome: Failure, Reason: "not allowed by the access gate", ClientID: "client-1", UserKey: "tid:oid", IdP: "entra"},
 	{Name: TokenIssued, Outcome: Success, ClientID: "client-1", UserKey: "tid:oid", GrantID: "grant-1"},
 	{Name: TokenRejected, Outcome: Failure, Reason: "invalid_grant", ClientID: "client-1"},

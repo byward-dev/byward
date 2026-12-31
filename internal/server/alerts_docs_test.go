@@ -142,7 +142,7 @@ func knownLabels(t *testing.T) map[string]map[string][]string {
 	kinds := []string{"request", "stream"} // admit in server.go has no list
 	return map[string]map[string][]string{
 		"byward_idp_request_duration_seconds": {"idp": idps, "operation": broker.IdPOperations,
-			"outcome": {"success", "rejected", "unavailable"}}, // idpOutcome in internal/broker, unexported
+			"outcome": {"success", "rejected", "unavailable", "unconfirmed"}}, // idpOutcome in internal/broker, unexported
 		"byward_idp_alerts_total":        {"idp": idps, "operation": append(slices.Clone(broker.IdPOperations), opOnBehalfOf), "reason": reasons},
 		"byward_audit_events_total":      {"event": events, "outcome": {audit.Success, audit.Failure}},
 		"byward_upstream_refusals_total": {"status": statuses},

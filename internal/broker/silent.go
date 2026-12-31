@@ -63,11 +63,12 @@ func (b *Broker) authorizeSilently(w http.ResponseWriter, r *http.Request, clien
 // is unavailable. Never a page.
 func (b *Broker) refuseSilentIdPFailure(w http.ResponseWriter, r *http.Request, l login, err error) {
 	var ie *idp.Error
+	unconfirmed := errors.As(err, &ie) && ie.Unconfirmed
 	if errors.As(err, &ie) && slices.Contains(silentIdPErrors, ie.OAuth) && ie.Alert == "" {
 		if ie.OperatorHint != "" {
 			b.noteIdPFailure(r, l.ClientID, err)
 		}
-		b.refuseSilently(w, r, "", l, ie.OAuth, "the identity provider did not sign the user in silently")
+		b.answerSilentRefusal(w, r, audit.Event{Unconfirmed: unconfirmed}, l, ie.OAuth, "the identity provider did not sign the user in silently")
 		return
 	}
 	b.noteIdPFailure(r, l.ClientID, err)
@@ -75,14 +76,20 @@ func (b *Broker) refuseSilentIdPFailure(w http.ResponseWriter, r *http.Request, 
 	if errors.As(err, &ie) && ie.Class == idp.Unavailable {
 		code = "temporarily_unavailable"
 	}
-	b.refuseSilently(w, r, "", l, code, "the sign-in failed; try again")
+	b.answerSilentRefusal(w, r, audit.Event{Unconfirmed: unconfirmed}, l, code, "the sign-in failed; try again")
 }
 
 // refuseSilently answers a prompt=none request with code at its validated redirect URI, audited
 // and counted. trust is empty after the callback, where the request's client is not re-read.
 func (b *Broker) refuseSilently(w http.ResponseWriter, r *http.Request, trust registration.TrustLevel, l login, code, desc string) {
-	b.cfg.Audit.Record(r, audit.Event{Name: audit.ConsentSilent, Outcome: audit.Failure, Reason: code, ClientID: l.ClientID,
-		ClientTrust: string(trust), IdP: b.cfg.IdPName})
-	b.cfg.ObserveConsent(string(trust), ConsentOutcomeSilentRefused)
+	b.answerSilentRefusal(w, r, audit.Event{ClientTrust: string(trust)}, l, code, desc)
+}
+
+// answerSilentRefusal is refuseSilently for an event e that already says what is known besides the
+// request's own: the client's trust, or that the IdP's error is unconfirmed.
+func (b *Broker) answerSilentRefusal(w http.ResponseWriter, r *http.Request, e audit.Event, l login, code, desc string) {
+	e.Name, e.Outcome, e.Reason, e.ClientID, e.IdP = audit.ConsentSilent, audit.Failure, code, l.ClientID, b.cfg.IdPName
+	b.cfg.Audit.Record(r, e)
+	b.cfg.ObserveConsent(e.ClientTrust, ConsentOutcomeSilentRefused)
 	b.redirectError(w, r, l.RedirectURI, l.State, code, desc)
 }

@@ -29,7 +29,8 @@ AADSTS number, and only Entra sends one:
 | `refresh` | `IdP refresh unavailable` (warn) or `IdP refresh failed` (error), with `idp_error_code`, `trace_id` and `correlation_id` (each when the IdP sent it) | [`token_rejected`](../reference/observability.md#events-and-ocsf-mapping), `reason` `temporarily_unavailable` or `server_error` |
 | `on_behalf_of` | the error line for the refused request or stdio process's ask, with `alert`, and `idp_error_code`, `trace_id` and `correlation_id` (each when the IdP sent it) | [`downstream_token_refused`](../reference/observability.md#events-and-ocsf-mapping) |
 
-An error in the IdP's callback query never counts: a browser can forge it. Only the token
+An error in the IdP's callback query never counts: a browser can forge it. Its log line and audit event have `unconfirmed`
+`true` instead. Only the token
 endpoint's answer, or the proxy's own credential, raises these alerts.
 
 ### `credential_rejected`
@@ -126,7 +127,8 @@ The rule `BywardIdPUnavailable` fires when IdP calls keep ending with outcome `u
 `authorize`, `callback` and `refresh`).
 
 **What it means.** The IdP did not answer, answered with a 5xx or 429 status, said
-`temporarily_unavailable` or `server_error`, or its signing keys could not be fetched. A
+`temporarily_unavailable` or `server_error`, or its signing keys could not be fetched. An error that came in the callback query counts as `unconfirmed`,
+not here, since a browser can forge it. A
 `credential_rejected` or `credential_unusable` error counts here too, so check
 `byward_idp_alerts_total` first: if it rose, follow that entry instead.
 

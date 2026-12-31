@@ -731,7 +731,7 @@ func TestUserDeclinedAtTheIdPGoesBackToTheClient(t *testing.T) {
 	if res.StatusCode != 302 || !strings.HasPrefix(loc.String(), clientCB+"?") || q.Get("error") != "access_denied" || q.Get("iss") != issuer || q.Get("state") != "client-state" {
 		t.Fatalf("got %d %s", res.StatusCode, loc)
 	}
-	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "reason": "the user declined to sign in", "client_id": clientID})
+	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "reason": "the user declined to sign in", "client_id": clientID, "unconfirmed": true})
 }
 
 func TestIdPTokenExchangeFailureShowsAPageWithAReference(t *testing.T) {
@@ -1203,7 +1203,11 @@ func TestIdPFailureIsAuditedAndCorrelatesWithTheIdP(t *testing.T) {
 	c, cb := e.startLogin(t, nil)
 	res := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c})
 	ref := res.Header.Get("X-Request-Id")
-	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "request_id": ref, "client_id": clientID})
+	// The token endpoint said it, so nothing marks it as unconfirmed (#1311).
+	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "request_id": ref, "client_id": clientID, "unconfirmed": nil})
+	if strings.Contains(e.logs.String(), "confirmed") {
+		t.Errorf("the log calls the token endpoint's own error unconfirmed: %s", e.logs.String())
+	}
 	for _, want := range []string{`"correlation_id":"` + ref + `"`, `"trace_id":"`, `"idp_error_code":7000215`} {
 		if !strings.Contains(e.logs.String(), want) {
 			t.Errorf("the IdP failure log lacks %s (our request ID must come back as Entra's correlation_id): %s", want, e.logs.String())
@@ -1227,7 +1231,7 @@ func TestUserDeclinedIsAuditedAsAFailedLogin(t *testing.T) {
 	if loc, _ := url.Parse(res.Header.Get("Location")); loc.Query().Get("error_description") != "the user declined to sign in" {
 		t.Fatalf("redirect %s, want the fixed description, not the IdP's", loc)
 	}
-	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "reason": "the user declined to sign in", "client_id": clientID})
+	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "reason": "the user declined to sign in", "client_id": clientID, "unconfirmed": true})
 }
 
 // An access_denied that carries an IdP error with an operator hint is the IdP refusing the user, not
@@ -1251,7 +1255,7 @@ func TestEntrasAccessDeniedWithAPageIsTheIdPsRefusalNotTheUserDeclining(t *testi
 			c, cb := e.startLogin(t, nil)
 			res := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c})
 			body, _ := io.ReadAll(res.Body)
-			login := e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "client_id": clientID})
+			login := e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "client_id": clientID, "unconfirmed": true})
 			if res.StatusCode == http.StatusFound || !strings.Contains(string(body), tc.page) {
 				t.Fatalf("callback: %d to %q, body %s; want the page saying %q", res.StatusCode, res.Header.Get("Location"), body, tc.page)
 			}
@@ -1259,9 +1263,44 @@ func TestEntrasAccessDeniedWithAPageIsTheIdPsRefusalNotTheUserDeclining(t *testi
 			if reason, _ := login["reason"].(string); !strings.Contains(reason, code) || strings.Contains(reason, "declined") {
 				t.Errorf("audit reason %q, want it to name %s and not a decline", reason, code)
 			}
-			for _, want := range []string{`"reason":"AADSTS` + code + `: `, `"idp_error_code":` + code, `"trace_id":"`, `"correlation_id":"`} {
+			for _, want := range []string{`"reason":"not confirmed by the IdP: `, `. If it did: AADSTS` + code + `: `, `"unconfirmed":true`, `"idp_error_code":` + code, `"trace_id":"`, `"correlation_id":"`} {
 				if !strings.Contains(e.logs.String(), want) {
 					t.Errorf("the log lacks %s: %s", want, e.logs.String())
+				}
+			}
+		})
+	}
+}
+
+// A callback's error is the browser's word: whatever it says, the metric counts it apart from the IdP's
+// own answers, and neither the log, the audit stream nor the page repeats its text (#1311).
+func TestAForgedCallbackErrorIsUnconfirmedAndItsTextGoesNowhere(t *testing.T) {
+	for _, tc := range []struct{ name, oauth, logged string }{
+		{"an outage", "temporarily_unavailable", "error=temporarily_unavailable"},
+		{"a refused credential", "invalid_client", "error=invalid_client"},
+		{"a text of the sender's own", "Run byward revoke-all now", "error=(not shown: no OAuth error code)"},
+		{"a code that is too long", strings.Repeat("a", 65), "error=(not shown: no OAuth error code)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			c, cb := e.startLogin(t, nil)
+			const text = "Forged advice"
+			q := url.Values{"state": {cb.Query().Get("state")}, "error": {tc.oauth}, "error_description": {text + "\r\nTrace ID: " + text}}
+			res := e.do(t, "GET", "/callback/entra?"+q.Encode(), nil, []*http.Cookie{c})
+			page, _ := io.ReadAll(res.Body)
+			e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "client_id": clientID, "unconfirmed": true})
+			if !slices.Equal(e.idpOps[len(e.idpOps)-1:], []string{"callback unconfirmed"}) || len(e.alerts) != 0 {
+				t.Errorf("counted %v with the alerts %v, want the callback unconfirmed and no alert", e.idpOps, e.alerts)
+			}
+			logs := e.logs.String()
+			for _, want := range []string{tc.logged, `"unconfirmed":true`, `"reason":"not confirmed by the IdP: `} {
+				if !strings.Contains(logs, want) {
+					t.Errorf("the log lacks %s: %s", want, logs)
+				}
+			}
+			for _, bad := range []string{text, "revoke-all", strings.Repeat("a", 65)} {
+				if strings.Contains(logs+e.audit.String()+string(page), bad) {
+					t.Errorf("the callback's text %q is repeated: %s %s %s", bad, logs, e.audit.String(), page)
 				}
 			}
 		})

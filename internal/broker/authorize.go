@@ -467,7 +467,7 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		// wrong secret, which alerts the operator: #315), nor one the IdP explains with a fix for the
 		// operator (Entra's assignment required or Conditional Access, #1021), which gets its page.
 		if errors.As(err, &ie) && ie.OAuth == "access_denied" && ie.Alert == "" && ie.OperatorHint == "" {
-			b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: "the user declined to sign in", ClientID: l.ClientID, IdP: b.cfg.IdPName})
+			b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: "the user declined to sign in", ClientID: l.ClientID, IdP: b.cfg.IdPName, Unconfirmed: ie.Unconfirmed})
 			b.redirectError(w, r, l.RedirectURI, l.State, "access_denied", "the user declined to sign in")
 			return
 		}
@@ -652,8 +652,9 @@ func (b *Broker) noteIdPFailure(r *http.Request, clientID string, err error) str
 	ctx := r.Context()
 	var ie *idp.Error
 	msg := "Signing in failed."
-	reason := "the IdP sign-in failed"
+	reason, unconfirmed := "the IdP sign-in failed", false
 	if errors.As(err, &ie) {
+		unconfirmed = ie.Unconfirmed
 		if ie.UserMessage != "" {
 			msg = ie.UserMessage
 		}
@@ -663,7 +664,7 @@ func (b *Broker) noteIdPFailure(r *http.Request, clientID string, err error) str
 		}
 	}
 	b.cfg.Log.ErrorContext(ctx, "IdP sign-in failed", append([]any{"error", err}, idpAttrs(err)...)...)
-	b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: reason, ClientID: clientID, IdP: b.cfg.IdPName})
+	b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: reason, ClientID: clientID, IdP: b.cfg.IdPName, Unconfirmed: unconfirmed})
 	return msg
 }
 
@@ -698,12 +699,15 @@ func (b *Broker) observeIdP(ctx context.Context, operation string, start time.Ti
 	idp.ReportAlert(ctx, b.cfg.Log, b.cfg.IdPName, operation, err, b.cfg.ObserveIdPAlert)
 }
 
-// idpOutcome classifies an IdP call for metrics: success, unavailable (try later) or rejected.
+// idpOutcome classifies an IdP call for metrics: success, unconfirmed (an error the browser brought,
+// which it can forge: #1311), unavailable (try later) or rejected.
 func idpOutcome(err error) string {
 	var ie *idp.Error
 	switch {
 	case err == nil:
 		return "success"
+	case errors.As(err, &ie) && ie.Unconfirmed:
+		return "unconfirmed"
 	case errors.As(err, &ie) && ie.Class == idp.Unavailable:
 		return "unavailable"
 	}

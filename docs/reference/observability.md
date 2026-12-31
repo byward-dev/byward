@@ -34,6 +34,7 @@ or the IdP's `error_description`.
 | `grant_origin` | On `token_issued`, where its grant came from when not a sign-in: `id-jag`, an ID-JAG redeemed at `/token` ([ADR-0034](../adr/0034-enterprise-managed-authorization-id-jag.md) §6). Absent for a grant from a sign-in |
 | `client_assertion_aud` | On `token_issued`, for a client that authenticated with a `private_key_jwt` client assertion, the form of its `aud`: `issuer` (the issuer alone, as RFC 10070 §4 requires), `token_endpoint` (the token endpoint, alone or in an array) or `issuer_and_token_endpoint` (both). byward accepts the last two until [#1062](https://github.com/byward-dev/byward/issues/1062), and warns once per client on each replica; the client should sign the `issuer` from `/.well-known/oauth-authorization-server` as its only `aud`. Absent for any other client authentication |
 | `idp` | The IdP, the `BYWARD_IDP` value: `entra`, `oidc`, `google`, `okta`, `auth0` or `keycloak` |
+| `unconfirmed` | `true` when the record names an error that came through the browser, in the IdP's callback, where it can be forged: the IdP may never have said it. On a failed `login` (a user who declined among them) and `consent_silent`; absent otherwise |
 | `key_id` | A sealing key ID |
 | `host`, `origin` | The rejected `Host` or `Origin` value |
 | `reason` | A fixed reason; for `token_rejected` the OAuth error code |
@@ -73,7 +74,7 @@ Metrics count every event, logged or not.
 For SIEMs that use [OCSF](https://schema.ocsf.io) 1.9.0. Fields map as follows: `time` → `time`; `request_id` →
 `metadata.correlation_uid`; `user_key` → `user.uid`; `client_id` → `actor.app_uid`; `idp` → `actor.idp.name`;
 `remote_ip` → `src_endpoint.ip`; `grant_id` → `session.uid`; `reason` → `status_detail`; `outcome` → `status_id`
-(1 Success, 2 Failure); `epoch` (the store epoch, `store_restored` only) → `unmapped.epoch`; `open_streams` (`process_evicted` only) → `unmapped.open_streams`; `denylist_entry` (`authorization_refused` only) → `unmapped.denylist_entry`; for
+(1 Success, 2 Failure); `epoch` (the store epoch, `store_restored` only) → `unmapped.epoch`; `open_streams` (`process_evicted` only) → `unmapped.open_streams`; `denylist_entry` (`authorization_refused` only) → `unmapped.denylist_entry`; `unconfirmed` → `unmapped.unconfirmed`; for
 `mcp_request_handled`, `mcp_method` → `api.operation`, `mcp_name` → `resources[].name`, `assertion_id` →
 `api.request.uid`, `status` → `api.response.code`, and `principal_type`, `duration_ms` and `error_type` →
 `unmapped` (OCSF's `duration` is for aggregate events only). Rows marked *approximate* have no exact OCSF counterpart.
@@ -151,7 +152,7 @@ are exported at 0 from the start.
 | Metric | Type | Labels |
 |---|---|---|
 | `byward_http_request_duration_seconds` | histogram | `route`: the matched route pattern (`/mcp` or your public path, `/authorize`, `/consent`, `/assets/page.css`, `/callback/{idp}`, `/token`, `/revoke`, `/register`, the `/.well-known/…` metadata paths, `GET /.well-known/jwks.json`) or `other`; `status_class` (`2xx` …); `error_type`, empty unless the response was [cut off after its headers](#a-stream-cut-off-after-its-headers) (`client_closed`, `shutdown`, `upstream_aborted`) |
-| `byward_idp_request_duration_seconds` | histogram | `idp`, `operation` (`authorize`, `callback`, `refresh`), `outcome` (`success`, `rejected`, `unavailable`) |
+| `byward_idp_request_duration_seconds` | histogram | `idp`, `operation` (`authorize`, `callback`, `refresh`), `outcome` (`success`, `rejected`, `unavailable`, or `unconfirmed`: an error in the callback, which the browser brought and can forge) |
 | `byward_upstream_in_flight` | gauge | `kind` (`request`, `stream`) |
 | `byward_upstream_busy_total` | counter | `kind`: requests refused with 503 because an admission cap was full |
 | `byward_upstream_refusals_total` | counter | `status` (`401`, `403`): relayed requests the HTTP upstream refused ([ADR-0025](../adr/0025-upstream-refusal.md)); both are exported at 0 from the start |
@@ -305,6 +306,10 @@ server that sent something on an idle connection. It is cut at the first text it
 IdP sign-in and refresh failures (the `the IdP ended the session; grant revoked` line among them) and refused On-Behalf-Of and token exchanges log the IdP's error code (`idp_error_code`, the
 AADSTS number for Entra), `trace_id` and `correlation_id`, each only when the IdP sent it, the IDs only as GUIDs. The IdP's `error` value is in the `error` field, or `(not shown: no OAuth error code)` when it has another form;
 with Entra, `correlation_id` equals our `request_id`, so a user's reference finds both logs.
+An error in the IdP's callback came through the browser, which can forge it. Its line, `IdP sign-in failed`, has `unconfirmed`
+`true`, and its `reason` begins with what to do first: find the sign-in in the IdP's own log and check that it failed with this error.
+byward's fix follows for an Entra code it knows. An error from the IdP's token endpoint has no such mark.
+
 With a resources file, a refused On-Behalf-Of or token exchange's error line also carries `resource`, the
 resource's `name`; the flat settings' one resource adds none.
 

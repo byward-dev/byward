@@ -1053,7 +1053,7 @@ func TestAnUnusableClientCredentialAlertsTheOperator(t *testing.T) {
 }
 
 // #204, #315: the callback query is the browser's, so an error in it (invalid_client,
-// unauthorized_client, or access_denied, which is a user's refusal there) is forgeable and never an
+// unauthorized_client, or access_denied, which is a user's refusal there) is forgeable: unconfirmed (#1311), and never an
 // operator alert; only the token endpoint's answer can say the proxy's credential was refused.
 func TestACallbackErrorNeverAlertsTheOperator(t *testing.T) {
 	for _, oauth := range []string{"invalid_client", "unauthorized_client", "access_denied"} { // each alerts at the token endpoint (access_denied with 401)
@@ -1064,8 +1064,8 @@ func TestACallbackErrorNeverAlertsTheOperator(t *testing.T) {
 			q.Set("error", oauth)
 			_, _, err := e.p.Callback(context.Background(), q, login)
 			var ie *idp.Error
-			if !errors.As(err, &ie) || ie.OAuth != oauth || ie.Alert != "" {
-				t.Fatalf("err = %#v, want the IdP's %s without an alert", err, oauth)
+			if !errors.As(err, &ie) || ie.OAuth != oauth || ie.Alert != "" || !ie.Unconfirmed {
+				t.Fatalf("err = %#v, want the IdP's %s, unconfirmed and without an alert", err, oauth)
 			}
 		})
 	}

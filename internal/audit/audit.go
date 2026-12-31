@@ -101,8 +101,10 @@ type Event struct {
 	ClientAssertionAud string
 	KeyID              string
 	IdP                string // the IdP adapter name, e.g. "entra"
-	Host               string
-	Origin             string
+	// Unconfirmed: the IdP error the record names came through the browser, which can forge it (#1311).
+	Unconfirmed bool
+	Host        string
+	Origin      string
 	// DenylistEntry is the operator's BYWARD_CLIENT_DENYLIST entry that refused a client, as the
 	// operator wrote it: the denylist matches a client ID up to spelling, so the ID sent is not it.
 	DenylistEntry string
@@ -202,6 +204,9 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 		if f.v != "" {
 			attrs = append(attrs, slog.String(f.k, f.v))
 		}
+	}
+	if e.Unconfirmed {
+		attrs = append(attrs, slog.Bool("unconfirmed", true))
 	}
 	if e.Epoch > 0 {
 		attrs = append(attrs, slog.Int64("epoch", e.Epoch))
