@@ -55,7 +55,7 @@ func (s dcrKeySource) Key(ctx context.Context, kid string) (*jose.JSONWebKey, er
 
 // get returns the client's key set for uri, building it on a miss or once it is DCRKeysTTL old. A
 // full cache first drops the expired sets, then the one used least recently, so that a client in
-// steady use outlasts ones that authenticated once (as CIMDRegistry.evictOne drops by expiry).
+// steady use outlasts ones that authenticated once (CIMDRegistry.evictOne does the same).
 func (c *dcrKeySets) get(id, uri string) *idp.KeySet {
 	key := id + "\x00" + uri
 	now := c.now()

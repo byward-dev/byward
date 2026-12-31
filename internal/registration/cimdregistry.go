@@ -111,7 +111,7 @@ type CIMDRegistry struct {
 type cimdEntry struct {
 	client           *cimdClient
 	fetched, expires time.Time
-	attempted        time.Time
+	attempted, used  time.Time // the last fetch attempt and the last lookup
 }
 
 // attempt is a fetch of a URL with no valid copy. A definite failure's error is repeated, not
@@ -177,6 +177,9 @@ func (r *CIMDRegistry) Client(ctx context.Context, id string) (Client, error) {
 	now := r.cfg.Now()
 	r.mu.Lock()
 	e := r.entries[id]
+	if e != nil {
+		e.used = now
+	}
 	if e != nil && now.Before(e.expires) {
 		r.mu.Unlock()
 		return e.client, nil
@@ -303,7 +306,7 @@ func (r *CIMDRegistry) fetch(ctx context.Context, id, host string, now time.Time
 	if len(r.entries) >= MaxCIMDEntries && r.entries[id] == nil {
 		r.evictOne()
 	}
-	r.entries[id] = &cimdEntry{client: c, fetched: now, expires: now.Add(cacheTTL(res.Header)), attempted: now}
+	r.entries[id] = &cimdEntry{client: c, fetched: now, expires: now.Add(cacheTTL(res.Header)), attempted: now, used: now}
 	return c, nil
 }
 
@@ -354,15 +357,16 @@ func (r *CIMDRegistry) total() int {
 	return n
 }
 
-// evictOne removes the entry that expires first. Callers hold r.mu.
+// evictOne removes the entry used least recently, so that a client in steady use keeps its document
+// and its stale copy while others are looked up once, as dcrKeySets.get does. Callers hold r.mu.
 func (r *CIMDRegistry) evictOne() {
-	var oldest string
+	var idle string
 	for id, e := range r.entries {
-		if oldest == "" || e.expires.Before(r.entries[oldest].expires) {
-			oldest = id
+		if idle == "" || e.used.Before(r.entries[idle].used) {
+			idle = id
 		}
 	}
-	delete(r.entries, oldest)
+	delete(r.entries, idle)
 }
 
 // pruneAttempts keeps the attempt log bounded. Callers hold r.mu.
