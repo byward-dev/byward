@@ -251,7 +251,7 @@ const maxListPages = 100
 // (§5). Each error's own text goes to the log only.
 const (
 	OmittedTimeout     = "timeout"     // its list took longer than ListTimeout
-	OmittedUnavailable = "unavailable" // unreachable, an HTTP error that is no error of its own (refusal), or no JSON-RPC answer
+	OmittedUnavailable = "unavailable" // unreachable, an HTTP error (but errorStatus's), a refusal of Version, or no JSON-RPC answer
 	OmittedError       = "error"       // it answered with a JSON-RPC error, or byward's own work on the list panicked (contain), but for its handler or an exchange's reader: OmittedUnavailable
 	OmittedInvalid     = "invalid"     // its result is not a list of the kind asked for
 	OmittedOverBound   = "over_bound"  // its list is over a byte, item or page bound

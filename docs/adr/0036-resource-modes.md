@@ -450,14 +450,16 @@ decides something):
      With no good list, the name is unknown (`-32602`).
    - _Amended 2026-12-13 (#907, phase 4, finding Q4):_ a stdio upstream whose process is still starting
      is a slow upstream: §14 as amended.
-   - _Amended 2026-12-31 (#1366):_ a 2026-07-28 upstream's JSON-RPC error with HTTP 400, or -32601 with
-     404, is its answer, not a failure: MCP requires those statuses. A 2026-07-28 client gets the error
-     with its status. That includes `-32020`: the upstream refused the call before running it, and the
-     Go, Python and TypeScript SDKs list the tools again and resend once at most, which is how a
-     client that had not listed the tool recovers. A 2025-11-25 client gets 200, since 404 ends its
-     session, and for `-32020` and `-32021`, which it can do nothing about, a tool result with `isError`.
-     `-32022` stays a failure: it refuses the version byward chose, not the client's. A `-32021` that
-     came with 200, as every error of a stdio upstream does, is answered as one with 400.
+   - _Amended 2026-12-31 (#1366):_ a 2026-07-28 upstream's JSON-RPC error with the HTTP status MCP
+     requires for it is its answer, not a failure: `-32020`, `-32021` and `-32602` with 400, `-32601` with
+     404. A 2026-07-28 client gets the error with that status. That includes `-32020`: the upstream
+     refused the call before running it, and the Go, Python and TypeScript SDKs list the tools again and
+     resend once at most, which is how a client that had not listed the tool recovers. `-32020` and
+     `-32021` that came with 200, as every error of a stdio upstream does, get their 400. A 2025-11-25
+     client gets 200, since 404 ends its session, and for `-32021`, and a tool's `-32020`, which it can do
+     nothing about, a message in words. Any other error with 400 or 404 stays a failure: passed on, a 400
+     without a modern error could make a client take the whole gateway for a 2025-11-25 server. So does
+     `-32022`, with any status: it refuses the version byward chose, not the client's.
    - An On-Behalf-Of exchange the IdP refuses affects only that user.
    - No "required upstream" flag, since no one has asked for one; the docs say clearly that a resource
      degrades by default. A resource-wide strict switch is added only if asked.

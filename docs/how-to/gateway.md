@@ -21,8 +21,8 @@ Gateway mode is being built in slices. What v0.9.0 serves:
     resources counterparts, for its caller's lists, at whichever replica it opens; a `GET` without a
     valid session, and a `DELETE`, get `405`;
   - an upstream's answer that asks the client for input, or refuses the request because the client
-    can't give any (`-32021`) or because it lacks `Mcp-Param-*` headers (`-32020`), becomes a tool
-    result with `isError`, or `-32603` for a prompt or resource.
+    can't give any (`-32021`), becomes a tool result with `isError`, or `-32603` for a prompt or
+    resource; so does, for a tool, a refusal because the call lacks `Mcp-Param-*` headers (`-32020`).
 
   For a 2026-07-28 client:
   - its `server/discover` answer declares tools, prompts and resources, each with `listChanged`, and
@@ -265,10 +265,11 @@ store staying where they are.
 - **A call to a left-out upstream** resolves from the caller's last good list, which is never served
   as a list. It gets a tool result with `isError` for a tool, and `-32603` naming the upstream for a
   prompt or resource. A name with no good list behind it is unknown (`-32602`).
-- **An error a 2026-07-28 upstream sends with HTTP 400 or 404 is its answer, not an outage.** MCP gives
-  some JSON-RPC errors such a status: `400` for `-32020`, `-32021` and `-32602`, `404` for `-32601`. A
-  2026-07-28 client gets the error with that status, a 2025-11-25 client with `200`. Only `-32022`, which
-  refuses the version byward itself chose, still counts as the upstream being unavailable.
+- **Some errors a 2026-07-28 upstream sends with HTTP 400 or 404 are its answer, not an outage:** those
+  MCP gives that status, which are `-32020`, `-32021` and `-32602` with `400`, and `-32601` with `404`. A
+  2026-07-28 client gets the error with that status, a 2025-11-25 client with `200`. Any other error with
+  `400` or `404` counts as the upstream being unavailable, and so does `-32022` with any status, since it
+  refuses the version byward itself chose.
 
 ## 5. Check it
 

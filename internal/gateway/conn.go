@@ -29,8 +29,7 @@ type conn struct {
 type response struct {
 	Result json.RawMessage
 	Error  json.RawMessage
-	// status is the HTTP status of a 2026-07-28 upstream's Error, when not 200: the one it came with
-	// (refusal), or 400 for codeMissingCapability.
+	// status is the HTTP status of a 2026-07-28 upstream's Error, when not 200 (errorStatus).
 	status int
 	// asked is a legacy upstream's call parked on its elicitation/create, ask (park.go): the call
 	// waits for its client's answer, and has neither a result nor an error yet.
@@ -61,8 +60,8 @@ var errNoAnswer = errors.New("it gave no answer to the request")
 // request's Mcp-Name, and the client's Mcp-Param-* headers go with it; a fan-out (name "") sends
 // neither (#917 G1). The core sets every MCP header itself, so no header of the client's reaches the
 // upstream by this path, its token included (invariant 1). An error is the upstream being
-// unavailable: unreachable, answering no JSON-RPC response, or over a bound. A JSON-RPC error with the
-// HTTP status MCP gives it is the upstream's answer (refusal, #1366).
+// unavailable: unreachable, answering no JSON-RPC response, over a bound, or refusing Version. A
+// JSON-RPC error with the HTTP status MCP gives it is the upstream's answer (errorStatus, #1366).
 func (c conn) send(req request, method string, params map[string]json.RawMessage, name string, limit int64) (response, error) {
 	if legacy, err := c.u.st.isLegacy(c, req); err != nil {
 		return response{}, err
@@ -84,35 +83,31 @@ func (c conn) send(req request, method string, params map[string]json.RawMessage
 	if err != nil {
 		return response{failed: failure()}, err
 	}
-	if w.status != http.StatusOK {
-		if res, ok := refusal(w); ok && !byward() {
-			return res, nil
-		}
-		return response{failed: failure()}, fmt.Errorf("it answered HTTP %d", w.status)
-	}
 	res, err := readAnswer(w.header.Get("Content-Type"), &w.body, subID, nil)
-	if errorCode(res.Error) == codeMissingCapability { // MCP's status for it, which the stdio bridge, or a stream already begun, cannot give
-		res.status = http.StatusBadRequest
+	code, own := errorCode(res.Error), !byward()
+	switch {
+	case w.status != http.StatusOK && (!own || err != nil || errorStatus(code) != w.status):
+		return response{failed: failure()}, fmt.Errorf("it answered HTTP %d", w.status)
+	case own && code == codeUnsupportedVersion: // the version byward chose for this request: nothing its client can change
+		return response{}, errors.New("it does not speak " + Version)
+	case own && (w.status != http.StatusOK || code == codeMissingCapability || code == mcpmessage.CodeHeaderMismatch): // 200 is all the stdio bridge, or a stream already begun, can send
+		res.status = errorStatus(code)
 	}
 	res.failed = failure()
 	return res, err
 }
 
-// refusal reads w, an answer whose status is not 200, as a 2026-07-28 upstream's JSON-RPC error for
-// byward's request, and reports whether it is one. MCP 2026-07-28 sends an error with 400, among them
-// -32020, -32021 and -32602 for a malformed _meta, and -32601 with 404. Not -32022: it refuses the
-// version byward chose for this request, which the client can do nothing about.
-func refusal(w *capture) (response, bool) {
-	if w.status != http.StatusBadRequest && w.status != http.StatusNotFound {
-		return response{}, false
+// errorStatus is the HTTP status MCP 2026-07-28 gives a JSON-RPC error of code: with it, the error is
+// the upstream's answer. 0 for any other code: passed on with 400, one could make a client take the
+// gateway for a 2025-11-25 server (2026-07-28 versioning).
+func errorStatus(code int) int {
+	switch code {
+	case mcpmessage.CodeHeaderMismatch, codeMissingCapability, mcpmessage.CodeInvalidParams:
+		return http.StatusBadRequest
+	case mcpmessage.CodeMethodNotFound:
+		return http.StatusNotFound
 	}
-	res, err := readAnswer(w.header.Get("Content-Type"), &w.body, subID, nil)
-	code := errorCode(res.Error)
-	if err != nil || res.Error == nil || code == codeUnsupportedVersion || w.status == http.StatusNotFound && code != mcpmessage.CodeMethodNotFound {
-		return response{}, false
-	}
-	res.status = w.status
-	return res, true
+	return 0
 }
 
 // request is method with params as a Version sub-request for req's caller. name, for a routed call,

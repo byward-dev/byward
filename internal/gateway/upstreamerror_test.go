@@ -37,11 +37,11 @@ var calls = []struct {
 
 // #1366: MCP 2026-07-28 gives some JSON-RPC errors an HTTP status: 400 for -32020, -32021 and -32602,
 // 404 for -32601. Such an answer is the upstream's own, so a 2026-07-28 client gets it whole, with that
-// status, and nothing calls the upstream unavailable. -32021 gets its 400 even when it came with 200, as
-// from a stdio upstream.
+// status, and nothing calls the upstream unavailable. -32020 and -32021 get their 400 even when they came
+// with 200, as from a stdio upstream.
 func TestAnUpstreamsErrorWithItsHTTPStatusReachesTheClient(t *testing.T) {
 	for _, c := range calls {
-		for _, e := range []struct{ sent, code, want int }{{400, -32020, 400}, {400, -32021, 400}, {200, -32021, 400}, {400, -32602, 400}, {404, -32601, 404}, {200, -32603, 200}} {
+		for _, e := range []struct{ sent, code, want int }{{400, -32020, 400}, {400, -32021, 400}, {200, -32021, 400}, {200, -32020, 400}, {400, -32602, 400}, {404, -32601, 404}, {200, -32603, 200}} {
 			t.Run(fmt.Sprintf("%s %d %d", c.k.Noun, e.sent, e.code), func(t *testing.T) {
 				g, ev := newGateway(t, time.Now)
 				setUpstreams(g, Upstream{Name: "a", Handler: answering(c.k.call, e.sent, fmt.Sprintf(upstreamError, e.code), false)})
@@ -57,9 +57,33 @@ func TestAnUpstreamsErrorWithItsHTTPStatusReachesTheClient(t *testing.T) {
 	}
 }
 
+// #1366: an answer byward made of an upstream's refusal, such as a 403 relayed with its JSON-RPC body
+// and 200, is not the upstream's own: it keeps its status and its reason, whatever its code.
+func TestAnErrorBywardAnswersWithKeepsItsStatus(t *testing.T) {
+	for _, code := range []int{-32020, -32021, -32022} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			g, ev := newGateway(t, time.Now)
+			setUpstreams(g, Upstream{Name: "a", Handler: answering("tools/call", http.StatusOK, fmt.Sprintf(upstreamError, code), true)})
+			status, out := post(g, "tools/call", `"name":"a_x"`, time.Time{})
+			if got, _ := out["error"].(map[string]any); status != http.StatusOK || got["code"] != float64(code) {
+				t.Errorf("%d %v, want 200 and the error %d", status, out, code)
+			}
+			if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + answer.FailedRefused}) {
+				t.Errorf("Failed was told %q, want %s once", failed, answer.FailedRefused)
+			}
+			lg, _ := legacyGateway(t, legacyRing(t), time.Now)
+			setUpstreams(lg, Upstream{Name: "a", Handler: answering("tools/call", http.StatusOK, fmt.Sprintf(upstreamError, code), true)})
+			w := legacyPost(lg, "tid:oid", initialized(t, lg, "tid:oid"), `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"a_x"}}`)
+			if got, _ := decoded(t, w)["error"].(map[string]any); w.Code != http.StatusOK || got["code"] != float64(code) {
+				t.Errorf("a 2025-11-25 client got %d %s, want 200 and the error %d", w.Code, w.Body, code)
+			}
+		})
+	}
+}
+
 // #1366: any other HTTP error stays an outage: one whose body is no JSON-RPC error for byward's
-// request, one with a status MCP gives no such error, one byward wrote in the upstream's place, and
-// -32022, which is about the version byward chose for its own request, not one the client can change.
+// request, one with a status MCP does not give that error, one byward wrote in the upstream's place,
+// and -32022 with any status, which is about the version byward chose for its own request, not one the client can change.
 func TestAnyOtherHTTPErrorIsTheUpstreamBeingUnavailable(t *testing.T) {
 	invalid := fmt.Sprintf(upstreamError, -32602)
 	for _, c := range []struct {
@@ -73,6 +97,12 @@ func TestAnyOtherHTTPErrorIsTheUpstreamBeingUnavailable(t *testing.T) {
 		{"a JSON object that is no JSON-RPC answer", 400, `{"error":"bad"}`, false, FailedUnavailable},
 		{"an error without the request's id", 400, strings.Replace(invalid, `"id":1`, `"id":null`, 1), false, FailedUnavailable},
 		{"a result", 400, `{"jsonrpc":"2.0","id":1,"result":{}}`, false, FailedUnavailable},
+		{"a code MCP gives no status", 400, fmt.Sprintf(upstreamError, -32000), false, FailedUnavailable},
+		{"-32601 with 400", 400, fmt.Sprintf(upstreamError, -32601), false, FailedUnavailable},
+		{"a null error", 400, `{"jsonrpc":"2.0","id":1,"error":null}`, false, FailedUnavailable},
+		{"an error that is no object", 400, `{"jsonrpc":"2.0","id":1,"error":"no"}`, false, FailedUnavailable},
+		{"an error without a code", 400, `{"jsonrpc":"2.0","id":1,"error":{"message":"no"}}`, false, FailedUnavailable},
+		{"unsupported version with 200", 200, fmt.Sprintf(upstreamError, -32022), false, FailedUnavailable},
 		{"another code with 404", 404, invalid, false, FailedUnavailable},
 		{"401", 401, invalid, false, FailedUnavailable},
 		{"500", 500, invalid, false, FailedUnavailable},
@@ -102,7 +132,7 @@ func TestAListsErrorWithItsHTTPStatusIsTheUpstreamsAnswer(t *testing.T) {
 		for _, e := range []struct {
 			status, code int
 			omitted      []string
-		}{{200, -32601, nil}, {404, -32601, nil}, {400, -32602, []string{"a: " + OmittedError}}, {400, -32022, []string{"a: " + OmittedUnavailable}}} {
+		}{{200, -32601, nil}, {404, -32601, nil}, {400, -32602, []string{"a: " + OmittedError}}, {400, -32022, []string{"a: " + OmittedUnavailable}}, {200, -32022, []string{"a: " + OmittedUnavailable}}, {400, -32000, []string{"a: " + OmittedUnavailable}}} {
 			t.Run(fmt.Sprintf("%s %d %d", c.k.Noun, e.status, e.code), func(t *testing.T) {
 				g, ev := newGateway(t, time.Now)
 				setUpstreams(g, Upstream{Name: "a", Handler: answering(c.k.list, e.status, fmt.Sprintf(upstreamError, e.code), false)})
@@ -121,35 +151,52 @@ func TestAListsErrorWithItsHTTPStatusIsTheUpstreamsAnswer(t *testing.T) {
 }
 
 // #1366: a 2025-11-25 client gets HTTP 200 with every such error, since 404 would end its session. An
-// error it can do nothing about says so as a tool result, which reaches the model: -32021, input it
-// cannot give, and -32020, headers the gateway takes from a 2026-07-28 client only.
+// error it can do nothing about says so in words, as a tool result, which reaches the model, or an
+// error for a prompt or resource: -32021, input it cannot give, and a tool's -32020, headers the
+// gateway takes from a 2026-07-28 client only. The words carry nothing of 2026-07-28 (#1359).
 func TestALegacyClientIsToldWhatAnUpstreamsErrorMeans(t *testing.T) {
+	const headers = "The tool needs request headers this client cannot send through the gateway"
 	for _, c := range []struct {
+		k            *Kind
+		params       string
 		status, code int
 		told         string // "" for the upstream's own error
 	}{
-		{200, -32021, "The tool asked for input this client cannot give through the gateway"},
-		{400, -32021, "The tool asked for input this client cannot give through the gateway"},
-		{400, -32020, "The tool needs request headers this client cannot send through the gateway"},
-		{400, -32602, ""},
-		{404, -32601, ""},
+		{Tools, `"name":"a_x"`, 400, -32021, "The tool asked for input this client cannot give through the gateway"},
+		{Tools, `"name":"a_x"`, 200, -32021, "The tool asked for input this client cannot give through the gateway"},
+		{Prompts, `"name":"a_x"`, 400, -32021, "The prompt asked for input this client cannot give through the gateway"},
+		{Resources, `"uri":"a+file:///x"`, 400, -32021, "The resource asked for input this client cannot give through the gateway"},
+		{Tools, `"name":"a_x"`, 400, -32020, headers},
+		{Tools, `"name":"a_x"`, 200, -32020, headers},
+		{Prompts, `"name":"a_x"`, 400, -32020, ""},
+		{Resources, `"uri":"a+file:///x"`, 400, -32020, ""},
+		{Tools, `"name":"a_x"`, 400, -32602, ""},
+		{Tools, `"name":"a_x"`, 404, -32601, ""},
 	} {
-		t.Run(fmt.Sprint(c.status, c.code), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s %d %d", c.k.Noun, c.status, c.code), func(t *testing.T) {
 			g, _ := legacyGateway(t, legacyRing(t), time.Now)
-			setUpstreams(g, Upstream{Name: "a", Handler: answering("tools/call", c.status, fmt.Sprintf(upstreamError, c.code), false)})
+			setUpstreams(g, Upstream{Name: "a", Handler: answering(c.k.call, c.status, fmt.Sprintf(upstreamError, c.code), false)})
 			sid := initialized(t, g, "tid:oid")
-			w := legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"a_x"}}`)
+			w := legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":4,"method":"`+c.k.call+`","params":{`+c.params+`}}`)
 			out := decoded(t, w)
-			res, _ := out["result"].(map[string]any)
-			e, _ := out["error"].(map[string]any)
 			if w.Code != http.StatusOK || out["id"] != float64(4) {
 				t.Errorf("%d %v, want 200 for request 4", w.Code, out)
 			}
-			if c.told == "" && e["code"] != float64(c.code) {
-				t.Errorf("answer %v, want the upstream's error %d", out, c.code)
-			}
-			if c.told != "" && (e != nil || res["isError"] != true || !strings.Contains(fmt.Sprint(res["content"]), c.told)) {
-				t.Errorf("answer %v, want a tool result with isError saying %q", out, c.told)
+			res, _ := out["result"].(map[string]any)
+			e, _ := out["error"].(map[string]any)
+			switch {
+			case c.told == "":
+				if e["code"] != float64(c.code) || e["message"] != "no" {
+					t.Errorf("answer %v, want the upstream's error %d", out, c.code)
+				}
+			case c.k == Tools:
+				if e != nil || res["isError"] != true || res["resultType"] != nil || !strings.Contains(fmt.Sprint(res["content"]), c.told) {
+					t.Errorf("answer %v, want a tool result with isError, no resultType, saying %q", out, c.told)
+				}
+			default:
+				if msg, _ := e["message"].(string); e["code"] != float64(-32603) || !strings.Contains(msg, c.told) {
+					t.Errorf("answer %v, want -32603 saying %q", out, c.told)
+				}
 			}
 		})
 	}
