@@ -20,8 +20,8 @@ const maxListenBytes = 1 << 20
 // listen starts s's GET listener, for caller, unless one runs, the upstream offers no GET stream, is
 // stdio, or Close began (ADR-0036 §3 as amended: the core holds one GET listener per legacy upstream session,
 // to hear its list_changed, §10). end and forget stop it; it stops by itself once s is idle or the
-// upstream ended s. Once its caller's token is refused it only waits for s to be idle (awaitIdle), and
-// the session's next request starts it again. A stdio upstream (no URL) gets none: its GET would lease the process as a stream,
+// upstream ended s. Once its caller's token is refused it only waits for s to be idle (awaitIdle); it goes on
+// once that token is not refused after all, or with the session's next request. A stdio upstream (no URL) gets none: its GET would lease the process as a stream,
 // which the process caps could not evict while the session lasts (§14), so its list changes reach
 // clients when their lists expire.
 //
@@ -48,8 +48,8 @@ func (st *upstreamState) listen(s *legacySession, key, caller string) {
 	})
 }
 
-// listener is a running GET listener of a session. waits is set once it asks for no more GETs and only waits for
-// the session to be idle (awaitIdle), under st.mu.
+// listener is a running GET listener of a session. waits is set, under st.mu, while it asks for no GET and only waits
+// for the session to be idle (awaitIdle).
 type listener struct {
 	stop  context.CancelFunc
 	waits bool
@@ -66,7 +66,7 @@ func (st *upstreamState) unlisten(s *legacySession, l *listener) {
 }
 
 // listening runs s's GET listener until ctx or s ends; once its caller's token is refused it only waits for s to be
-// idle, or for a request with another (awaitIdle). Each GET runs until
+// idle, for a request with another, or for that one to stand after all (awaitIdle). Each GET runs until
 // listenable's next check, then another at once; a GET that fails or ends before it, another after a
 // backoff from RetryFirst, doubling up to RetryMax while GETs fail in a row (backoff). A GET that
 // held for RetryMax was no failure in a row; one another replica holds is asked again after

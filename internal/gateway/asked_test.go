@@ -101,10 +101,7 @@ func TestAnElicitationReachesTheClientsStreamAndItsAnswerTheUpstreamAtAnyReplica
 // A client's answer to an upstream's elicitation carries the query and address of the request that brought it, which can
 // be another client's of the same user than the one whose request opened the session (#1321).
 func TestAnElicitationsAnswerCarriesItsOwnClientsQueryAndAddress(t *testing.T) {
-	from := func(query, remote string) func(*http.Request) {
-		return func(r *http.Request) { r.URL.RawQuery, r.RemoteAddr = query, remote }
-	}
-	opener, answerer := from("a=1", "192.0.2.1:1000"), from("b=2#c", "192.0.2.2:2000")
+	opener, answerer := sentFrom("a=1", "192.0.2.1:1000"), sentFrom("b=2#c", "192.0.2.2:2000")
 	for _, c := range []struct {
 		client string
 		ask    func(t *testing.T, l http.Handler) // has the upstream ask in opener's call, and answerer answer

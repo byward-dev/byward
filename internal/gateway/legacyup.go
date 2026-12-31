@@ -70,7 +70,7 @@ type upstreamState struct {
 	maxSessions     int
 	now             func() time.Time
 	// Of the sessions' GET listeners (listener.go): what they hear goes to heard; they back off from
-	// retryFirst up to retryMax, end with lifetime, and ask for no more GETs once their caller's token is refused; contended is
+	// retryFirst up to retryMax, end with lifetime, and ask for no GET while their caller's token is refused; contended is
 	// told each GET the upstream refused because another replica holds it.
 	heard                func(caller string, k *Kind)
 	contended            func(upstream string)
@@ -728,7 +728,7 @@ type exchange struct {
 	id      string                                  // the call's request ID in s
 	method  string                                  // the call's method
 	caller  string                                  // its caller (callerOf), whose parked calls are capped (Parks.PerCaller)
-	r       *http.Request                           // the request bound to it now, for the record of a request of the upstream's refused
+	r       *http.Request                           // the request bound to it now: its client's answer carries its query and address, and a request of the upstream's refused is recorded with it
 	relay   func(upstream string, msg []byte) error // passes an elicitation on to the client, in a sealed session (req.relay); nil in one of the replica's own
 	parked  bool                                    // it waits for its client's answer, parked or passed on, counted in st.parked; under st.mu
 	ctx     context.Context                         // the call's: it ends with the request bound to it (unbind), or when the call ends
@@ -951,7 +951,8 @@ const (
 // postAck sends one message of the adapter's own in s that the upstream acknowledges (a notification,
 // or an answer to its request): an answer other than HTTP 202 or 200 is an error, and so is one byward wrote itself
 // (errProxyAnswered), such as the relay's 202 for a notification the upstream refused or never got (#1321).
-// client is the request that brought the client's answer it sends (sentFor); nil for a message of byward's own.
+// client is the request that brought the client's answer it sends (sentFor), or, for an answer another replica
+// relayed without it (relay.go), the last one bound to the call here; nil for a message of byward's own.
 func (st *upstreamState) postAck(c conn, ctx context.Context, s *legacySession, client *http.Request, body []byte) error {
 	w, err := st.post(c, ctx, s, client, body)
 	if err == nil && w.status != http.StatusAccepted && w.status != http.StatusOK {
