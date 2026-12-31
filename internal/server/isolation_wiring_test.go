@@ -19,17 +19,22 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
-// withABI makes the running host a Linux one whose Landlock probe answers abi, for the test. The
-// stdio settings walk swaps hostIsolation the same way (stdio_test.go).
-func withABI(t *testing.T, abi func() (int, error)) {
+// editHost changes the running host, as the isolation plan sees it, for the test.
+func editHost(t *testing.T, edit func(*isolationHost)) {
 	t.Helper()
 	real := hostIsolation
 	hostIsolation = func() isolationHost {
 		h := real()
-		h.abi, h.filter, h.goos = abi, func() error { return nil }, "linux"
+		edit(&h)
 		return h
 	}
 	t.Cleanup(func() { hostIsolation = real })
+}
+
+// withABI makes the running host a Linux one whose Landlock probe answers abi, for the test.
+func withABI(t *testing.T, abi func() (int, error)) {
+	t.Helper()
+	editHost(t, func(h *isolationHost) { h.abi, h.filter, h.goos = abi, func() error { return nil }, "linux" })
 }
 
 // isolationWiringConfigs are a stdio upstream with authentication and one without: startup, check

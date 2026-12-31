@@ -1,6 +1,23 @@
 package fspath
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
+
+// A relative path is joined to the working directory, and a .. after a link stays for the kernel.
+func TestAbsoluteKeepsDotDot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{"/a/link/../b": "/a/link/../b", "link/../b": wd + "/link/../b"} {
+		if got, err := Absolute(p); err != nil || got != want {
+			t.Errorf("Absolute(%q) = %q, %v, want %q", p, got, err, want)
+		}
+	}
+}
 
 func TestWithinIsTheDirectoryItselfOrAPathInsideIt(t *testing.T) {
 	cases := []struct {

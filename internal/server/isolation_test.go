@@ -195,10 +195,7 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	linkedModels, linkedData, outside := linkTo(t, models), linkTo(t, data), filepath.Join(data, "outside")
-	if err := os.Symlink(t.TempDir(), outside); err != nil {
-		t.Fatal(err)
-	}
+	linkedModels, linkedData, outside := linkTo(t, models), linkTo(t, data), link(t, t.TempDir(), filepath.Join(data, "outside"))
 	cases := []struct {
 		name  string
 		paths []config.IsolationPath
@@ -214,6 +211,12 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 		{"read-write inside read-only", []config.IsolationPath{{Path: data}, {Path: cache, Write: true}}, ""},
 		{"read-write beside read-write", []config.IsolationPath{{Path: models, Write: true}, {Path: cache, Write: true}}, ""},
 	}
+	how := func(want string) string {
+		if strings.Contains(want, "reached through a symbolic link") {
+			return "point the link elsewhere, which the next start's rule would follow"
+		}
+		return "replace it with a symbolic link, which the next process's rule would follow"
+	}
 	for _, mode := range []string{"auto", "on"} {
 		for _, c := range cases {
 			cfg := isolationCfg(t, mode)
@@ -223,7 +226,7 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 			case c.want == "" && err != nil:
 				t.Errorf("%s, %s: %v, want it planned", mode, c.name, err)
 			case c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: ") || !strings.Contains(err.Error(), c.want) ||
-				!strings.HasSuffix(err.Error(), "an upstream process could replace it with a symbolic link, which the next process's rule would follow: remove one of them")):
+				!strings.HasSuffix(err.Error(), "an upstream process could "+how(c.want)+": remove one of them")):
 				t.Errorf("%s, %s: %v, want a refusal containing %q", mode, c.name, err, c.want)
 			}
 		}
@@ -603,11 +606,7 @@ func listenUnix(t *testing.T, p string) string {
 // linkTo is a new symbolic link to p.
 func linkTo(t *testing.T, p string) string {
 	t.Helper()
-	l := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(p, l); err != nil {
-		t.Fatal(err)
-	}
-	return l
+	return link(t, p, filepath.Join(t.TempDir(), "link"))
 }
 
 // fileIn writes x, readable by its owner only, to the file name in dir and returns its path.

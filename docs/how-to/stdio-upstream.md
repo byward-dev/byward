@@ -369,8 +369,8 @@ executable or ends in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc
 directory, which the process inherits (`node server.js`), or the value of a `--flag=value`
 argument, absolute or relative (`--script=/srv/shared/x.js`, `--require=./hook.js`); a command
 given as a relative path (`./server`) is read from the working directory too. A command whose path
-has a `..` after a link is checked both as written and with the `..` removed, and refused if either
-is inside a `:rw` path: write the command's real path instead, as `realpath` prints it. The refusal
+has a `..` after a link is checked and run as the system reads it: the `..` steps up from where the
+link leads. The refusal
 names an argument by its position, the first after the program being argument 1, and the setting that
 gives the command, never by its text, which can be a token. Any other file is data
 and is allowed, such as `--db-path /srv/shared/app.db` for a server that writes its database, and
@@ -399,8 +399,9 @@ client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace e
   these paths. A Kubernetes Secret volume holds its files as links inside the volume, so it counts as
   the volume.
 - A `:rw` path is also refused when it holds one of those links, or a file every process may read but
-  none may change: byward's own program, its TLS certificate, an upstream's client certificate or CA
-  file, and what `SSL_CERT_FILE` and `SSL_CERT_DIR` name.
+  none may change: byward's own program, its TLS certificate, an upstream's CA file, and what
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` name, the files a certificate directory links to included. An
+  upstream's client certificate is a secret file, as it holds the private key.
 - Paths are compared by name and by identity on disk, so another spelling or a second mount of the
   same directory is recognised. byward doesn't recognise a mount of a directory *above* its own: with
   the host's `/srv` mounted at `/data` and `/srv/keys` at `/keys`, it can't tell that `/data` holds

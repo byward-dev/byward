@@ -18,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/fspath"
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/registration"
+	"github.com/byward-dev/byward/internal/secretfile"
 	"github.com/byward-dev/byward/internal/store/sqlite"
 	"github.com/byward-dev/byward/internal/tracing"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
@@ -275,17 +276,18 @@ func nestedUnderReadWrite(given []config.IsolationPath, rules []isolation.Rule, 
 			}
 			entries, _ := reachedEntries(given[i].Path)
 			where := "is inside " + given[j].Path + ", which is read-write"
+			how := "replace it with a symbolic link, which the next process's rule would follow"
 			switch {
 			case r.Path == w.Path:
 				where = "is also listed read-write, as " + given[j].Path
 			case inside(w.Path, r.Path):
 			case slices.ContainsFunc(entries, func(e string) bool { return inside(w.Path, e) }):
 				where = "is reached through a symbolic link inside " + given[j].Path + ", which is read-write"
+				how = "point the link elsewhere, which the next start's rule would follow"
 			default:
 				continue
 			}
-			return fmt.Errorf("%s: %s %s: an upstream process could replace it with a symbolic link, which the next process's rule would follow: remove one of them",
-				pathsName, given[i].Path, where)
+			return fmt.Errorf("%s: %s %s: an upstream process could %s: remove one of them", pathsName, given[i].Path, where, how)
 		}
 	}
 	return nil
@@ -380,8 +382,7 @@ func refuseRewritable(u *config.Upstream, commandName string, h isolationHost, w
 	if err != nil {
 		return nil // the manager refuses the command itself, naming its settings
 	}
-	wd, _ := os.Getwd()
-	for _, cp := range append(paths, relativePaths(u.Command, wd)...) {
+	for _, cp := range append(paths, relativePaths(u.Command)...) {
 		if resolved, err := h.resolve(cp.Path); err == nil {
 			if err := rewritable(cp, commandName, resolved, writable); err != nil {
 				return err
@@ -392,17 +393,16 @@ func refuseRewritable(u *config.Upstream, commandName string, h isolationHost, w
 }
 
 // relativePaths are the files argv's arguments name that CommandPaths leaves out, which the
-// process may run all the same, relative ones against wd, byward's working directory, which the
+// process may run all the same, relative ones against byward's working directory, which the
 // process inherits: a relative argument (node server.js); and the value of a --flag=value argument, split at the first =, absolute or relative
-// (--require=./hook.js). A relative one is joined to wd, not cleaned, so the walk takes its .. from
-// where a linked directory leads, as the kernel does. Without wd only absolute values are returned.
-func relativePaths(argv []string, wd string) []stdio.CommandPath {
+// (--require=./hook.js). A relative one is not cleaned (fspath.Absolute), so the walk takes its .. from
+// where a linked directory leads, as the kernel does. Without a working directory only absolute
+// values are returned.
+func relativePaths(argv []string) []stdio.CommandPath {
 	var out []stdio.CommandPath
 	join := func(p string, arg int) {
-		if filepath.IsAbs(p) {
-			out = append(out, stdio.CommandPath{Path: p, Arg: arg})
-		} else if wd != "" {
-			out = append(out, stdio.CommandPath{Path: wd + string(filepath.Separator) + p, Arg: arg}) // not cleaned
+		if a, err := fspath.Absolute(p); err == nil {
+			out = append(out, stdio.CommandPath{Path: a, Arg: arg})
 		}
 	}
 	for i, a := range argv {
@@ -547,12 +547,12 @@ const tempDirWhat = "byward's temporary directory, TMPDIR"
 
 // ownPaths are byward's own paths that no upstream process may reach (decision 5), resolved.
 func ownPaths(cfg *config.Config, h isolationHost) ([]ownPath, error) {
-	named := []ownPath{
-		{what: "the sealing keys, " + cfg.Values.NameAsGiven("keys-dir"), path: cfg.KeysDir},
-		{what: "the identity assertion keys, " + cfg.Values.NameAsGiven("assertion-keys-dir"), path: cfg.AssertionKeysDir},
+	keys := ownPath{what: "the sealing keys, " + cfg.Values.NameAsGiven("keys-dir"), path: cfg.KeysDir}
+	assertionKeys := ownPath{what: "the identity assertion keys, " + cfg.Values.NameAsGiven("assertion-keys-dir"), path: cfg.AssertionKeysDir}
+	store := ownPath{what: "the store, " + cfg.Values.NameAsGiven("store-dir"), path: cfg.StoreDir}
+	named := []ownPath{keys, assertionKeys, store,
 		{what: "the TLS key, " + cfg.Values.NameAsGiven("tls-key-file"), path: cfg.TLSKeyFile},
 		{what: "the federated token, " + cfg.Values.NameAsGiven("entra-federated-token-file"), path: cfg.EntraFederatedTokenFile},
-		{what: "the store, " + cfg.Values.NameAsGiven("store-dir"), path: cfg.StoreDir},
 		{what: "the store's counter, " + cfg.Values.NameAsGiven("store-counter-file"), path: cfg.StoreCounterFile},
 		{what: "the static clients, " + cfg.Values.NameAsGiven("static-clients-file"), path: cfg.StaticClientsFile},
 		{what: "the resources file, " + cfg.Values.NameAsGiven("resources-file"), path: cfg.ResourcesFile},
@@ -573,9 +573,9 @@ func ownPaths(cfg *config.Config, h isolationHost) ([]ownPath, error) {
 			named = append(named, ownPath{what: "static client " + f.Client + "'s client_secret_file, " + cfg.Values.NameAsGiven("static-clients-file"), path: f.Path, hidden: true})
 		}
 	}
-	named = append(named, linkedFiles(named[0], keyFiles(cfg.KeysDir))...)
-	named = append(named, linkedFiles(named[1], keyFiles(cfg.AssertionKeysDir))...)
-	named = append(named, linkedFiles(named[4], sqlite.Files(cfg.StoreDir))...)
+	named = append(named, linkedFiles(keys, secretfile.KeyFiles)...)
+	named = append(named, linkedFiles(assertionKeys, secretfile.KeyFiles)...)
+	named = append(named, linkedFiles(store, func(string) ([]string, error) { return sqlite.FileNames(), nil })...)
 	var out []ownPath
 	for _, o := range append(named, readableFiles(cfg, h)...) {
 		if o.path != "" {
@@ -586,7 +586,8 @@ func ownPaths(cfg *config.Config, h isolationHost) ([]ownPath, error) {
 }
 
 // readableFiles are byward's own files that are no secret, so a process may read them, as it does
-// under /usr and /etc, but that byward trusts, so none may change them (#1315).
+// under /usr and /etc, but that byward trusts, so none may change them (#1315). An upstream's client
+// certificate is not among them: its file holds the private key too, and is a secret file.
 func readableFiles(cfg *config.Config, h isolationHost) []ownPath {
 	out := []ownPath{
 		{what: "byward's own program", path: h.program},
@@ -594,15 +595,15 @@ func readableFiles(cfg *config.Config, h isolationHost) []ownPath {
 	}
 	for _, u := range cfg.Upstreams() {
 		v := cfg.ValuesOfUpstream(u)
-		out = append(out, ownPath{what: "the upstream's client certificate, " + v.NameAsGiven("upstream-tls-client-cert"), path: u.TLSClientCertFile},
-			ownPath{what: "the upstream's CA certificates, " + v.NameAsGiven("upstream-tls-ca-file"), path: u.TLSCAFile})
+		out = append(out, ownPath{what: "the upstream's CA certificates, " + v.NameAsGiven("upstream-tls-ca-file"), path: u.TLSCAFile})
 	}
 	// The roots Go trusts for the IdP and every upstream without its own (docs/how-to/private-ca.md).
 	file, _ := h.lookup("SSL_CERT_FILE")
 	dirs, _ := h.lookup("SSL_CERT_DIR")
 	out = append(out, ownPath{what: "the trusted CA certificates, SSL_CERT_FILE", path: file, hidden: true})
-	for _, d := range strings.Split(dirs, ":") { // as crypto/x509 splits it
-		out = append(out, ownPath{what: "the trusted CA certificates, SSL_CERT_DIR", path: d, hidden: true})
+	for _, d := range filepath.SplitList(dirs) {
+		dir := ownPath{what: "the trusted CA certificates, SSL_CERT_DIR", path: d, hidden: true}
+		out = append(append(out, dir), linkedFiles(dir, doctor.CertDirEntries)...)
 	}
 	for i := range out {
 		out[i].readable = true
@@ -610,44 +611,46 @@ func readableFiles(cfg *config.Config, h isolationHost) []ownPath {
 	return out
 }
 
-// keyFiles are the entries of a key directory that its loaders (token.LoadKeyRing,
-// assertion.LoadKeys) read as keys: neither hidden nor a directory. One that cannot be read has none
-// here; the loader refuses the start.
-func keyFiles(dir string) []string {
-	if dir == "" {
-		return nil
-	}
-	entries, _ := os.ReadDir(dir)
-	var out []string
-	for _, e := range entries {
-		p := filepath.Join(dir, e.Name())
-		if fi, err := os.Stat(p); !strings.HasPrefix(e.Name(), ".") && err == nil && !fi.IsDir() {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// linkedFiles are those of files, each in the own directory dir, that a symbolic link puts outside it
-// (#1315): a rule for the target's directory would open them, though none holds dir.
-func linkedFiles(dir ownPath, files []string) []ownPath {
+// linkedFiles are the files of the own directory dir, named by list, that a symbolic link puts outside
+// it (#1315): a rule for the target's directory would open them, though none holds dir. A directory
+// that cannot be listed has none here; what reads it refuses the start.
+func linkedFiles(dir ownPath, list func(string) ([]string, error)) []ownPath {
 	if dir.path == "" {
 		return nil
 	}
+	names, _ := list(dir.path)
 	_, root := reachedEntries(absolute(dir.path))
 	var out []ownPath
-	for _, f := range files {
-		if _, end := reachedEntries(absolute(f)); !inside(root, end) {
-			out = append(out, ownPath{what: dir.what, path: f})
+	for _, name := range names {
+		f := dir
+		f.path = filepath.Join(dir.path, name) // as what reads the directory joins it
+		if _, end := reachedEntries(absolute(f.path)); !inside(root, end) {
+			out = append(out, f)
 		}
 	}
 	return out
 }
 
 // reached is o resolved, and with it each symbolic link byward follows to it: a process that can
-// write to a link's directory could point the link elsewhere (#1315).
+// write to a link's directory could point the link elsewhere (#1315). A path with a .. is resolved both
+// as the kernel takes it and cleaned, as filepath.Join and filepath.Abs leave it where byward joins a
+// file or a session directory to it: after a link, the two can lead to different places.
 func reached(o ownPath) []ownPath {
-	entries, end := reachedEntries(absolute(o.path))
+	asGiven := absolute(o.path)
+	out := reachedFrom(o, asGiven)
+	if cleaned := filepath.Clean(asGiven); cleaned != asGiven {
+		for _, c := range reachedFrom(o, cleaned) {
+			if !slices.ContainsFunc(out, func(p ownPath) bool { return p.path == c.path }) {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+// reachedFrom is o at the absolute path p, resolved, then each symbolic link on the way.
+func reachedFrom(o ownPath, p string) []ownPath {
+	entries, end := reachedEntries(p)
 	own := ownPath{what: o.what, path: end, hidden: o.hidden, readable: o.readable}
 	var links []ownPath
 	for _, e := range entries {
@@ -659,23 +662,22 @@ func reached(o ownPath) []ownPath {
 	return append([]ownPath{own}, links...)
 }
 
-// absolute is p against the working directory when it is relative, such as a relative TMPDIR. It is
-// not cleaned: the kernel takes a .. from where a link before it leads.
+// absolute is fspath.Absolute, or p itself without a working directory.
 func absolute(p string) string {
-	if wd, err := os.Getwd(); err == nil && !filepath.IsAbs(p) {
-		return wd + string(filepath.Separator) + p
+	if a, err := fspath.Absolute(p); err == nil {
+		return a
 	}
 	return p
 }
 
-// overlapping is the first of own that p contains or sits inside; of the readable ones, the first
-// that p, when it is read-write, contains.
+// overlapping is the first of own that p contains or sits inside; the readable ones count only when p
+// is read-write.
 func overlapping(p string, write bool, own []ownPath) (ownPath, bool) {
 	for _, o := range own {
 		if o.readable && !write {
 			continue
 		}
-		if inside(p, o.path) || !o.readable && inside(o.path, p) {
+		if inside(p, o.path) || inside(o.path, p) {
 			return o, true
 		}
 	}

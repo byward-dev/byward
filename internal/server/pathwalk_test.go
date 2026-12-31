@@ -45,6 +45,7 @@ func pathSetting(t *testing.T, name string) (*config.Config, string) {
 		"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE": {"x", httpsServed},
 		"BYWARD_UPSTREAM_TLS_CA_FILE":          {"x", httpsServed},
 		"BYWARD_TLS_KEY_FILE":                  {"x", func() []string { return append(servedEnv(t), tlsPair...) }},
+		"BYWARD_TLS_CERT_FILE":                 {"x", func() []string { return append(servedEnv(t), tlsPair...) }},
 		"BYWARD_ENTRA_CLIENT_SECRET_FILE":      {"x", func() []string { return servedEnv(t) }},
 		"BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE": {"x", func() []string { return servedEnv(t, "BYWARD_ENTRA_CLIENT_SECRET_FILE") }},
 		"BYWARD_ENTRA_FEDERATED_TOKEN_FILE":    {"x", func() []string { return servedEnv(t, "BYWARD_ENTRA_CLIENT_SECRET_FILE") }},
@@ -93,9 +94,7 @@ func walkVariables(t *testing.T, names []string, exempt map[string]string, check
 // (ADR-0003, decision 5), or is exempt with its reason (#825).
 func TestEveryPathSettingIsOneOfBywardsOwnPathsUnlessExempt(t *testing.T) {
 	exempt := map[string]string{
-		"BYWARD_TLS_CERT_FILE":        "the certificate is public: every client is sent it",
-		"BYWARD_UPSTREAM_TLS_CA_FILE": "the CA bundle is public: the upstream's own certificate chains to it",
-		"BYWARD_DATA_DIR":             "byward uses it only as the default parent of the keys, the assertion keys, the static clients and the store, which are walked themselves",
+		"BYWARD_DATA_DIR": "byward uses it only as the default parent of the keys, the assertion keys, the static clients and the store, which are walked themselves",
 	}
 	walkVariables(t, config.PathVariables(), exempt, func(t *testing.T, name string) {
 		cfg, p := pathSetting(t, name)

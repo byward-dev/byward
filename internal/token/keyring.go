@@ -113,24 +113,17 @@ func LoadKeyRing(dir string, check func(path string) error) (*KeyRing, error) {
 	if worldWritable(di) && !readOnlyFS(dir) {
 		return nil, errors.New("token: key directory is world-writable; anyone could add a key")
 	}
-	entries, err := os.ReadDir(dir)
+	names, err := secretfile.KeyFiles(dir)
 	if err != nil {
 		return nil, fmt.Errorf("token: key directory: %w", logging.FileError(err))
 	}
 	r := &KeyRing{byID: map[string]*key{}}
 	var ids []string
-	for _, e := range entries {
-		name := e.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
+	for _, name := range names {
 		path := filepath.Join(dir, name)
 		fi, err := os.Stat(path) // follows symlinks
 		if err != nil {
 			return nil, fmt.Errorf("token: key file %q: %w", name, logging.FileError(err))
-		}
-		if fi.IsDir() {
-			continue
 		}
 		if worldWritable(fi) {
 			return nil, fmt.Errorf("token: key file %q is world-writable", name)

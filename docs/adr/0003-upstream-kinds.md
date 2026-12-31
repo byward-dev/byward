@@ -233,15 +233,6 @@ in the issue's Evidence section.
        exporter that reads it;
      - the temporary directory that holds every `{session_dir}`.
 
-     _Amended 2026-12-31 (#1315):_ each of these paths counts where its symbolic links lead, and so
-     does each key file and store file inside its directory. Paths are compared by name and by
-     identity on disk. Two kinds of path a process may read but not change, so only a `:rw` extra
-     path that holds one is refused: each link byward follows to one of its own paths, and the files
-     byward trusts (its program, its TLS certificate, an upstream's client certificate and CA file,
-     `SSL_CERT_FILE` and `SSL_CERT_DIR`). Startup makes the check before it opens the store, which
-     replaces a counter file that is a link. A command path runs as written, not cleaned, so the
-     checked program is the one that runs.
-
      The trace exporter's CA certificates are not secret and are not checked. Neither are its client certificates
      (`OTEL_EXPORTER_OTLP_[TRACES_]CLIENT_CERTIFICATE`), which the server they authenticate to is
      sent. 2026-12-05 (#846): the static clients' secret files and the trace exporter's client
@@ -251,6 +242,17 @@ in the issue's Evidence section.
      service file) are not among them: the PostgreSQL store is refused beside a stdio upstream
      ([ADR-0007](0007-state-and-storage.md) §4), so the driver never runs where isolation does. Startup
      still refuses one with any permission for its group or others.
+
+     _Amended 2026-12-31 (#1315):_ each of these paths counts where its symbolic links lead, and so
+     does each key file and store file inside its directory. Paths are compared by name and by
+     identity on disk. A path with a `..` is checked both as the kernel takes it and cleaned, since
+     byward cleans some of its own when it joins a name to them. Two kinds of path a process may
+     read but not change, so only a `:rw` extra path that holds one is refused: each link byward
+     follows to one of its own paths, and the files byward trusts (its program, its TLS certificate,
+     an upstream's CA file, and what `SSL_CERT_FILE` and `SSL_CERT_DIR` name, links in that
+     directory included). Startup makes the check before it opens the store, which replaces a
+     counter file that is a link. A command path runs as written, not cleaned, so the checked
+     program is the one that runs.
    - **An extra path that overlaps one of them is refused in every mode**, naming the setting and
      the entry (Q4). The operator chose that path, and dropping it fixes the overlap.
    - **A default path that contains one of them** depends on the mode. Examples: a secret under
