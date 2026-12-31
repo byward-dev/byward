@@ -90,6 +90,9 @@ func TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy(t *te
 			if !strings.Contains(body, tc.told) {
 				t.Errorf("the client got %s, want %q in it", body, tc.told)
 			}
+			if tc.reason != "upstream_exited" && !strings.Contains(body, `"resultType":"complete"`) { // that one is a JSON-RPC error, no result (#1359)
+				t.Errorf("the client got %s, want a complete result", body)
+			}
 			if r["outcome"] != audit.Failure || r["reason"] != tc.reason || r["status"] != float64(http.StatusOK) || r["upstream"] != "b" || r["mcp_tool"] != tool {
 				t.Errorf("record %v; want a failure, %s, status 200, upstream b, mcp_tool %s", r, tc.reason, tool)
 			}
@@ -251,6 +254,9 @@ func TestAGatewayCallWithNoDownstreamTokenIsAuditedAsRefusedOne(t *testing.T) {
 	e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.ConsentRequired))
 	w := e.modern(access, "tools/call", "b_y")
 	recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+	if !strings.Contains(w.Body.String(), `"resultType":"complete"`) {
+		t.Errorf("the client got %s, want a complete result (#1359)", w.Body)
+	}
 	if r := recs[len(recs)-1]; w.Code != http.StatusOK || r["outcome"] != audit.Failure || r["reason"] != "downstream_token_refused" || r["upstream"] != "b" || r["mcp_tool"] != "y" {
 		t.Errorf("answered %d, record %v; want 200 and a failure, downstream_token_refused, upstream b, mcp_tool y", w.Code, r)
 	}

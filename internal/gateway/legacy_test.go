@@ -122,13 +122,14 @@ func TestALegacyClientInitializesListsAndCallsThroughModernUpstreams(t *testing.
 		t.Errorf("tools/list: %v, want [a_x b_y]", names)
 	}
 	b.setDown(true)
-	down := decoded(t, legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"b_y"}}`))["result"].(map[string]any)
+	down := decoded(t, legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"b_y"}}`))
 	b.setDown(false)
-	if down["isError"] != true {
-		t.Errorf("a call to an upstream that is down: %v, want byward's own tool error", down)
+	proxyAnswer, _ := down["result"].(map[string]any)
+	if proxyAnswer["isError"] != true {
+		t.Errorf("a call to an upstream that is down: %v, want a proxy answer with isError", down)
 	}
 	for _, k := range []string{"resultType", "ttlMs", "cacheScope"} {
-		for what, r := range map[string]map[string]any{"tools/list": res, "byward's own tool error": down} {
+		for what, r := range map[string]map[string]any{"tools/list": res, "the proxy answer": proxyAnswer} {
 			if _, ok := r[k]; ok {
 				t.Errorf("%s result has %s, a 2026-07-28 key", what, k)
 			}
