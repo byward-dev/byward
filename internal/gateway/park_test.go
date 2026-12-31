@@ -228,6 +228,20 @@ func refusedState(out map[string]any) string {
 	return reason
 }
 
+// The hints of a requestState's error: a refused one's, and that of an answer whose call may have run.
+const (
+	hintCallAgain  = "call the tool again without requestState"
+	hintMayHaveRun = "the call may have run, or may still be running: check before calling the tool again"
+)
+
+// stateHint is the hint of the requestState's error out, "" for another answer.
+func stateHint(out map[string]any) string {
+	e, _ := out["error"].(map[string]any)
+	data, _ := e["data"].(map[string]any)
+	hint, _ := data["hint"].(string)
+	return hint
+}
+
 // A requestState of byward's resumes only the call it names, for the caller it was given to: another
 // caller's, another tool's or another method's, a tampered one, or one a gateway without parks gets,
 // is -32602 with its reason over HTTP 200, and no upstream is asked anything. StateRefused is told

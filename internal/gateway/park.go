@@ -376,8 +376,14 @@ func (g *Gateway) refuseState(w http.ResponseWriter, req request, k *Kind, reaso
 
 // stateRefusal is refuseState's answer to the request id.
 func stateRefusal(id json.RawMessage, reason string) []byte {
+	return stateError(id, reason, "call the tool again without requestState")
+}
+
+// stateError is the error a requestState with no result gets, for the request id, with its reason and
+// what its client can do.
+func stateError(id json.RawMessage, reason, hint string) []byte {
 	return answer.ErrorWithData(id, mcpmessage.CodeInvalidParams, "Invalid or expired requestState",
-		map[string]any{"reason": reason, "hint": "call the tool again without requestState"})
+		map[string]any{"reason": reason, "hint": hint})
 }
 
 // closeParks ends every parked call, at shutdown: each is cancelled at its upstream, the others too
