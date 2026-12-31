@@ -228,7 +228,7 @@ func refusedState(out map[string]any) string {
 	return reason
 }
 
-// The hints of a requestState's error: its call reached no upstream, or may have.
+// The hints of a requestState's error: a refused one's, and that of an answer whose call may have run.
 const (
 	hintCallAgain  = "call the tool again without requestState"
 	hintMayHaveRun = "the call may have run, or may still be running: check before calling the tool again"

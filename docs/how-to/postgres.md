@@ -131,8 +131,8 @@ replica it reached.
 - **A replica that stops after it took the answer** (a crash, or a kill)
   never sends the outcome. The client waits until those 10 minutes after the round are over, then
   gets `-32602`, reason `expired`, with a hint that the call may have run: check before calling the
-  tool again, as the upstream may already have acted on the answer. A stream cut in the middle of a
-  direct resource's call has the same effect.
+  tool again, as the upstream may already have acted on the answer. After a stream cut in the middle of
+  a direct resource's call, the upstream may likewise have acted.
 - **The relay's rows live at most 20 minutes** after their call parked (its round, then 10 minutes
   more): one row per answer given at another replica or round spent, holding the sealed answer (at
   most 8 MiB) and then its outcome (at most 16 MiB). Past that none is returned, and the store's

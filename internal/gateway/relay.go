@@ -102,8 +102,8 @@ func (g *Gateway) open(raw []byte) ([]byte, error) {
 }
 
 // errUnpicked: the replica holding the call did not take its answer within PickupWait, and the answer
-// was taken back, so it reached no upstream. errNoOutcome: that replica took the answer, and no
-// outcome came before the rows expired or the request ended.
+// was taken back, so it reached no upstream. errNoOutcome: that replica took the answer, or still may,
+// and no outcome came before the rows expired or the request ended.
 var (
 	errUnpicked  = errors.New("the answer was not picked up")
 	errNoOutcome = errors.New("no outcome came")
@@ -113,10 +113,11 @@ var (
 // relay, waits for that replica's outcome, and answers req with it. A round already spent or expired
 // gets -32602 expired; so does one whose replica does not take the answer within PickupWait, one
 // whose call was gone there (resumeRelayed's own refusal), and one whose outcome does not come
-// before relayUntil (P5-10: that replica died after it took it). The first three reached no
-// upstream, and StateRefused is told; an answer that replica took may have reached its upstream, so
-// its routing stands (#1184) and its hint is not to call again at once (#1370). One whose answer the store did not take, or whose outcome does not
-// open here or is no answer, is answered unavailable.
+// before relayUntil (P5-10: that replica died after it took it) or before the request ends, as at a
+// shutdown. The first three put no answer to an upstream, and StateRefused is told; the last may have
+// reached its upstream, or still may, so its routing stands (#1184) and its hint is not to call again
+// at once (#1370). One whose answer the store did not take, or whose outcome does not open here or is
+// no answer, is answered unavailable.
 func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c stateClaims, rule string, result json.RawMessage) {
 	ctx := req.r.Context()
 	if g.c.Routed != nil { // refuseState drops the routing again
@@ -137,7 +138,7 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 	case errors.Is(err, errUnpicked):
 		g.refuseState(w, req, k, StateExpired)
 		return
-	case errors.Is(err, errNoOutcome): // taken, so it may have reached its upstream: not a refused state
+	case errors.Is(err, errNoOutcome): // it may have reached its upstream: not a refused state
 		writeJSON(w, http.StatusOK, stateError(req.id, StateExpired, "the call may have run, or may still be running: check before calling the tool again"))
 		return
 	case err != nil:

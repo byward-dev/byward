@@ -215,12 +215,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
-- **A client is no longer told to call a tool again while its first call may still run** ([#1370](https://github.com/byward-dev/byward/issues/1370)).
+- **A client whose replica stops, or gets no result in time, is no longer told to call the tool again** ([#1370](https://github.com/byward-dev/byward/issues/1370)).
   With several replicas, a user's answer can go through one replica to a call held at another. When the first
   replica stops, or no result comes in time, the client got "call the tool again without requestState", and
   a client that did so could run the tool twice. The hint is now "the call may have run, or may still be
   running: check before calling the tool again". The code (`-32602`) and the reason (`expired`) are unchanged.
-  The first call still isn't cancelled.
+  When the first replica stops, the call at the other one still isn't cancelled.
 - **A bug that panics while a gateway resource works in the background no longer ends the whole process** ([#1286](https://github.com/byward-dev/byward/pull/1286), [#1221](https://github.com/byward-dev/byward/issues/1221)).
   A gateway resource lists its upstreams, reads their answers, listens for their changes and retries them on
   goroutines of their own, where a panic ended byward: every user's sessions and calls, and its stdio
