@@ -96,9 +96,9 @@ func operatorLoad(args, environ []string, stderr io.Writer) (*config.Config, boo
 	return cfg, true
 }
 
-// noGrantMatched is revoke-user's warning when it deleted no grant (#1320): the revocation is stored, but
+// noGrantDeleted is revoke-user's warning when it deleted no grant (#1320): the revocation is stored, but
 // for a mistyped key it cuts nobody off. It names who has none all the same.
-const noGrantMatched = "no grant matched this key; if it is mistyped, the user still has access: compare it with user_key in a token_issued audit record (app_token_accepted for an app-only caller), not in grant_revoked, which this command wrote with the key you gave. An app-only caller, or a user whose sign-ins have all ended, has no grant"
+const noGrantDeleted = "no grant was deleted for this key; if it is mistyped, the user still has access: compare it with user_key in a token_issued audit record (app_token_accepted for an app-only caller), not in grant_revoked, which this command wrote with the key you gave. An app-only caller, or a user whose sign-ins have all ended, has no grant, and one made after this host's clock is kept"
 
 // revokeUser is revoke-user (ADR-0006 §9).
 func revokeUser(ctx context.Context, args, environ []string, stdout, stderr io.Writer) int {
@@ -153,7 +153,7 @@ func revokeUser(ctx context.Context, args, environ []string, stdout, stderr io.W
 		if logging.LooksSecret(user) {
 			_, _ = fmt.Fprintln(stdout, "if you pasted a token, it revoked nothing: no user has that key")
 		}
-		_, _ = fmt.Fprintln(stderr, "byward: revoke-user: warning: "+noGrantMatched)
+		_, _ = fmt.Fprintln(stderr, "byward: revoke-user: warning: "+noGrantDeleted)
 	}
 	return exitOK
 }

@@ -66,7 +66,7 @@ byward revoke-user <user key>
 
 A key that starts with `-` goes as `--key=<user key>`.
 
-It prints how many grants it deleted. After `no grant matched this key`, compare the key with `user_key` in one of the
+It prints how many grants it deleted. After `no grant was deleted for this key`, compare the key with `user_key` in one of the
 user's `token_issued` records: for a mistyped one, the user still has access. Don't compare it with a
 `grant_revoked` record: the command writes one with the key you gave. It also prints the store it acted on: check that it is the proxy's. A mistyped setting that points at no
 store is refused with exit code 2, and nothing is created.

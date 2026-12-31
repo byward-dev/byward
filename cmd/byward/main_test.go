@@ -524,7 +524,7 @@ func TestRevokeUserSaysNothingOfAPastedTokenWhenItsKeyHasAGrant(t *testing.T) {
 // revocation is stored and cuts nobody off (#1320). It exits 0 all the same: an app-only caller never has a grant.
 func TestRevokeUserSaysHowManyGrantsItDeletedAndWarnsOfNone(t *testing.T) {
 	const user, other = "00000000-0000-0000-0000-00000000000a:11111111-1111-1111-1111-11111111111a", "00000000-0000-0000-0000-00000000000a:11111111-1111-1111-1111-11111111111b"
-	const warning = "byward: revoke-user: warning: no grant matched this key; if it is mistyped, the user still has access: compare it with user_key in a token_issued audit record (app_token_accepted for an app-only caller), not in grant_revoked, which this command wrote with the key you gave. An app-only caller, or a user whose sign-ins have all ended, has no grant\n"
+	const warning = "byward: revoke-user: warning: no grant was deleted for this key; if it is mistyped, the user still has access: compare it with user_key in a token_issued audit record (app_token_accepted for an app-only caller), not in grant_revoked, which this command wrote with the key you gave. An app-only caller, or a user whose sign-ins have all ended, has no grant, and one made after this host's clock is kept\n"
 	for _, tc := range []struct {
 		grants int
 		said   string
@@ -929,6 +929,9 @@ func TestRevokeUserNamesACredentialShapedKeyOnlyByItsLength(t *testing.T) {
 			}
 			if code != exitOK || stdout != want {
 				t.Fatalf("code %d, stdout %q, stderr %q; want exit 0 and %q", code, stdout, stderr, want)
+			}
+			if !strings.Contains(stderr, "byward: revoke-user: warning: no grant was deleted") {
+				t.Errorf("stderr %q, want the warning that no grant was deleted", stderr)
 			}
 			if tc.hidden != "" && strings.Contains(stdout+stderr, strings.TrimSpace(tc.key)) {
 				t.Errorf("the key is shown: stdout %q, stderr %q", stdout, stderr)
