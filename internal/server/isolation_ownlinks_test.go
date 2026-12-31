@@ -175,7 +175,7 @@ func TestASecretVolumeUnderADefaultPathIsReportedOnce(t *testing.T) {
 }
 
 // A Kubernetes Secret or ConfigMap volume holds each key as a link to ..data/<key>, and ..data is a
-// link to a directory beside it. Mounted outside /etc, /opt and /usr, as the Helm chart mounts them,
+// link to a directory beside it. Mounted outside /etc, /opt and /usr, as the Helm chart mounts secrets,
 // byward's files start under on with no finding, beside a :rw data volume.
 func TestKubernetesSecretVolumesStartUnderOnWithNoFinding(t *testing.T) {
 	volume := func(keys ...string) string { return secretVolume(t, keys...) }
@@ -260,7 +260,7 @@ func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
 		if err := planned(cfg, h, d, false); err != nil {
 			t.Errorf("%s, read-only: %v, want it planned", c.name, err)
 		}
-		want := d + " overlaps " + strings.ReplaceAll(c.want, "%d", d) + ", which an upstream process must not reach: remove it"
+		want := d + " overlaps " + strings.ReplaceAll(c.want, "%d", d) + ", which an upstream process must not change: remove it, or list it without :rw"
 		if err := planned(cfg, h, d, true); err == nil || !strings.HasSuffix(err.Error(), want) || strings.Contains(err.Error(), "S3CRET") {
 			t.Errorf("%s, read-write: %v,\nwant it to end %s", c.name, err, want)
 		}

@@ -348,7 +348,8 @@ stays the only place that is one process's own.
 upstream or inside one, under `auto` and `on`, such as `/srv/data:rw,/srv/data/models`: a process could replace `/srv/data/models` with
 a symbolic link, and the next process would be allowed whatever it points to. The `:rw` path already
 allows reading everything inside it, so drop the inner entry; to keep the inner directory read-only,
-list it beside the writable one instead, for example `/srv/models,/srv/data:rw`. Each extra path,
+list it beside the writable one instead, for example `/srv/models,/srv/data:rw`. An extra path reached
+through a link inside a `:rw` path is refused too: a process could point the link elsewhere. Each extra path,
 and each directory `auto` adds for the command, is opened without following symbolic links: a
 process start whose path has become a link fails, naming the path. Startup does not compare the
 paths of different upstreams, so don't list one upstream's path, or a directory its command names,
@@ -413,7 +414,7 @@ client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace e
     the host's `/srv` mounted at `/data` and `/srv/keys` at `/keys`, byward can't tell that `/data`
     holds the keys.
 
-Keep byward's own files out of `/etc`, `/opt` and
+Keep byward's keys, store, secret files and temporary directory out of `/etc`, `/opt` and
 `/usr` too: a file there is readable by every process. Under `auto` byward then isolates anyway and
 names the file at every start and in `doctor`; under `on` it refuses to start. Mount secrets under a
 path such as `/run/secrets/byward/` ([Deploy](deploy.md)).

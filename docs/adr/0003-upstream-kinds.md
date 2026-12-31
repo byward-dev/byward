@@ -246,7 +246,8 @@ in the issue's Evidence section.
      _Amended 2026-12-31 (#1315):_ each of these paths counts where its symbolic links lead, and so
      does each key file and store file inside its directory. Paths are compared by name and by
      identity on disk, going up from each path. That misses byward's own files mounted a second time
-     below an allowed path, and an allowed path that mounts a directory above them (#1381). A path with a `..` is checked both as the kernel takes it and cleaned, since
+     below an allowed path, and an allowed path that mounts a directory above them which byward sees
+     only through a narrower mount (#1381). A path with a `..` is checked both as the kernel takes it and cleaned, since
      byward cleans some of its own when it joins a name to them. Two kinds of path a process may
      read but not change, so only a `:rw` extra path that holds one is refused: each link byward
      follows to one of its own paths, and the files byward trusts (its program, its TLS certificate,

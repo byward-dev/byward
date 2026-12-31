@@ -31,7 +31,7 @@ type isolationHost struct {
 	resolve func(string) (string, error) // filepath.EvalSymlinks
 	tempDir string                       // the parent of every session directory
 	program string                       // byward's own executable
-	lookup  func(string) (string, bool)  // byward's environment, for the command's PATH and the OTLP client key
+	lookup  func(string) (string, bool)  // byward's environment, for the command's PATH, the OTLP client key and SSL_CERT_FILE and SSL_CERT_DIR
 	goos    string
 }
 
@@ -111,6 +111,7 @@ func landlockCause(goos string, err error) string {
 // its path belongs would be: messages name it by what it is only (security invariant 2, #461).
 // readable marks one a process may read but not change: byward's program, a certificate, or a
 // symbolic link byward reaches another own path through, which a process could point elsewhere (#1315).
+// A file that another own path, its directory, already stands for is marked so too (linkedFiles).
 type ownPath struct {
 	what, path       string
 	hidden, readable bool
@@ -184,8 +185,11 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %s cannot be allowed: %w", pathsName, p.Path, unwrapPath(err))
 		}
-		if o, ok := overlapping(r, p.Write, own); ok {
+		if o, ok := overlapping(r, false, own); ok {
 			return nil, nil, fmt.Errorf("%s: %s overlaps %s, which an upstream process must not reach: remove it", pathsName, p.Path, o.named())
+		}
+		if o, ok := overlapping(r, p.Write, own); ok {
+			return nil, nil, fmt.Errorf("%s: %s overlaps %s, which an upstream process must not change: remove it, or list it without :rw", pathsName, p.Path, o.named())
 		}
 		access := isolation.ReadExecUnix
 		if p.Write {
@@ -615,7 +619,7 @@ func readableFiles(cfg *config.Config, h isolationHost) []ownPath {
 // lead (#1315): a rule for a place outside dir would open the file there, or let a process point a link
 // there elsewhere, though the rule doesn't hold dir. A file that ends up inside dir is readable here:
 // dir stands for the file, so only the links on the way to it count. A directory that cannot be listed
-// has none here; what reads it refuses the start.
+// has none here: byward refuses to start without its keys or store, and Go passes over SSL_CERT_DIR.
 func linkedFiles(dir ownPath, list func(string) ([]string, error)) []ownPath {
 	if dir.path == "" {
 		return nil
@@ -688,8 +692,8 @@ func overlapping(p string, write bool, own []ownPath) (ownPath, bool) {
 
 // inside reports whether the resolved path p is dir or inside it, by name or by identity on disk: two
 // spellings on a file system that ignores case, and two mounts of one directory, are one (#1315). It
-// cannot see p mounted a second time below dir, nor dir as a mount of a directory above p: nothing on
-// p's own way up is dir then (#1381).
+// cannot see p mounted a second time below dir, nor dir as a mount of a directory above p when p itself is
+// a narrower mount: nothing on p's own way up is dir then (#1381).
 func inside(dir, p string) bool {
 	if fspath.Within(dir, p) {
 		return true
