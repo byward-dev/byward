@@ -627,7 +627,11 @@ func TestACallWhoseRoundTheStoreFailsToSpendIsUnavailableAndStaysParked(t *testi
 			relay.spend = func(store.Relay, context.Context, store.RelayRound, time.Time, time.Time) error {
 				return errors.New("the store is down")
 			}
-			unavailableIn(t, pk, served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), ev)
+			out := served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`))
+			unavailableIn(t, pk, out, ev)
+			if b, _ := json.Marshal(out); !strings.Contains(string(b), "the call may have run") { // the same answer may wait in the store, relayed
+				t.Errorf("answered %s, want that the call may have run", b)
+			}
 			if refused := ev.takeStateRefused(); len(refused) != 0 || len(l.Answered()) != 0 {
 				t.Errorf("told StateRefused %q, and the upstream got %d answers; want neither", refused, len(l.Answered()))
 			}

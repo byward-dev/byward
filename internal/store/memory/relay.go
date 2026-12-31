@@ -209,7 +209,7 @@ func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, waiter stri
 }
 
 // Wakeups implements store.Relay: put answers and outcomes, and give-ups, signal at once, in process.
-func (s *Store) Wakeups(ctx context.Context, replica string) <-chan struct{} {
+func (s *Store) Wakeups(ctx context.Context, id string) <-chan struct{} {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -217,25 +217,25 @@ func (s *Store) Wakeups(ctx context.Context, replica string) <-chan struct{} {
 		close(ch)
 		return ch
 	}
-	if s.wakers[replica] == nil {
-		s.wakers[replica] = map[chan struct{}]struct{}{}
+	if s.wakers[id] == nil {
+		s.wakers[id] = map[chan struct{}]struct{}{}
 	}
-	s.wakers[replica][ch] = struct{}{}
+	s.wakers[id][ch] = struct{}{}
 	context.AfterFunc(ctx, func() { // under s.mu, so no signal is sent on it once closed
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		delete(s.wakers[replica], ch)
-		if len(s.wakers[replica]) == 0 {
-			delete(s.wakers, replica)
+		delete(s.wakers[id], ch)
+		if len(s.wakers[id]) == 0 {
+			delete(s.wakers, id)
 		}
 		close(ch)
 	})
 	return ch
 }
 
-// wakeLocked signals replica's channels, each at most once pending.
-func (s *Store) wakeLocked(replica string) {
-	for ch := range s.wakers[replica] {
+// wakeLocked signals the channels of id, a replica or a waiting request, each at most once pending.
+func (s *Store) wakeLocked(id string) {
+	for ch := range s.wakers[id] {
 		select {
 		case ch <- struct{}{}:
 		default: // one is pending already

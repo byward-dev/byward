@@ -350,7 +350,7 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   whose reason is `not_declared`, and the call goes on without the user's input. A call the upstream
   fails with `-32042` instead reaches the client as that error. A 2025-11-25 client that declared
   `url` gets the question in a sealed session.
-- **A call can outlive its client when a replica is killed.** With several replicas, a client's answer can
+- **A call can outlive its client when a replica is killed or the store is down.** With several replicas, a client's answer can
   go through one replica to a call held at another. When the first is killed, not shut down, while it
   waits, or can't reach the store as its client leaves, the call isn't cancelled: it runs until it ends, for at most 20 minutes after it parked, or 10
   minutes after the upstream's next question

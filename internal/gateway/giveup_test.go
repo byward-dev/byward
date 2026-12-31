@@ -252,6 +252,45 @@ func TestAnAnswerTakenBackByAStoreThatFailedToSaySoIsFoundAtTheNextPoll(t *testi
 	})
 }
 
+// A take-back that failed without being done, of an answer the holding replica had taken, ends nothing:
+// the call may run, so its client is never told to call again.
+func TestATakeBackThatFailedOfATakenAnswerNeverSaysToCallAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var backs atomic.Int32
+		relay := &steered{Relay: memory.New()}
+		relay.back = func(r store.Relay, ctx context.Context, round store.RelayRound, waiter string, now time.Time) (bool, error) {
+			if backs.Add(1) == 1 {
+				return false, errors.New("the store is down")
+			}
+			return r.TakeBack(ctx, round, waiter, now)
+		}
+		g, at := replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}, relay, realTime)
+		defer closeSoon(g, at)
+		ctx, end := context.WithCancel(context.Background())
+		defer end()
+		out := answeredAt(at, ctx, park(t, g, "tid:oid"))
+		time.Sleep(PickupWait + 3*time.Second) // two polls after the take-back that failed
+		if n := backs.Load(); n < 2 {
+			t.Fatalf("%d take-backs, want the one that failed and another", n)
+		}
+		end()
+		wantHint(t, "an answer taken, whose take-back failed", answerOf(t, out), wantMayHaveRun)
+	})
+}
+
+// With a store that wakes, an answer reaches the replica holding its call, and the result the request
+// waiting for it, without a poll.
+func TestARelayedCallNeedsNoPollWhenTheStoreWakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, at := replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create"}, memory.New(), realTime, func(c *Config) { c.RelayPoll = time.Hour })
+		defer closeSoon(g, at)
+		out := answeredAt(at, context.Background(), park(t, g, "tid:oid"))
+		if text := answerText(answerOf(t, out)); !strings.Contains(text, `"content":{"n":1}`) {
+			t.Errorf("answered %s, want the call's result", text)
+		}
+	})
+}
+
 // A call that asks its client again just as its round is given up is ended, not parked: nobody has the
 // new round's requestState.
 func TestACallThatParksAgainAsItsRoundIsGivenUpIsEnded(t *testing.T) {

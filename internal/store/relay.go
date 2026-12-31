@@ -9,7 +9,8 @@ import (
 // The bounds of what the relay holds (ADR-0036 §3 as amended). An answer is a client's request
 // body, which the proxy reads up to 8 MiB (server.MaxMCPBody); an outcome is an upstream's answer to
 // a call, which the gateway reads up to 16 MiB. A sealed row adds the box's overhead, under the
-// slack each bound leaves. An ID names a park or a replica: the gateway's are 22 and 26 characters.
+// slack each bound leaves. An ID names a park, a replica or a
+// waiting request: the gateway's are 22 characters.
 const (
 	MaxRelayAnswer  = 8<<20 + 4096
 	MaxRelayOutcome = 16<<20 + 4096
@@ -41,7 +42,7 @@ type RelayAnswer struct {
 	Expires time.Time
 }
 
-// CheckNew is PutAnswer's ErrInvalid rule: the round, both replicas, an answer within its bound and
+// CheckNew is PutAnswer's ErrInvalid rule: the round, its owner and waiter, an answer within its bound and
 // an expiry after now.
 func (a RelayAnswer) CheckNew(now time.Time) error {
 	if err := a.Check(); err != nil {

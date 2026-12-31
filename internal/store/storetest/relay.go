@@ -61,8 +61,8 @@ const parkTime = 10 * time.Minute
 // round is round n of park p.
 func round(p string, n int) store.RelayRound { return store.RelayRound{Park: p, Round: n} }
 
-// answer is an answer to round n of park p, held for replica r1 and waited for at r2, living
-// parkTime from t0.
+// answer is an answer to round n of park p, held for replica r1 and waited for by request r2,
+// living parkTime from t0.
 func answer(p string, n int, sealed string) store.RelayAnswer {
 	return store.RelayAnswer{RelayRound: round(p, n), Owner: "r1", Waiter: "r2", Sealed: []byte(sealed), Expires: t0.Add(parkTime)}
 }
@@ -337,25 +337,30 @@ func onlyTheWaiterWhoseAnswerARoundHoldsEndsItOrTakesItsOutcome(t *testing.T, s 
 	}
 }
 
-// An owner finds the rounds it asks about that were given up: not another owner's, another round of
-// the same park, one still taken or one expired. It may ask about none, and at most MaxGivenUp.
+// An owner finds the rounds it asks about that were given up or taken back: not another owner's, another
+// round of the same park, one still taken, one given up that it has yet to take, or one expired. It may ask about none, and at most MaxGivenUp.
 func anOwnerFindsItsOwnLiveRoundsGivenUp(t *testing.T, s RelayStore) {
 	theirs := answer("theirs", 1, "yes")
 	theirs.Owner = "r3"
 	for _, a := range []store.RelayAnswer{answer("up", 1, "yes"), answer("up", 2, "yes"), answer("up too", 1, "yes"), answer("unasked", 1, "yes"), answer("running", 1, "yes"), theirs} {
 		must(t, s.PutAnswer(ctx, a, t0))
 	}
+	must(t, s.PutAnswer(ctx, answer("back", 1, "yes"), t0))
+	if back, err := s.TakeBack(ctx, round("back", 1), "r2", t0); err != nil || !back {
+		t.Fatalf("TakeBack = %v, %v; want true", back, err)
+	}
 	takeAnswers(t, s, "r1", 10)
-	for _, r := range []store.RelayRound{round("up", 1), round("up too", 1), round("unasked", 1), round("theirs", 1)} {
+	must(t, s.PutAnswer(ctx, answer("untaken", 1, "yes"), t0))
+	for _, r := range []store.RelayRound{round("up", 1), round("up too", 1), round("unasked", 1), round("theirs", 1), round("untaken", 1)} {
 		if gaveUp, _ := giveUp(t, s, r); !gaveUp {
 			t.Fatalf("GiveUp(%+v) = false, want true", r)
 		}
 	}
-	asked := []store.RelayRound{round("up", 1), round("up", 2), round("up too", 1), round("running", 1), round("theirs", 1), round("never", 1)}
+	asked := []store.RelayRound{round("up", 1), round("up", 2), round("up too", 1), round("running", 1), round("theirs", 1), round("never", 1), round("back", 1), round("untaken", 1)}
 	got, err := s.GivenUp(ctx, "r1", asked, t0)
 	must(t, err)
 	slices.SortFunc(got, func(a, b store.RelayRound) int { return strings.Compare(a.Park, b.Park) })
-	if want := []store.RelayRound{round("up", 1), round("up too", 1)}; !slices.Equal(got, want) {
+	if want := []store.RelayRound{round("back", 1), round("up", 1), round("up too", 1)}; !slices.Equal(got, want) {
 		t.Errorf("GivenUp = %+v, want %+v", got, want)
 	}
 	if got, err := s.GivenUp(ctx, "r1", asked, t0.Add(parkTime)); err != nil || len(got) != 0 {
@@ -637,7 +642,7 @@ func rowsUpToTheirBoundComeBackByteForByteAndLargerOnesAreInvalid(t *testing.T, 
 }
 
 // Each method refuses a round, an answer or an outcome missing what the relay needs, and holds
-// nothing: a park, a round from 1, both replicas, an answer and an outcome, IDs within MaxRelayID
+// nothing: a park, a round from 1, an owner and a waiter, an answer and an outcome, IDs within MaxRelayID
 // without a NUL, and an expiry after now.
 func incompleteRoundsAndAnswersAreInvalid(t *testing.T, s RelayStore) {
 	long := string(bytes.Repeat([]byte("x"), store.MaxRelayID+1))
@@ -735,7 +740,7 @@ func Listening(t *testing.T, s store.Relay) {
 	t.Fatal("the store delivers no wakeups")
 }
 
-// An answer and a give-up wake the round's owner and an outcome its waiter, and no other replica. A burst of answers
+// An answer and a give-up wake the round's owner and an outcome its waiter, and no other. A burst of answers
 // leaves one signal pending, not one each. The channel closes when its context ends.
 func anAnswerOrOutcomeWakesItsReplicaOnlyAndABurstLeavesOneSignal(t *testing.T, s RelayStore) {
 	wctx, cancel := context.WithCancel(ctx)
