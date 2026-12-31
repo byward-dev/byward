@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
@@ -244,36 +245,40 @@ func onlyStdioL(c *Config) { onlyL(c); c.Upstreams[0].URL = "" }
 
 // A stdio upstream's era is each caller's own (#1323): a process serves one user, who may decide what it
 // answers. Whichever way the first caller's processes answer, another caller's are asked for
-// themselves and spoken to in their own era; each caller's verdict is kept for EraFor. An HTTP
+// themselves and spoken to in their own era, an app-only caller's with a user's subject too. An HTTP
 // upstream is one server, asked once for every caller.
 func TestAStdioUpstreamsEraIsEachCallersOwn(t *testing.T) {
+	type caller struct{ principal, subject string }
+	alice, bob, app := caller{resource.PrincipalUser, "tid:alice"}, caller{resource.PrincipalUser, "tid:bob"}, caller{resource.PrincipalClient, "tid:alice"}
+	each := map[caller]int{alice: 1, bob: 1, app: 1}
 	for _, tc := range []struct {
 		name      string
 		stdio     bool
-		legacy    string // the caller whose process speaks 2025-11-25; the other's speaks 2026-07-28
-		wantProbe map[string]int
+		legacy    caller // whose process speaks 2025-11-25; the others' speak 2026-07-28
+		wantProbe map[caller]int
 	}{
-		{"stdio, the first caller's process is 2025-11-25", true, "tid:alice", map[string]int{"tid:alice": 1, "tid:bob": 1}},
-		{"stdio, the first caller's process is 2026-07-28", true, "tid:bob", map[string]int{"tid:alice": 1, "tid:bob": 1}},
-		{"HTTP, one server", false, "", map[string]int{"tid:alice": 1}},
+		{"stdio, the first caller's process is 2025-11-25", true, alice, each},
+		{"stdio, the first caller's process is 2026-07-28", true, bob, each},
+		{"HTTP, one server", false, caller{}, map[caller]int{alice: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			old, up := &fakelegacy.Upstream{}, &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
 			var mu sync.Mutex
-			probes, inits := map[string]int{}, map[string]int{}
+			probes, inits := map[caller]int{}, map[caller]int{}
 			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				id, _ := resource.IdentityFrom(r.Context())
+				from := caller{id.PrincipalType, id.Subject}
 				body, _ := io.ReadAll(r.Body)
 				r.Body = io.NopCloser(bytes.NewReader(body))
 				mu.Lock()
 				if bytes.Contains(body, []byte(`"server/discover"`)) {
-					probes[id.Subject]++
+					probes[from]++
 				}
 				if bytes.Contains(body, []byte(`"initialize"`)) {
-					inits[id.Subject]++
+					inits[from]++
 				}
 				mu.Unlock()
-				if id.Subject == tc.legacy {
+				if from == tc.legacy {
 					old.ServeHTTP(w, r)
 					return
 				}
@@ -284,9 +289,9 @@ func TestAStdioUpstreamsEraIsEachCallersOwn(t *testing.T) {
 				edit = onlyStdioL
 			}
 			g := legacyUpGateway(t, fakeclock.New(time.Now()), h, edit)
-			for _, caller := range []string{"tid:alice", "tid:bob", "tid:alice", "tid:bob"} {
-				if _, out := postAs(g, resource.PrincipalUser, caller, "tools/call", `"name":"l_x"`, time.Time{}); strings.Contains(answerText(out), `"error"`) {
-					t.Errorf("%s's call: %s", caller, answerText(out))
+			for _, c := range []caller{alice, bob, app, alice, bob, app} {
+				if _, out := postAs(g, c.principal, c.subject, "tools/call", `"name":"l_x"`, time.Time{}); strings.Contains(answerText(out), `"error"`) {
+					t.Errorf("%v's call: %s", c, answerText(out))
 				}
 			}
 			mu.Lock()
@@ -294,13 +299,40 @@ func TestAStdioUpstreamsEraIsEachCallersOwn(t *testing.T) {
 			if !maps.Equal(probes, tc.wantProbe) {
 				t.Errorf("probes by caller %v, want %v", probes, tc.wantProbe)
 			}
-			for caller, n := range inits {
-				if caller != tc.legacy {
-					t.Errorf("%s's 2026-07-28 process was sent %d initializes, want none", caller, n)
+			for c, n := range inits {
+				if c != tc.legacy {
+					t.Errorf("%v's 2026-07-28 process was sent %d initializes, want none", c, n)
 				}
 			}
 		})
 	}
+}
+
+// A stdio upstream's 2025-11-25 verdict that a refused initialize contradicts is dropped for that caller
+// alone, at once the first time, then at most once per floor for each caller (#1323, #1205).
+func TestAStdioUpstreamsVerdictIsDroppedForItsCallerAlone(t *testing.T) {
+	l := &fakelegacy.Upstream{Init: func(w http.ResponseWriter, id json.RawMessage) {
+		rpcError(w, http.StatusOK, id, mcpmessage.CodeInvalidParams, "unsupported protocol version")
+	}}
+	clock := fakeclock.New(time.Now())
+	g := legacyUpGateway(t, clock, l, onlyStdioL)
+	list := func(caller string, want int) {
+		t.Helper()
+		postAs(g, resource.PrincipalUser, caller, "tools/list", "", time.Time{})
+		if _, _, probes := l.Record(); probes != want {
+			t.Errorf("after %s's list: %d probes, want %d", caller, probes, want)
+		}
+	}
+	list("alice", 1) // each caller's first refusal drops their verdict
+	list("bob", 2)
+	list("alice", 3) // so each probes again, and keeps that verdict for the floor
+	list("bob", 4)
+	list("alice", 4)
+	list("bob", 4)
+	clock.Advance(eraDropFloor)
+	list("alice", 4) // drops alice's again, not bob's
+	list("alice", 5)
+	list("bob", 5)
 }
 
 // The era of a caller who has stopped coming is dropped as a new caller's is asked, and not before
@@ -617,23 +649,29 @@ func TestAnUpstreamRefusingForAMomentIsListedAgainOnceItRecovers(t *testing.T) {
 }
 
 // Requests that find no verdict while a probe runs wait for it rather than each probing (#1205): n
-// lists at once make one probe, and each lists the upstream's tools from its verdict.
+// lists of two callers at once make one probe of an HTTP upstream and one for each caller of a stdio
+// one (#1323), and each lists the upstream's tools from its verdict.
 func TestConcurrentRequestsWithNoVerdictMakeOneProbe(t *testing.T) {
+	t.Run("HTTP", func(t *testing.T) { concurrentRequestsProbe(t, onlyL, 1) })
+	t.Run("stdio", func(t *testing.T) { concurrentRequestsProbe(t, onlyStdioL, 2) })
+}
+
+func concurrentRequestsProbe(t *testing.T, edit func(*Config), want int) {
 	synctest.Test(t, func(t *testing.T) { // Wait: every request blocked, on the probe or waiting for it
-		const n = 5
+		const n = 6
 		hold, entered := make(chan struct{}), make(chan string, n)
 		l := &fakelegacy.Upstream{Hold: hold, HoldOn: "server/discover", Entered: entered}
-		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, onlyL)
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, edit)
 		got := make(chan []string, n)
-		for range n {
+		for i := range n {
 			go func() {
-				_, out := post(g, "tools/list", "", time.Time{})
+				_, out := postAs(g, resource.PrincipalUser, []string{"alice", "bob"}[i%2], "tools/list", "", time.Time{})
 				got <- listed(t, Tools, out)
 			}()
 		}
 		synctest.Wait()
-		if len(entered) != 1 {
-			t.Errorf("%d probes sent while one was held, want 1", len(entered))
+		if len(entered) != want {
+			t.Errorf("%d probes sent while they were held, want %d", len(entered), want)
 		}
 		close(hold)
 		for range n {
@@ -641,8 +679,8 @@ func TestConcurrentRequestsWithNoVerdictMakeOneProbe(t *testing.T) {
 				t.Errorf("listed %v, want l_x", names)
 			}
 		}
-		if _, _, probes := l.Record(); probes != 1 {
-			t.Errorf("%d probes answered, want 1", probes)
+		if _, _, probes := l.Record(); probes != want {
+			t.Errorf("%d probes answered, want %d", probes, want)
 		}
 	})
 }

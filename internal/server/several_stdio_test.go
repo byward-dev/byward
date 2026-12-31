@@ -21,6 +21,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/landlockhost"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 // stdioSession is one MCP session of a stdio resource of severalOptions.stdio: its resource URL,
@@ -395,12 +396,12 @@ func TestStoppingTheProxyEndsEveryStdioResourcesProcesses(t *testing.T) {
 	}
 }
 
-// One user's stdio process decides the protocol version for that user alone (#1323), through the whole
+// One user's stdio process decides the era for that user alone (#1323), through the whole
 // server: the first user's process answers server/discover as a 2026-07-28 server, which this
 // 2025-11-25 one is not, and the second user is still served as 2025-11-25, at a direct resource (the
 // 400 a dual-era client falls back on) and at a gateway resource (which opens the session itself: the
 // server refuses its tools before initialize).
-func TestAUsersStdioProcessDecidesNoProtocolVersionForAnotherUser(t *testing.T) {
+func TestAUsersStdioProcessDecidesNoEraForAnotherUser(t *testing.T) {
 	bin, err := fakeStdio()
 	if err != nil {
 		t.Fatal(err)
@@ -424,6 +425,11 @@ func TestAUsersStdioProcessDecidesNoProtocolVersionForAnotherUser(t *testing.T) 
 			}
 			if w := list(firstAccess); w.Code != http.StatusOK {
 				t.Fatalf("the first user's list: %d %s, want 200 from the process that claims 2026-07-28", w.Code, w.Body)
+			}
+			for _, rec := range logsink.Records[struct{ Msg, Upstream, Reason string }](t, e.logs.String()) { // a gateway lists its tools either way
+				if rec.Upstream == "a" && rec.Reason == "not_modern" {
+					t.Fatal("the first user's process was not taken for a 2026-07-28 one: nothing for the second user to inherit")
+				}
 			}
 			w := list(second)
 			if !gateway {

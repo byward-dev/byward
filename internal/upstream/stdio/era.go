@@ -17,7 +17,9 @@ const (
 
 // eras is what the proxy has learned about the upstream's era, for each user from that user's own
 // processes. A process serves one user, who may decide what it answers, so its answer never decides
-// for another user (#1323).
+// for another user (#1323). The gateway keeps a second record of its own per caller (gateway.eraState,
+// eraOf): it also holds the probe that runs and when a verdict was last dropped, and keeps both eras
+// for its EraFor.
 type eras struct {
 	clock  Clock
 	mu     sync.Mutex

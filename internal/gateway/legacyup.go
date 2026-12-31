@@ -33,8 +33,8 @@ const (
 )
 
 // eraDropFloor is how long after one drop of a 2025-11-25 verdict (dropLegacyVerdict) no other
-// counts: an upstream that refuses every initialize is probed at most once per floor rather than at
-// every request (#1205). It is fixed, not a backoff:
+// counts: an upstream that refuses every initialize is probed at most once per floor (a stdio one
+// once for each caller, eraOf) rather than at every request (#1205). It is fixed, not a backoff:
 // unlike Config.RetryMax, which bounds the waits of failing retries (retry.go), it times no retry.
 const eraDropFloor = 30 * time.Second
 
@@ -96,7 +96,8 @@ type upstreamState struct {
 	keepAlive time.Duration
 }
 
-// eraState is what the gateway has learned of an upstream's era.
+// eraState is what the gateway has learned of an upstream's era. The stdio bridge keeps its own record
+// per user (stdio.eras).
 type eraState struct {
 	verdict   era
 	verdictAt time.Time
@@ -616,7 +617,8 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 // probe gets no verdict. A modern verdict another request stored meanwhile is kept.
 //
 // The refusal comes through the caller's own admission and token exchange, and a deploy can refuse
-// for a moment, while the verdict is every caller's (#1205). So the request whose initialize it
+// for a moment, while an HTTP upstream's verdict is every caller's (#1205; a stdio one's is req's
+// caller's own, eraOf). So the request whose initialize it
 // answered is sent as Version instead, within that request (errAnsweredAsVersion, conn.send), and
 // the verdict is dropped at once the first time, then at most once per eraDropFloor: an upstream
 // that refuses every initialize is so probed once per floor, and no caller fails a request because

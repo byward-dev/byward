@@ -331,11 +331,10 @@ func TestLegacyVerdictExpiresAndTheUpstreamIsProbedAgain(t *testing.T) {
 // era of its user's processes: answered as a modern server, modern; answered otherwise (the
 // official SDKs answer an unknown request with a JSON-RPC error) or not in time, not modern, that
 // process is stopped (not_modern) and its user gets the fallback 400 until the verdict expires. The
-// next user's process is probed on its own (#1323). A
-// probe that cannot be written to the process, or whose process exits before answering, says
+// next user's process is probed on its own (#1323). A probe that cannot be written to the process, or whose process exits before answering, says
 // nothing about the server (#568): the request is answered 502 and logged as a failure, no verdict
-// of either kind is cached and the probe stops nothing, so the next user's process is probed
-// afresh. Before #568 a failed probe of any kind cached the upstream as legacy.
+// of either kind is cached and the probe stops nothing, so the user's next request is answered the
+// same way. Before #568 a failed probe of any kind cached the upstream as legacy.
 // Lifecycle cells modern request, completes, upstream gone and timeout / awaiting headers (TestTheStdioBridgeLifecycleMatrix); kept for what it pins beyond them.
 func TestOnlyAProbeTheProcessAnswersOrLetsTimeOutDecidesItsUsersEra(t *testing.T) {
 	const requests = 2 // alice's: on a live process the second shares the first's probe (the write fails); else a verdict or a new process answers it
@@ -441,8 +440,8 @@ func closeStdin(t *testing.T, b *bridgeHarness) {
 }
 
 // A request that has ended, whose probe cannot be written, is answered by how it ended and logged as
-// no failure: the process's own failure is not why the request ended (#568). No verdict is cached,
-// so the next user's process is probed and served.
+// no failure: the process's own failure is not why the request ended (#568). No verdict is kept for its
+// user, so their next process is probed.
 func TestAnEndedRequestWhoseProbeCannotBeWrittenIsAnsweredByHowItEnded(t *testing.T) {
 	for _, e := range lifecycle.ContextEndings {
 		t.Run(e.Ending.String(), func(t *testing.T) {
@@ -453,11 +452,8 @@ func TestAnEndedRequestWhoseProbeCannotBeWrittenIsAnsweredByHowItEnded(t *testin
 			body := modernBody(`1`, "echo", "", "")
 			e.Answered(t, b.serve(ctx, http.MethodPost, "alice", "", body, modernHeaders(body)...))
 			b.noFailureLogged(t)
-			res := b.modern(t, "bob", body)
-			_, _ = io.Copy(io.Discard, res.Body)
-			_ = res.Body.Close()
-			if res.StatusCode != http.StatusOK {
-				t.Fatalf("bob, next: status %d, want 200", res.StatusCode)
+			if modern, known := b.bridge.eras.of(alice.user()); known {
+				t.Fatalf("a verdict was kept for alice, modern %v; want none", modern)
 			}
 		})
 	}
@@ -466,9 +462,9 @@ func TestAnEndedRequestWhoseProbeCannotBeWrittenIsAnsweredByHowItEnded(t *testin
 // A request that ends while its process's server/discover probe is out, by its MCP client going
 // away or by the proxy shutting down, decides nothing about the server by ending: the probe still
 // waits for its answer, bounded only by its own timeout, and that answer decides (#578). Had the
-// request's end ended the probe, it would have read as a probe not answered in time, cached the
-// user's processes as legacy and stopped the process as not_modern. The fake holds its
-// answer until the test has ended the request.
+// request's end ended the probe, it would have read as a probe not answered in time, kept the user
+// as legacy and stopped the process as not_modern. The fake holds its answer until the test has ended
+// the request.
 // Lifecycle cells modern request, client gone and shutdown / awaiting headers (TestTheStdioBridgeLifecycleMatrix); kept for what it pins beyond them.
 func TestARequestThatEndsDuringTheProbeDecidesNothing(t *testing.T) {
 	for _, e := range lifecycle.ContextEndings {
@@ -500,6 +496,9 @@ func TestARequestThatEndsDuringTheProbeDecidesNothing(t *testing.T) {
 			defer cancel()
 			if res := b.modernCtx(t, nextCtx, "alice", body); res.StatusCode != http.StatusOK {
 				t.Fatalf("alice's next request: status %d, want 200 from the modern verdict her process's probe found", res.StatusCode)
+			}
+			if modern, known := b.bridge.eras.of(alice.user()); !modern || !known { // her process kept its own; this is for her next one
+				t.Fatalf("alice's kept verdict: modern %v, known %v; want modern", modern, known)
 			}
 		})
 	}

@@ -46,7 +46,8 @@
 // and -invaliddiscover answer it with -32602;
 // flag -exitondiscover, given before -modern, makes serveModern exit with status 3 on reading it,
 // -otherera=<text>, before -modern too, makes the processes of a user whose subject contains text claim
-// the other era than the server's own (otherEra);
+// the other era than the server's own, and serveMCP refuse everyone else's tools requests before
+// initialize (otherEra);
 // and -holddiscover, also before -modern, answer it only on SIGUSR1 (writing "holding discover" to
 // stderr once it has read it); with -mcp -invaliddiscover, -holddiscover holds its -32602 the same way.
 //
@@ -452,8 +453,8 @@ var invalidDiscover bool
 // otherEra (flag -otherera=<text>, given before -modern) is whether this process serves a user whose
 // subject contains text: it then answers server/discover as the other era than its server's own,
 // serveMCP with a DiscoverResult and serveModern with method not found, as a process its user has
-// taken over could (#1323). With the flag (otherEraSet), whoever the user is, serveMCP refuses the
-// tools requests before initialize, as the Python SDK does.
+// taken over could (#1323). With the flag (otherEraSet), serveMCP refuses every other user's tools
+// requests before initialize, as the Python SDK does.
 var otherEra, otherEraSet bool
 
 // discoverResult is a 2026-07-28 server's answer to server/discover.
