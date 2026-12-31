@@ -188,7 +188,13 @@ The whole exit fits in 25 s (`ShutdownTimeout`; since v0.5.0): 23 s for the step
 flush traces. A stdio process still running at 23 s is killed with its process group. A second
 SIGINT or SIGTERM ends byward at once, its stdio processes killed first. (v0.4.1 and earlier give
 each step its own 25 s, one after another, and ignore a second signal; v0.4.1's measured exits took
-at most about 10 s.) A runtime that kills the process earlier can cut short:
+at most about 10 s.)
+
+When PostgreSQL has stopped answering without closing its connections, as in a network fault, closing the
+store can take until those 23 s are over, even on an idle replica. byward then logs `closing the store timed
+out` and exits; the exit code doesn't change.
+
+A runtime that kills the process earlier can cut short:
 - a sign-in callback still talking to the IdP (bounded at 20 s);
 - a token refresh still talking to the IdP (bounded at 20 s; from v0.10);
 - a token revocation still being written (5 s).

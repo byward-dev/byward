@@ -103,14 +103,22 @@ func (c *exitClock) stop() {
 // are ended, the upstream's processes stop while the public listener closes (no request needs them
 // any more), the internal listener goes last so probes and scrapes see the drain, and the store is
 // closed once both listeners are and every public handler has returned, or the deadline has passed, so
-// a callback, refresh or revocation finishing detached still has it.
+// a callback, refresh or revocation finishing detached still has it. A store that has not closed by the
+// deadline is left to the process's exit, which is no failure of Run's.
 func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 	exit := &exitClock{parent: ctx}
 	defer exit.stop()
 	if s.closeStore != nil { // deferred first, so it runs after the background work has stopped
 		defer func() {
-			if err := s.closeStore(); err != nil {
-				log.Warn("closing the store failed", "error", err)
+			closed := make(chan error, 1)
+			go func() { closed <- s.closeStore() }()
+			select {
+			case err := <-closed:
+				if err != nil {
+					log.Warn("closing the store failed", "error", err)
+				}
+			case <-exit.context().Done(): // a silent PostgreSQL holds it for 15 s per connection given up (pgx v5.13.0, asyncClose; #1374)
+				log.Warn("closing the store timed out", "error", exit.context().Err())
 			}
 		}()
 	}

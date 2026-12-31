@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,6 +77,7 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 	step := func(s string) { mu.Lock(); steps = append(steps, s); mu.Unlock() }
 	inRequest := make(chan struct{})
 	upstreamCtx := make(chan context.Context, 1)
+	storeClosed := make(chan struct{})
 	s := &Servers{
 		Public: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			close(inRequest)
@@ -93,7 +95,7 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 			step("upstream given up")
 			return ctx.Err()
 		},
-		closeStore: func() error { step("store closed"); return nil },
+		closeStore: func() error { step("store closed"); close(storeClosed); return nil },
 	}
 	logs := newTLSLog()
 	p := startRun(t, s, logs)
@@ -129,6 +131,7 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 	if d, ok := ctx.Deadline(); !ok || d.After(start.Add(budget+100*time.Millisecond)) {
 		t.Errorf("the upstream's stop has deadline %v (set %v), want the shutdown's, by %v", d, ok, start.Add(budget))
 	}
+	<-storeClosed // past the deadline Run starts the close and does not wait for it
 	mu.Lock()
 	defer mu.Unlock()
 	want := []string{"upstream stopping", "request finished", "upstream given up", "store closed"}
@@ -139,6 +142,57 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 		if steps[i] != want[i] {
 			t.Fatalf("steps %q, want %q", steps, want)
 		}
+	}
+}
+
+// Closing the store shares the exit's deadline (#1374): Run waits for a close that fits, and leaves one
+// that never ends, as with a PostgreSQL that stopped answering, to the process's exit. Neither is a
+// failure of Run's, so the exit code stays 0.
+func TestTheStoresCloseEndsWithTheExitBudget(t *testing.T) {
+	const budget = 1000 * time.Millisecond
+	old := stopBudget
+	stopBudget = budget
+	t.Cleanup(func() { stopBudget = old })
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	for name, tc := range map[string]struct {
+		close      func() error
+		atLeast    time.Duration
+		wantLog    string
+		wantClosed bool
+	}{
+		"a slow close is waited for": {func() error { time.Sleep(budget / 4); return nil }, budget / 4, "", true},
+		"a failed close is logged":   {func() error { return errors.New("disk gone") }, 0, "closing the store failed", true},
+		"a close that never ends":    {func() error { <-never; return nil }, budget, "closing the store timed out", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var closed atomic.Bool
+			logs := newTLSLog()
+			p := startRun(t, &Servers{
+				Public:     &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.NotFoundHandler()},
+				Health:     health.New(discard),
+				closeStore: func() error { err := tc.close(); closed.Store(true); return err },
+			}, logs)
+			start := time.Now()
+			p.cancel()
+			select {
+			case err := <-p.done:
+				if err != nil {
+					t.Errorf("Run = %v, want nil", err)
+				}
+			case <-time.After(budget + 5*time.Second):
+				t.Fatal("Run did not return")
+			}
+			if took := time.Since(start); took < tc.atLeast || took > budget+700*time.Millisecond {
+				t.Errorf("Run returned %s after the stop, want between %s and its budget %s", took, tc.atLeast, budget)
+			}
+			if got := closed.Load(); got != tc.wantClosed {
+				t.Errorf("the store had closed when Run returned: %t, want %t", got, tc.wantClosed)
+			}
+			if out := logs.String(); tc.wantLog == "" && strings.Contains(out, "closing the store") || !strings.Contains(out, tc.wantLog) {
+				t.Errorf("log %q, want %q and no other line on the store's close", out, tc.wantLog)
+			}
+		})
 	}
 }
 
