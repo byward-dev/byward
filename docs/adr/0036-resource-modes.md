@@ -459,7 +459,9 @@ decides something):
      client gets 200, since 404 ends its session, and for `-32021`, and a tool's `-32020`, which it can do
      nothing about, a message in words. Any other error with 400 or 404 stays a failure: passed on, a 400
      without a modern error could make a client take the whole gateway for a 2025-11-25 server. So does
-     `-32022`, with any status: it refuses the version byward chose, not the client's.
+     `-32022`, with 200 or 400: it refuses the version byward chose, not the client's. An error that came
+     with 401 or 403 is byward's answer in the upstream's place (`upstream_refused`, §15): it keeps its 200,
+     whatever its code.
    - An On-Behalf-Of exchange the IdP refuses affects only that user.
    - No "required upstream" flag, since no one has asked for one; the docs say clearly that a resource
      degrades by default. A resource-wide strict switch is added only if asked.

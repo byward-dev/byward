@@ -267,9 +267,11 @@ store staying where they are.
   prompt or resource. A name with no good list behind it is unknown (`-32602`).
 - **Some errors a 2026-07-28 upstream sends with HTTP 400 or 404 are its answer, not an outage:** those
   MCP gives that status, which are `-32020`, `-32021` and `-32602` with `400`, and `-32601` with `404`. A
-  2026-07-28 client gets the error with that status, a 2025-11-25 client with `200`. Any other error with
-  `400` or `404` counts as the upstream being unavailable, and so does `-32022` with any status, since it
-  refuses the version byward itself chose.
+  2026-07-28 client gets the error with that status. A 2025-11-25 client gets it with `200`, or byward's
+  message for one it can do nothing about (`-32021`, and `-32020` for a tool). Any other error with `400` or
+  `404` counts as the upstream being unavailable, and so does `-32022`, since it refuses the version
+  byward itself chose. The exception is an upstream that sends a JSON-RPC error with `401` or `403`: byward
+  relays any such error with `200` and audits the call as `upstream_refused`.
 
 ## 5. Check it
 
@@ -363,7 +365,7 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   the upstream routes or limits by such a header, remember that a signed-in user can set it to anything.
 - **A 2025-11-25 client can't call a tool that needs `Mcp-Param-*` headers.** When a 2026-07-28 upstream's tool
   declares `x-mcp-header` and the upstream checks the header, it refuses the call with `-32020`: such a client
-  doesn't send these headers, and byward doesn't add them. A 2026-07-28 client, or a direct resource, isn't
+  doesn't send these headers, and byward doesn't add them. The client is told that the tool needs headers it can't send. A 2026-07-28 client, or a direct resource, isn't
   affected ([#1367](https://github.com/byward-dev/byward/issues/1367)).
 - **With several replicas, a call that waited for the user's answer can outlive its client, or run twice.** This
   concerns a 2025-11-25 upstream's parked call whose answer reaches a replica other than the one holding it. If
