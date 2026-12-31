@@ -377,7 +377,7 @@ const (
 	noUpgrade        = "the bridge reads no Upgrade and hijacks nothing, so such a request is an ordinary one, whose endings are the other columns'"
 	noWriteBound     = "the only bound on a started stream is mcpstream.WriteTimeout, 30 s of real time through SetWriteDeadline (internal/mcpstream), which the fake clock does not reach; a write that fails is the client-gone cell (TestAStdioStreamEndedByItsRequestIsRecordedAsCutOff, keep-alive row), and mcpstream_test.go pins the deadline"
 	noAnswerBound    = "nothing bounds the wait for the process's answer: a held lease stops the idle timer (Process.hold), and a request lease is never evicted; the client leaving or a shutdown ends the wait"
-	noBodyBound      = "the bridge sets no bound on reading or sending a request: Send waits on its request alone, as no request timeout is set here (writelimit_test.go has the bound it gives); the server's ReadTimeout bounds a stalled body, and a shutdown ends it (shutdown.CutsBodyReads)"
+	noBodyBound      = "the bridge sets no bound on reading or sending a request: Send waits on its request alone, as the request timeout is never reached here (writelimit_test.go has the bound it gives); the server's ReadTimeout bounds a stalled body, and a shutdown ends it (shutdown.CutsBodyReads)"
 )
 
 // unreachableColumns marks the columns no stdio transport has.

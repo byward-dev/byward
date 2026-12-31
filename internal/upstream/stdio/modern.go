@@ -107,7 +107,7 @@ func (m requestMeta) checkRequest(msg []byte) error {
 type userConn struct {
 	p       *Process
 	log     *slog.Logger
-	timeout time.Duration // the request timeout: how long a request waits for its first answer
+	timeout time.Duration // BridgeConfig.RequestTimeout
 
 	ids      *atomic.Uint64  // the Bridge's: proxy ids never repeat across userConns
 	draining <-chan struct{} // the Bridge's: closed when byward starts shutting down (a request may see shutdown first, as its context's cause)

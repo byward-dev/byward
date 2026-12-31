@@ -54,8 +54,8 @@ type BridgeConfig struct {
 	// Identity is the signed-in user of a request; false when there is none.
 	Identity func(*http.Request) (Identity, bool)
 	Log      *slog.Logger
-	// RequestTimeout bounds the wait for the upstream's first answer to a request
-	// (stdio-request-timeout); 0 never times one.
+	// RequestTimeout bounds the wait for the upstream to read a request and send its first answer, and
+	// the write of any other message (stdio-request-timeout); 0 never times one.
 	RequestTimeout time.Duration
 	// AnswerPings has the bridge answer every ping of the upstream's itself, for a gateway resource,
 	// whose core reads no stream of a parked call (#1272). Without it, a ping goes to
@@ -379,7 +379,7 @@ type session struct {
 	user        string // Identity.user
 	p           *Process
 	log         *slog.Logger
-	timeout     time.Duration // the request timeout: how long a request waits for its first answer
+	timeout     time.Duration // BridgeConfig.RequestTimeout
 	answerPings bool          // BridgeConfig.AnswerPings
 
 	mu        sync.Mutex

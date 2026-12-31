@@ -5,9 +5,6 @@ package stdio
 import (
 	"context"
 	"net/http"
-	"os"
-	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -29,14 +26,7 @@ func TestAPartialWriteEndsALiveListenOnItsProcessWithTheFaultAnswer(t *testing.T
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second) // long enough to read the body and start the write
 	defer cancel()
-	// Four times what a pipe holds (16 pages by default on Linux, whatever the page size; 64 KiB at
-	// most on darwin), so the write is always cut part-way, and the body small enough to read and
-	// start writing well within the deadline, even under -race.
-	pipe := 16 * os.Getpagesize()
-	if runtime.GOOS == "darwin" {
-		pipe = 64 << 10
-	}
-	big := modernBody(`2`, "echo", "", `"pad":"`+strings.Repeat("a", 4*pipe)+`"`)
+	big := modernBody(`2`, "echo", "", bigParam())
 	w := b.serve(ctx, http.MethodPost, "alice", "", big, modernHeaders(big)...)
 	if got := b.stops("partial_write"); got != 1 {
 		t.Fatalf("%d partial_write stops (stops %v; the cut request got %d %q); want the cut write to stop the process once",

@@ -15,7 +15,7 @@ import (
 // together: its response, or the first message on its stream.
 // Once that arrives, the answer is not limited, as the relay's header timeout does not limit a
 // stream. A request that waits longer gets the relay's timeout answer, as the last message on its
-// stream; its process is not stopped and keeps serving its other requests.
+// stream; its process keeps serving its other requests, unless it read only a part of the message (Send).
 //
 // A ping is such a first message, also one the bridge answers in the client's place (session.heard),
 // for one request only: the oldest without an open question (requestStream). Any other stays timed.

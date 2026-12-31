@@ -235,11 +235,7 @@ func main() {
 			reply("blocking")
 			hang()
 		case "pause":
-			resume := make(chan os.Signal, 1)
-			signal.Notify(resume, syscall.SIGUSR1) // before the reply, so a signal sent after it is caught
-			reply("paused")
-			<-resume
-			signal.Stop(resume)
+			pauseReading(func() { reply("paused") })
 		case "crash":
 			os.Exit(3)
 		case "open":
@@ -495,7 +491,7 @@ var initMode, version = "", "2025-11-25"
 // way meanwhile, as one can be in a process suspended by SIGSTOP.
 func pauseReading(answer func()) {
 	resume := make(chan os.Signal, 1)
-	signal.Notify(resume, syscall.SIGUSR1)
+	signal.Notify(resume, syscall.SIGUSR1) // before the answer, so a signal sent after it is caught
 	answer()
 	<-resume
 	signal.Stop(resume)
@@ -802,6 +798,7 @@ func serveMCP() {
 //	stray       writes a notification unrelated to any request, then the result
 //	crash       exits with status 3
 //	env         the environment as the result
+//	holds       how many requests it holds
 //	pauseread   "paused", then nothing is read from stdin until SIGUSR1 (serveMCP has it too)
 //	pingflood   params.n pings, written before it reads anything more, then the result; with
 //	            params.tag "block" it never reads stdin again, and gives no result
@@ -1003,6 +1000,11 @@ func serveModern() {
 					result(hid, "released")
 				}
 				result(id, "ok")
+			case "holds":
+				cmu.Lock()
+				n := len(held)
+				cmu.Unlock()
+				result(id, n)
 			case "cancelled":
 				cmu.Lock()
 				ids := append([]json.RawMessage(nil), cancelled...)

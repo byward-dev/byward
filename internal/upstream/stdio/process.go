@@ -170,6 +170,11 @@ func (p *Process) Send(ctx context.Context, msg []byte) error {
 	return err
 }
 
+// pipeAtomic is what POSIX has every pipe take whole or not at all (the least PIPE_BUF). A message
+// shorter than it is written together with its newline, so its write is never cut partway: a client's
+// cancellation cannot stop the process that way.
+const pipeAtomic = 512
+
 // send is Send without counting the message as traffic.
 func (p *Process) send(ctx context.Context, msg []byte) error {
 	if len(msg) == 0 || bytes.IndexByte(msg, '\n') >= 0 {
@@ -189,9 +194,13 @@ func (p *Process) send(ctx context.Context, msg []byte) error {
 	}
 	ended := make(chan struct{}) // closed once the request's end has set its deadline
 	stop := context.AfterFunc(ctx, func() { _ = p.stdin.SetWriteDeadline(time.Unix(1, 0)); close(ended) })
-	n, err := p.stdin.Write(msg) // then the newline: no copy of a message up to the body limit
-	if err == nil {
-		_, err = p.stdin.Write(newline) // n == len(msg) > 0: a newline the request's end cuts breaks framing
+	line, end := msg, newline // two writes: no copy of a message up to the body limit
+	if len(msg) < pipeAtomic {
+		line, end = append(bytes.Clone(msg), '\n'), nil
+	}
+	n, err := p.stdin.Write(line)
+	if err == nil && end != nil {
+		_, err = p.stdin.Write(end) // n == len(msg) > 0: a newline the request's end cuts breaks framing
 	}
 	if !stop() {
 		<-ended // the end may come as the write finishes: its deadline must not outlive this Send (#547)
