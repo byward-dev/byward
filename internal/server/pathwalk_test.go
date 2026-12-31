@@ -91,8 +91,10 @@ func walkVariables(t *testing.T, names []string, exempt map[string]string, check
 }
 
 // Every path setting is one of byward's own paths, which stdio isolation refuses to overlap
-// (ADR-0003, decision 5), or is exempt with its reason (#825).
+// (ADR-0003, decision 5), or is exempt with its reason (#825). Only a certificate is one that a
+// read-only path may hold (#1315).
 func TestEveryPathSettingIsOneOfBywardsOwnPathsUnlessExempt(t *testing.T) {
+	readable := []string{"BYWARD_TLS_CERT_FILE", "BYWARD_UPSTREAM_TLS_CA_FILE"}
 	exempt := map[string]string{
 		"BYWARD_DATA_DIR": "byward uses it only as the default parent of the keys, the assertion keys, the static clients and the store, which are walked themselves",
 	}
@@ -103,8 +105,12 @@ func TestEveryPathSettingIsOneOfBywardsOwnPathsUnlessExempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.ContainsFunc(own, func(o ownPath) bool { return o.path == resolved(t, p) && strings.HasSuffix(o.what, ", "+name) }) {
+		i := slices.IndexFunc(own, func(o ownPath) bool { return o.path == resolved(t, p) && strings.HasSuffix(o.what, ", "+name) })
+		if i < 0 {
 			t.Fatalf("%s=%s is not among byward's own paths %v: add it to ownPaths, or exempt it here with the reason", name, p, own)
+		}
+		if want := slices.Contains(readable, name); own[i].readable != want {
+			t.Errorf("%s: a read-only extra path may hold it: %t, want %t", name, own[i].readable, want)
 		}
 	})
 }

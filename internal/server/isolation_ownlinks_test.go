@@ -89,8 +89,8 @@ func TestAKeyLinkedUnderADefaultPathIsRefusedUnderOnAndReportedUnderAuto(t *test
 	}
 }
 
-// TMPDIR with a .. after a link is where the session directories are made, which is its cleaned form
-// (stdio.New), and is byward's own where the kernel takes it too (#1315).
+// A TMPDIR with a .. after a link names two places (#1315): the session directories are made at its
+// cleaned form (stdio.New), and the kernel takes the path itself elsewhere. Both are byward's own.
 func TestAnExtraPathAtEitherReadingOfATMPDIRWithDotDotIsRefused(t *testing.T) {
 	here, there := resolved(t, t.TempDir()), resolved(t, t.TempDir())
 	for _, d := range []string{filepath.Join(there, "sub"), filepath.Join(there, "tmp"), filepath.Join(here, "tmp")} {
@@ -141,8 +141,8 @@ func secretVolume(t *testing.T, keys ...string) string {
 	return d
 }
 
-// A Secret volume under a default path is reported once, not again for each key's link inside it. A
-// file whose path no message may show is reported by what it is, with no word of a link.
+// A Secret volume under a default path is reported once, not again for each key's link inside it, nor
+// for one that leaves the volume and leads back. A file whose path no message may show is reported by what it is, with no word of a link.
 func TestASecretVolumeUnderADefaultPathIsReportedOnce(t *testing.T) {
 	cfg, h, keys, secret := isolationCfg(t, "auto"), testHost(t, 9), secretVolume(t, "k1", "k2"), secretVolume(t, "pasted-S3CRET")
 	h.resolve = func(p string) (string, error) { // /opt and /usr are the volumes
@@ -152,6 +152,7 @@ func TestASecretVolumeUnderADefaultPathIsReportedOnce(t *testing.T) {
 		return filepath.EvalSymlinks(p)
 	}
 	cfg.KeysDir = keys
+	link(t, link(t, filepath.Join(keys, "k1"), filepath.Join(t.TempDir(), "hop")), filepath.Join(keys, "k3"))
 	cfg.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`/pasted-S3CRET"}]}`, 0o600)
 	_, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
 	if err != nil {
@@ -228,7 +229,7 @@ func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
 			link(t, fileIn(t, d, "x"), filepath.Join(certs, "ca.pem"))
 			env(h, "SSL_CERT_DIR", certs)
 		}},
-		{"the parent of the directory SSL_CERT_DIR names", "the trusted CA certificates, SSL_CERT_DIR", func(t *testing.T, d string, _ *config.Config, h *isolationHost) {
+		{"a directory inside the one SSL_CERT_DIR names", "the trusted CA certificates, SSL_CERT_DIR", func(t *testing.T, d string, _ *config.Config, h *isolationHost) {
 			env(h, "SSL_CERT_DIR", filepath.Dir(d)) // d, the extra path, is inside it
 		}},
 		{"the temporary directory's link", "%d/x (a symbolic link byward follows to " + tempDirWhat + ")", func(t *testing.T, d string, _ *config.Config, h *isolationHost) {
@@ -237,6 +238,22 @@ func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
 		{"the second link of a chain to a key", "%d/x (a symbolic link byward follows to the sealing keys, BYWARD_KEYS_DIR)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
 			link(t, link(t, fileIn(t, t.TempDir(), "k1"), filepath.Join(d, "x")), filepath.Join(c.KeysDir, "k1"))
 		}},
+		{"a link to a file no message may name", "a symbolic link byward follows to static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
+			secret := link(t, fileIn(t, t.TempDir(), "real"), filepath.Join(d, "pasted-S3CRET"))
+			c.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`"}]}`, 0o600)
+		}},
+		{"a link from a key that leads back to the keys", "%d/x (a symbolic link byward follows to the sealing keys, BYWARD_KEYS_DIR)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
+			link(t, link(t, fileIn(t, c.KeysDir, ".real"), filepath.Join(d, "x")), filepath.Join(c.KeysDir, "k1"))
+		}},
+		{"a link from the database that leads back to the store", "%d/x (a symbolic link byward follows to the store, BYWARD_STORE_DIR)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
+			c.StoreDir = t.TempDir()
+			link(t, link(t, fileIn(t, c.StoreDir, "real.db"), filepath.Join(d, "x")), filepath.Join(c.StoreDir, "byward.db"))
+		}},
+		{"a link from a certificate that leads back to SSL_CERT_DIR", "a symbolic link byward follows to the trusted CA certificates, SSL_CERT_DIR", func(t *testing.T, d string, _ *config.Config, h *isolationHost) {
+			certs := t.TempDir()
+			link(t, link(t, fileIn(t, certs, "real"), filepath.Join(d, "x")), filepath.Join(certs, "ca.pem"))
+			env(h, "SSL_CERT_DIR", certs)
+		}},
 	} {
 		cfg, h, d := isolationCfg(t, "on"), testHost(t, 9), resolved(t, t.TempDir())
 		c.own(t, d, cfg, &h)
@@ -244,7 +261,7 @@ func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
 			t.Errorf("%s, read-only: %v, want it planned", c.name, err)
 		}
 		want := d + " overlaps " + strings.ReplaceAll(c.want, "%d", d) + ", which an upstream process must not reach: remove it"
-		if err := planned(cfg, h, d, true); err == nil || !strings.HasSuffix(err.Error(), want) {
+		if err := planned(cfg, h, d, true); err == nil || !strings.HasSuffix(err.Error(), want) || strings.Contains(err.Error(), "S3CRET") {
 			t.Errorf("%s, read-write: %v,\nwant it to end %s", c.name, err, want)
 		}
 	}
@@ -259,9 +276,19 @@ func TestBywardsProgramUnderADefaultPathIsNotReported(t *testing.T) {
 	}
 }
 
-// Two names of one file or directory are one (#1315): a second hard link, and on a file system that
-// ignores case, another spelling of a directory above the own path.
-func TestAnExtraPathIsComparedByIdentityOnDiskToo(t *testing.T) {
+// A command may sit beside byward's program, as in an image with both in one directory: processes
+// read that directory but can't change it.
+func TestACommandBesideBywardsProgramIsPlanned(t *testing.T) {
+	cfg, h, cmd := isolationCfg(t, "auto"), testHost(t, 9), executable(t, "server")
+	h.program = fileIn(t, filepath.Dir(cmd), "byward")
+	cfg.Resources[0].Upstream.Command = []string{cmd}
+	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err != nil {
+		t.Errorf("%v, want it planned", err)
+	}
+}
+
+// Two names of one file are one (#1315): here a second hard link.
+func TestAnExtraPathThatIsAHardLinkToAnOwnFileIsRefused(t *testing.T) {
 	cfg, other := isolationCfg(t, "auto"), filepath.Join(resolved(t, t.TempDir()), "other")
 	cfg.TLSKeyFile = fileIn(t, t.TempDir(), "tls.key")
 	if err := os.Link(cfg.TLSKeyFile, other); err != nil {
@@ -270,8 +297,12 @@ func TestAnExtraPathIsComparedByIdentityOnDiskToo(t *testing.T) {
 	if err := planned(cfg, testHost(t, 9), other, false); err == nil || !strings.Contains(err.Error(), "BYWARD_TLS_KEY_FILE") {
 		t.Errorf("a hard link to the TLS key: %v, want a refusal", err)
 	}
+}
 
-	parent := resolved(t, t.TempDir())
+// On a file system that ignores case, another spelling of a directory above the own path is that
+// directory (#1315).
+func TestAnExtraPathInAnotherCaseIsTheDirectoryItNames(t *testing.T) {
+	cfg, parent := isolationCfg(t, "auto"), resolved(t, t.TempDir())
 	dir, spelled := filepath.Join(parent, "data"), filepath.Join(parent, "DATA")
 	if err := os.MkdirAll(filepath.Join(dir, "keys"), 0o700); err != nil {
 		t.Fatal(err)

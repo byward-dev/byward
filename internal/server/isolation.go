@@ -611,9 +611,11 @@ func readableFiles(cfg *config.Config, h isolationHost) []ownPath {
 	return out
 }
 
-// linkedFiles are the files of the own directory dir, named by list, that a symbolic link puts outside
-// it (#1315): a rule for the target's directory would open them, though none holds dir. A directory
-// that cannot be listed has none here; what reads it refuses the start.
+// linkedFiles are the files of the own directory dir, named by list, each byward's own where its links
+// lead (#1315): a rule for a place outside dir would open the file there, or let a process point a link
+// there elsewhere, though the rule doesn't hold dir. A file that ends up inside dir is readable here:
+// dir stands for the file, so only the links on the way to it count. A directory that cannot be listed
+// has none here; what reads it refuses the start.
 func linkedFiles(dir ownPath, list func(string) ([]string, error)) []ownPath {
 	if dir.path == "" {
 		return nil
@@ -624,9 +626,9 @@ func linkedFiles(dir ownPath, list func(string) ([]string, error)) []ownPath {
 	for _, name := range names {
 		f := dir
 		f.path = filepath.Join(dir.path, name) // as what reads the directory joins it
-		if _, end := reachedEntries(absolute(f.path)); !inside(root, end) {
-			out = append(out, f)
-		}
+		_, end := reachedEntries(absolute(f.path))
+		f.readable = inside(root, end)
+		out = append(out, f)
 	}
 	return out
 }
@@ -686,7 +688,8 @@ func overlapping(p string, write bool, own []ownPath) (ownPath, bool) {
 
 // inside reports whether the resolved path p is dir or inside it, by name or by identity on disk: two
 // spellings on a file system that ignores case, and two mounts of one directory, are one (#1315). It
-// cannot see a mount of a directory above dir's twin: nothing on p's own way up is dir then.
+// cannot see p mounted a second time below dir, nor dir as a mount of a directory above p: nothing on
+// p's own way up is dir then (#1381).
 func inside(dir, p string) bool {
 	if fspath.Within(dir, p) {
 		return true

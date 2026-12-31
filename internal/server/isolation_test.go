@@ -620,7 +620,7 @@ func fileIn(t *testing.T, dir, name string) string {
 }
 
 // An extra path that holds one of byward's own paths, or sits inside one, is refused in every mode
-// (decision 5): one row per kind of own path.
+// (decision 5), read-only too: one row per kind of own path no process may read.
 func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
 	// own puts the row's own path in a new directory and returns the extra path to list.
 	cases := []struct {
@@ -731,12 +731,13 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 		}},
 	}
 	for _, c := range cases {
-		for _, mode := range []string{"auto", "on"} {
+		for _, mode := range []string{"auto", "on", "on, read-write"} {
 			t.Run(c.name+"/"+mode, func(t *testing.T) {
 				cfg, h := isolationCfg(t, "auto"), testHost(t, 9)
 				extra := c.own(t, cfg, &h)
-				cfg.Resources[0].Upstream.StdioIsolation, cfg.Resources[0].Upstream.StdioIsolationPaths = mode, []config.IsolationPath{{Path: extra, Write: true}}
-				_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
+				on, _, write := strings.Cut(mode, ", ")
+				cfg.Resources[0].Upstream.StdioIsolation = on
+				err := planned(cfg, h, extra, write)
 				want := " (" + c.what + "), which an upstream process must not reach"
 				if c.hidden {
 					want = " overlaps " + c.what + ", which an upstream process must not reach"

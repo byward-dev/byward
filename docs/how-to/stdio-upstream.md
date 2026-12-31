@@ -402,10 +402,16 @@ client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace e
   none may change: byward's own program, its TLS certificate, an upstream's CA file, and what
   `SSL_CERT_FILE` and `SSL_CERT_DIR` name, the files a certificate directory links to included. An
   upstream's client certificate is a secret file, as it holds the private key.
-- Paths are compared by name and by identity on disk, so another spelling or a second mount of the
-  same directory is recognised. byward doesn't recognise a mount of a directory *above* its own: with
-  the host's `/srv` mounted at `/data` and `/srv/keys` at `/keys`, it can't tell that `/data` holds
-  the keys. Don't list such a mount.
+- Paths are compared by name and by identity on disk. So another spelling of a directory is
+  recognised, and so is a second mount of one of these paths, or of a directory it is in, when you
+  list that mount or a path inside it.
+- Two layouts with a second mount are **not** recognised
+  ([#1381](https://github.com/byward-dev/byward/issues/1381)), so don't list such a path:
+  - one with byward's own files mounted again somewhere *below* it, such as `/data` with the keys
+    mounted at `/keys` and at `/data/keys`;
+  - a mount of a directory *above* byward's own, which byward sees only through a narrower mount: with
+    the host's `/srv` mounted at `/data` and `/srv/keys` at `/keys`, byward can't tell that `/data`
+    holds the keys.
 
 Keep byward's own files out of `/etc`, `/opt` and
 `/usr` too: a file there is readable by every process. Under `auto` byward then isolates anyway and
