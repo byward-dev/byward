@@ -11,13 +11,11 @@ import (
 	"net/http/httptrace"
 	"net/textproto"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/logging"
-	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/sealingkey"
 	"github.com/byward-dev/byward/internal/token"
 )
@@ -75,17 +73,19 @@ func testUser(r *http.Request) (string, bool) {
 	return u, u != ""
 }
 
-// proxy is one replica: Bind around an upstream, with its audit and operator logs.
+// proxy is one replica: Bind around an upstream, with the reasons of the session IDs it refused and
+// its operator log.
 type proxy struct {
-	h          http.Handler
-	audit, log *bytes.Buffer
+	h        http.Handler
+	rejected *[]string
+	log      *bytes.Buffer
 }
 
 func newProxy(b *token.Box, upstreamID string, now *time.Time, life time.Duration, up http.Handler) proxy {
-	p := proxy{audit: &bytes.Buffer{}, log: &bytes.Buffer{}}
+	p := proxy{rejected: &[]string{}, log: &bytes.Buffer{}}
 	p.h = Bind(Config{Box: b, Upstream: upstreamID, Lifetime: life, Now: func() time.Time { return *now }, User: testUser,
-		Audit: audit.New(logging.New(p.audit, "json"), nil, func() time.Time { return *now }),
-		Log:   slog.New(slog.NewJSONHandler(p.log, nil))}, up)
+		Rejected: func(_ *http.Request, reason string) { *p.rejected = append(*p.rejected, reason) },
+		Log:      slog.New(slog.NewJSONHandler(p.log, nil))}, up)
 	return p
 }
 
@@ -251,7 +251,7 @@ func sealedFor(t *testing.T, b *token.Box, now time.Time, bind binding) string {
 }
 
 // A session ID that is not the caller's never reaches the upstream: 404, so the client starts a
-// new session (MCP 2025-11-25 Session Management rules 3 and 4), and an audit record.
+// new session (MCP 2025-11-25 Session Management rules 3 and 4), and Rejected is told why.
 func TestASessionThatIsNotTheCallersGets404AndNeverReachesTheUpstream(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -290,14 +290,8 @@ func TestASessionThatIsNotTheCallersGets404AndNeverReachesTheUpstream(t *testing
 			if e.up.calls != calls {
 				t.Fatal("the request reached the upstream")
 			}
-			var rec map[string]any // the last session_rejected record
-			for _, r := range logsink.Records[map[string]any](t, e.p.audit.String()) {
-				if r["event"] == "session_rejected" {
-					rec = r
-				}
-			}
-			if rec["outcome"] != "failure" || rec["reason"] != tc.reason || rec["user_key"] != alice {
-				t.Fatalf("audit %s: want session_rejected, failure, reason %q, user %s", e.p.audit.String(), tc.reason, alice)
+			if !slices.Equal(*e.p.rejected, []string{tc.reason}) {
+				t.Fatalf("Rejected was told %q, want once %q", *e.p.rejected, tc.reason)
 			}
 		})
 	}

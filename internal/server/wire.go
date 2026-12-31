@@ -216,7 +216,7 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 	} else {
 		u.sessions = func(next http.Handler) http.Handler {
 			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: resourceUpstreamID(r), User: signedInUser,
-				Lifetime: w.broker.GrantLifetime(), Audit: w.o.Audit, Log: w.log}, next)
+				Lifetime: w.broker.GrantLifetime(), Rejected: sessionRejected(w.o.Audit), Log: w.log}, next)
 		}
 	}
 	u.revoked = func(id resource.Identity) bool {
@@ -272,7 +272,8 @@ func auditStartup(rec *audit.Log, ring *token.KeyRing, staticClients []string) {
 
 // signedInUser is the subject Guard attached to the request, which MCP sessions are bound to. Any
 // principal other than a user is marked with its type, so a user's session is never an app's
-// (invariant 13); users' keys stay as they were.
+// (invariant 13); users' keys stay as they were. The mark is for the binding only: an audit record's
+// user_key is the identity's subject itself, which revoke-user takes (#1338).
 func signedInUser(r *http.Request) (string, bool) {
 	id, ok := resource.IdentityFrom(r.Context())
 	ok = ok && id.Subject != ""

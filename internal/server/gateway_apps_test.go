@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/mcpheader"
@@ -33,6 +34,7 @@ import (
 // (Builder, but not ci's client ID).
 type appGateway struct {
 	public             http.Handler
+	logs               *logsink.Buffer
 	cfg                *config.Config
 	fake               *fakeidp.IdP
 	files, graph, othr *fakeupstream.Server
@@ -44,7 +46,7 @@ type appGateway struct {
 // resources file).
 func newAppGateway(t *testing.T) *appGateway {
 	t.Helper()
-	g := &appGateway{}
+	g := &appGateway{logs: &logsink.Buffer{}}
 	role := func(r string) map[string][]string { return map[string][]string{fixtureClientID: {r}} }
 	g.ci = fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{callerSecret}, AppRoles: role("Builder")}
 	g.bot = fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{callerSecret}, AppRoles: role("Robot")}
@@ -90,7 +92,7 @@ func newAppGateway(t *testing.T) *appGateway {
 		t.Fatal(err)
 	}
 	g.cfg = loadResourcesFile(t, append(authEnv(t), "BYWARD_APP_TOKENS=entra"), file)
-	s, err := New(t.Context(), g.cfg, slog.New(slog.NewJSONHandler(&logsink.Buffer{}, nil)))
+	s, err := New(t.Context(), g.cfg, slog.New(slog.NewJSONHandler(g.logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,5 +234,34 @@ func TestDoctorNamesTheAppRolesOfTheSetsGatesNameOnce(t *testing.T) {
 		Resources: []config.Resource{{Name: "g", AppCallers: []string{"a", "b"}}, {Name: "h", AppCallers: []string{"b", "a"}}}}
 	if got := appRoles(cfg); !slices.Equal(got, []string{"R", "S", "T"}) {
 		t.Errorf("doctor's app roles %v, want R, S and T", got)
+	}
+}
+
+// A gateway resource's own audit records name an app-only caller as its call's mcp_request_handled
+// does, by the tid:oid that revoke-user takes, so an operator can join them (#1338).
+func TestAGatewayResourcesRecordsNameAnAppCallerByItsUserKey(t *testing.T) {
+	g := newAppGateway(t)
+	g.othr.Handler = legacyUpstream().ServeHTTP // asks an elicitation during each call
+	tok := g.token(t, g.bot)
+	if w := g.modern(t, "/h", tok, "tools/call", "other_y"); w.Code != http.StatusOK {
+		t.Fatalf("the app's call: %d %s", w.Code, w.Body)
+	}
+	target := severalPublic + "/h"
+	sid := legacySession(t, g.public, target, tok)
+	if w := legacyRPC(t, g.public, target, tok, sid+"x", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("a tampered session: %d, want 404", w.Code)
+	}
+	bot, _ := g.fake.Client(g.bot.ID)
+	key := fixtureTenant + ":" + bot.ServicePrincipalID
+	for event, n := range map[string]int{audit.MCPRequestHandled: 3, audit.UpstreamRequestRefused: 1, audit.SessionRejected: 1} {
+		records := auditRecords(t, g.logs.String(), event)
+		if len(records) != n {
+			t.Errorf("%d %s records, want %d: %v", len(records), event, n, records)
+		}
+		for _, r := range records {
+			if r["user_key"] != key {
+				t.Errorf("%s has user_key %v, want %s", event, r["user_key"], key)
+			}
+		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
@@ -364,5 +365,13 @@ func TestAnAppCannotResumeAUsersSessionWithTheSameSubject(t *testing.T) {
 	}
 	if res, _ := mcpPost(t, p.srv, app, session, `{"jsonrpc":"2.0","id":1,"method":"ping"}`); res.StatusCode != http.StatusNotFound {
 		t.Fatalf("the app resuming the user's session: %d, want 404", res.StatusCode)
+	}
+	if res, _ := mcpPost(t, p.srv, user, session+"x", `{"jsonrpc":"2.0","id":1,"method":"ping"}`); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("the user with a tampered session: %d, want 404", res.StatusCode)
+	}
+	// Both records name the caller by the key revoke-user takes, not by what the binding compares (#1338).
+	rejected := auditRecords(t, p.logs.String(), audit.SessionRejected)
+	if len(rejected) != 2 || rejected[0]["user_key"] != key || rejected[1]["user_key"] != key {
+		t.Errorf("session_rejected records %v, want the app's and the user's, each with user_key %s", rejected, key)
 	}
 }
