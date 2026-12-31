@@ -201,7 +201,7 @@ func TestAParkedCallOutlivesTheTokensOfItsRequests(t *testing.T) {
 						}
 						clock := fakeclock.New(time.Now())
 						g, at := replicas(t, clock, l, memory.New(), where.edit, token)
-						defer func() { _, _ = g.Close(context.Background()), at.Close(context.Background()) }()
+						defer closeSoon(g, at)
 						if !where.other {
 							at = g
 						}
@@ -257,39 +257,57 @@ func TestACallWaitingOnAnElicitationItPassedOnOutlivesItsCallersToken(t *testing
 	}
 }
 
-// A call resumed through another replica whose upstream then stays silent ends at the replica holding it,
-// a minute past its round: the client's replica has answered by then, and no request of a client's is
-// left to end it.
+// closeSoon closes gs, each within 5 s, so a call that hangs fails its test instead of hanging Close.
+func closeSoon(gs ...*Gateway) {
+	for _, g := range gs {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = g.Close(ctx)
+		cancel()
+	}
+}
+
+// forAnHour is a request edit: the request ends after an hour, past every bound a relayed call has, and
+// ended reports whether it did.
+func forAnHour(t *testing.T) (edit func(*http.Request), ended func() bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	t.Cleanup(cancel)
+	return func(r *http.Request) { *r = *r.WithContext(ctx) }, func() bool { return ctx.Err() != nil }
+}
+
+// A call resumed through another replica whose upstream then stays silent ends at the replica holding it
+// once its relay rows expire, a park time past its round, as the client's replica answers: no request of
+// a client's is left to end it.
 func TestACallAnsweredAtAnotherReplicaWhoseUpstreamIsSilentEndsWhereItIsHeld(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
 		g, at := replicas(t, fakeclock.New(time.Now()), l, memory.New(), realTime)
-		defer func() { _, _ = g.Close(context.Background()), at.Close(context.Background()) }()
+		defer closeSoon(g, at)
 		state := park(t, g, "tid:oid")
-		if reason := refusedState(served(at, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired {
-			t.Errorf("the client's replica answered with reason %q, want %q", reason, StateExpired)
+		bounded, ended := forAnHour(t)
+		if reason := refusedState(served(at, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`), bounded)); reason != StateExpired || ended() {
+			t.Errorf("the client's replica answered with reason %q, after an hour %t, want %q before", reason, ended(), StateExpired)
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		if cancels, done := l.Cancelled(); len(cancels) != 1 || !done {
-			t.Errorf("a minute past its round: cancelled %v, ended %t, want the call cancelled once and ended", cancels, done)
+			t.Errorf("a minute after the client's replica answered: cancelled %v, ended %t, want the call cancelled once and ended", cancels, done)
 		}
 	})
 }
 
-// A call resumed through another replica ends when the replica holding it shuts down, within the time
-// Close has. Close does not wait for it before it ends the upstream's sessions, so its cancellation may
-// come after its session's end, where the upstream does not take it.
+// A call resumed through another replica ends when the replica holding it shuts down, and its client is
+// told at once. Close ends the upstream's sessions meanwhile, so the call's cancellation may come after its
+// session's end, where the upstream does not take it (#1370).
 func TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
 		g, at := replicas(t, fakeclock.New(time.Now()), l, memory.New(), realTime)
-		defer func() { _ = at.Close(context.Background()) }()
+		defer closeSoon(at)
 		state := park(t, g, "tid:oid")
-		call := make(chan struct{})
+		bounded, ended := forAnHour(t)
+		call := make(chan map[string]any, 1)
 		go func() {
-			defer close(call)
-			served(at, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+			call <- served(at, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`), bounded)
 		}()
 		time.Sleep(3 * time.Second)
 		if len(l.Answered()) != 1 {
@@ -300,11 +318,12 @@ func TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown(t *test
 		if err := g.Close(ctx); err != nil {
 			t.Errorf("Close: %v", err)
 		}
-		synctest.Wait()
 		if cancels, done := l.Cancelled(); len(cancels) > 1 || !done {
 			t.Errorf("cancelled %v, ended %t, want the call ended, and cancelled once at most", cancels, done)
 		}
-		<-call
+		if text := answerText(<-call); !strings.Contains(text, "temporarily unavailable") || ended() {
+			t.Errorf("the client's replica answered %s, after an hour %t, want the upstream unavailable before", text, ended())
+		}
 	})
 }
 
@@ -312,20 +331,21 @@ func TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown(t *test
 // and its timers agree, and its replicas poll the relay once a second.
 func realTime(c *Config) { c.Now, c.RelayPoll = time.Now, time.Second }
 
-// A call a 2025-11-25 upstream answers with HTTP 400 or 502, or with 404 outside a session, or whose
-// answer it breaks off, is that upstream failing: its client is told it is unavailable, not the upstream's
+// A 2025-11-25 upstream that answers a call with HTTP 400 or 502, or with 404 outside a session, gives no
+// answer, or breaks its answer off has failed: the client is told it is unavailable, not the upstream's
 // error. The call is sent once and no other session opens, so a tool that ran does not run again.
 func TestACallALegacyUpstreamFailsIsUnavailableAndSentOnce(t *testing.T) {
 	for _, c := range []struct {
 		name      string
-		status    int // 0: it breaks the answer off
+		status    int // 0: it answers nothing; 200: its answer starts, then breaks off
 		sessionID bool
 	}{
 		{"400", http.StatusBadRequest, true},
 		{"400 without a session ID", http.StatusBadRequest, false},
 		{"404 without a session ID", http.StatusNotFound, false},
 		{"502", http.StatusBadGateway, true},
-		{"broken off", 0, true},
+		{"no answer", 0, true},
+		{"answer broken off", http.StatusOK, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := &fakelegacy.Upstream{}
@@ -349,6 +369,11 @@ func TestACallALegacyUpstreamFailsIsUnavailableAndSentOnce(t *testing.T) {
 				case m.Method == "tools/call":
 					calls.Add(1)
 					switch c.status {
+					case http.StatusOK:
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = fmt.Fprint(w, ": working\n\n")
+						w.(http.Flusher).Flush()
+						panic(http.ErrAbortHandler)
 					case 0:
 						panic(http.ErrAbortHandler)
 					case http.StatusBadGateway: // a proxy's in front of it, not JSON-RPC
@@ -367,7 +392,7 @@ func TestACallALegacyUpstreamFailsIsUnavailableAndSentOnce(t *testing.T) {
 				}
 				return false
 			}))
-			unavailableIn(t, parkKinds[0], served(g, "tid:oid", "tools/call", `"name":"l_x"`), ev)
+			unavailableIn(t, parkKinds[0], within(t, func() map[string]any { return served(g, "tid:oid", "tools/call", `"name":"l_x"`) }), ev)
 			if n := calls.Load(); n != 1 {
 				t.Errorf("the upstream got the call %d times, want once", n)
 			}
