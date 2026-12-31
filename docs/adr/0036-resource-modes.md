@@ -368,8 +368,9 @@ decides something):
        replica answers with its own request's ID.
      - **The pick-up bound is 5 seconds** (`gateway.PickupWait`); past it the answer is taken back and
        the client gets `-32602` expired. An answer taken whose outcome never comes (the replica holding
-       the call died after it took it, P5-10) ends when its rows expire, with the same answer; the
-       upstream may have acted on it. A replica that no longer holds the call answers expired at once.
+       the call died after it took it, P5-10) ends when its rows expire, with the same code and
+       reason; the upstream may have acted on it, so the hint says that the call may have run, not to call
+       again at once (#1370). A replica that no longer holds the call answers expired at once.
      - **Relay rows outlive their round by a park time** (the round's expiry plus `gateway.ParkTime`,
        so at most 20 minutes after the call parked; #1100). An answer is put only before its round's
        expiry, which its `requestState` and the owner's own spend keep. The call it resumes may then

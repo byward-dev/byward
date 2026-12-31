@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
@@ -186,8 +187,9 @@ func TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack(t *testing.T) {
 	ticking(t, clock)
 	sent := len(l.SentFrom(0))
 	answeredAt := clock.Now()
-	if reason := refusedState(served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired {
-		t.Fatalf("an answer nobody took: reason %q, want %s", reason, StateExpired)
+	refusal := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != hintCallAgain {
+		t.Fatalf("an answer nobody took: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, hintCallAgain)
 	}
 	if waited := clock.Now().Sub(answeredAt); waited < PickupWait || !clock.Now().Before(parkedAt.Add(ParkTime)) {
 		t.Errorf("refused %v after the answer, %v after the call parked; want taken back at PickupWait, %v, within the round", waited, clock.Now().Sub(parkedAt), PickupWait)
@@ -219,8 +221,8 @@ func TestCloseEndsTheRelaysPickUpBeforeTheLifetimeEnds(t *testing.T) {
 
 // When the replica holding the call took the answer but no outcome comes, as when it died after it
 // took it (P5-10), the waiting replica waits until the relay rows expire, a park time after the
-// round, then tells the client to call again. The answer reached its upstream, so the waiting
-// replica keeps its routing and tells StateRefused (#1184) and Failed (#1252) nothing.
+// round, then tells the client that the call may have run (#1370). The answer reached its upstream, so
+// the waiting replica keeps its routing and tells StateRefused (#1184) and Failed (#1252) nothing.
 func TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true} // the call never ends after its answer
@@ -231,8 +233,9 @@ func TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound(t *testin
 	go func() { out <- served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`)) }()
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, before PickupWait can pass
 	ticking(t, clock)
-	if reason := refusedState(<-out); reason != StateExpired {
-		t.Fatalf("an answer with no outcome: reason %q, want %s", reason, StateExpired)
+	refusal := <-out
+	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != hintMayHaveRun {
+		t.Fatalf("an answer with no outcome: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, hintMayHaveRun)
 	}
 	if waited := clock.Now().Sub(parkedAt); waited < 2*ParkTime-time.Second || waited > 2*ParkTime+time.Minute { // the round's expiry is in whole seconds
 		t.Errorf("refused %v after the call parked, want when the rows expire, %v", waited, 2*ParkTime)
@@ -245,6 +248,31 @@ func TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound(t *testin
 	}
 	if failed := ev.recorded(&ev.failed); len(failed) != 0 { // the upstream may have run the call: nobody knows (ADR-0036 §15)
 		t.Errorf("Failed was told %q, want nothing", failed)
+	}
+}
+
+// When the waiting replica shuts down while the call its answer resumed still runs at the replica holding
+// it, its client, still there, is not told to call the tool again: that could run it twice (#1370).
+func TestAnAnswerTakenWhoseWaitingReplicaStopsIsNotToldToCallAgain(t *testing.T) {
+	l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true} // the call still runs
+	owner, other := replicas(t, fakeclock.New(time.Now()), l, memory.New())
+	state := park(t, owner, "tid:oid")
+	ctx, shutDown := shutdown.WithCancel(context.Background())
+	defer shutDown()
+	type answered struct {
+		status int
+		out    map[string]any
+	}
+	got := make(chan answered, 1)
+	go func() {
+		status, out := post(other, "tools/call", resumeParams(state, "1"), time.Time{}, elicits(`{}`), func(r *http.Request) { *r = *r.WithContext(ctx) })
+		got <- answered{status, out}
+	}()
+	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, and at its upstream
+	shutDown()
+	a := <-got
+	if reason, hint := refusedState(a.out), stateHint(a.out); a.status != http.StatusOK || reason != StateExpired || hint != hintMayHaveRun {
+		t.Errorf("HTTP %d, reason %q, hint %q; want 200, %s and %q", a.status, reason, hint, StateExpired, hintMayHaveRun)
 	}
 }
 

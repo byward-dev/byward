@@ -115,7 +115,7 @@ var (
 // whose call was gone there (resumeRelayed's own refusal), and one whose outcome does not come
 // before relayUntil (P5-10: that replica died after it took it). The first three reached no
 // upstream, and StateRefused is told; an answer that replica took may have reached its upstream, so
-// its routing stands (#1184). One whose answer the store did not take, or whose outcome does not
+// its routing stands (#1184) and its hint is not to call again at once (#1370). One whose answer the store did not take, or whose outcome does not
 // open here or is no answer, is answered unavailable.
 func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c stateClaims, rule string, result json.RawMessage) {
 	ctx := req.r.Context()
@@ -138,7 +138,7 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 		g.refuseState(w, req, k, StateExpired)
 		return
 	case errors.Is(err, errNoOutcome): // taken, so it may have reached its upstream: not a refused state
-		writeJSON(w, http.StatusOK, stateRefusal(req.id, StateExpired))
+		writeJSON(w, http.StatusOK, stateError(req.id, StateExpired, "the call may have run, or may still be running: check before calling the tool again"))
 		return
 	case err != nil:
 		g.c.Log.WarnContext(ctx, "gateway relay: an outcome that does not open", "upstream", c.Upstream, "error", err)
