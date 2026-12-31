@@ -373,7 +373,8 @@ decides something):
      state back as it wrote it. If the name now resolves to another upstream or item, the state is
      refused as another call's. A state no byward issued goes back too, and that upstream refuses
      it. It expires a park time after the answer that brought it, so never before the inner call. A
-     state without the prefix still passes through untouched.
+     state without the prefix still passes through untouched. A retry refused here doesn't cancel the
+     inner call, which stays parked until its park time ends: this gateway holds nothing of it to cancel.
      - _Rejected:_ to pass on every state of byward's form that does not open here. A tampered state
        of this gateway's own would then reach an upstream (invariant 27), and be refused there in words
        about another gateway.

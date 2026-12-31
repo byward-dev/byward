@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -59,14 +60,15 @@ func carriedState(t *testing.T, out map[string]any, theirs string) string {
 	return state
 }
 
-// asking is an upstream o whose tool x answers input_required with state, and whose y answers as a tool does.
+// asking is an upstream o whose tool x and prompt x answer input_required with state, and whose tool y
+// answers as a tool does.
 func asking(state string) *fakeUpstream {
 	raw, _ := json.Marshal(map[string]any{"resultType": "input_required", "requestState": state,
 		"inputRequests": map[string]any{"elicitation": map[string]any{"method": "elicitation/create", "params": map[string]any{}}}})
-	return &fakeUpstream{name: "o", tools: []string{"x", "y"}, results: map[string]string{"x": string(raw)}}
+	return &fakeUpstream{name: "o", tools: []string{"x", "y"}, prompts: []string{"x"}, results: map[string]string{"x": string(raw)}}
 }
 
-// callStates are the requestStates of the tools/calls up was sent, "" for a call without one.
+// callStates are the requestStates of the calls up was sent, a tool's or a prompt's, "" for one without.
 func callStates(up *fakeUpstream) []string {
 	_, bodies := up.requests()
 	var states []string
@@ -77,7 +79,7 @@ func callStates(up *fakeUpstream) []string {
 				RequestState string `json:"requestState"`
 			} `json:"params"`
 		}
-		if json.Unmarshal([]byte(b), &m) == nil && m.Method == "tools/call" {
+		if json.Unmarshal([]byte(b), &m) == nil && (m.Method == Tools.call || m.Method == Prompts.call) {
 			states = append(states, m.Params.RequestState)
 		}
 	}
@@ -110,8 +112,8 @@ func TestAnUpstreamsStateInBywardsFormGoesBackToThatUpstream(t *testing.T) {
 }
 
 // The requestState this gateway carries an upstream's in is bound as one of its own parked calls' is
-// (invariant 27): another caller's, another tool's, another gateway resource's or an expired one is
-// refused with its reason, and reaches no upstream.
+// (invariant 27): another caller's, another tool's, a prompt's of the same name, another gateway
+// resource's or an expired one is refused with its reason, and reaches no upstream.
 func TestACarriedStateGoesOnlyWithItsOwnCallersCall(t *testing.T) {
 	const theirs = "byw_rs_theirs"
 	clock := fakeclock.New(time.Now())
@@ -136,6 +138,7 @@ func TestACarriedStateGoesOnlyWithItsOwnCallersCall(t *testing.T) {
 		name    string
 		g       *Gateway
 		ev      *events
+		k       *Kind // the call it is presented in; Tools when nil
 		subject string
 		tool    string
 		state   string
@@ -144,6 +147,7 @@ func TestACarriedStateGoesOnlyWithItsOwnCallersCall(t *testing.T) {
 	}{
 		{name: "another caller", g: g, ev: ev, subject: "tid:other", tool: "o_x", state: state, reason: StateOtherCaller},
 		{name: "another tool", g: g, ev: ev, subject: "tid:oid", tool: "o_y", state: state, reason: StateOtherCall},
+		{name: "a prompt of the same name", g: g, ev: ev, k: Prompts, subject: "tid:oid", tool: "o_x", state: state, reason: StateOtherCall},
 		{name: "another gateway resource", g: h, ev: hev, subject: "tid:oid", tool: "o_x", state: state, reason: StateUnreadable},
 		{name: "a name that was another upstream's", g: g, ev: ev, subject: "tid:oid", tool: "o_x", state: elsewhere(func(c *stateClaims) { c.Upstream = "p" }), reason: StateOtherCall},
 		{name: "a name that was another item's", g: g, ev: ev, subject: "tid:oid", tool: "o_x", state: elsewhere(func(c *stateClaims) { c.Original = "z" }), reason: StateOtherCall},
@@ -151,13 +155,14 @@ func TestACarriedStateGoesOnlyWithItsOwnCallersCall(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clock.Advance(tc.after)
+			k := cmp.Or(tc.k, Tools)
 			before := len(callStates(up))
-			out := served(tc.g, tc.subject, "tools/call", `"name":"`+tc.tool+`","requestState":"`+tc.state+`","inputResponses":{"q":{}}`)
+			out := served(tc.g, tc.subject, k.call, `"name":"`+tc.tool+`","requestState":"`+tc.state+`","inputResponses":{"q":{}}`)
 			if reason := refusedState(out); reason != tc.reason {
 				t.Errorf("answered %v, want -32602 with reason %s", out, tc.reason)
 			}
-			if got := tc.ev.takeStateRefused(); !slices.Equal(got, []string{"tool " + tc.reason}) {
-				t.Errorf("StateRefused was told %q, want [tool %s]", got, tc.reason)
+			if got := tc.ev.takeStateRefused(); !slices.Equal(got, []string{k.Noun + " " + tc.reason}) {
+				t.Errorf("StateRefused was told %q, want [%s %s]", got, k.Noun, tc.reason)
 			}
 			if n := len(callStates(up)) - before; n != 0 {
 				t.Errorf("the upstream was sent %d calls, want none", n)

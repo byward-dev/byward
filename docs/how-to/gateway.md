@@ -46,6 +46,9 @@ with it.
     the upstream's `requestState` untouched. A `requestState` that starts with `byw_rs_`, as that of
     another byward's gateway resource does, reaches the client inside one of this gateway's: the retry
     must then come from the same caller, for the same tool, prompt or resource, within 10 minutes.
+    Without authentication, it must also reach the replica that gave the state. The retry needs the
+    upstream's list, as any call does: if that list has expired and can't be fetched again, the answer
+    doesn't reach the upstream, and the client is told to try again later.
 - **2026-07-28 and 2025-11-25 HTTP upstreams,** to clients of either version. byward asks each
   upstream `server/discover` before its first request and keeps the answer for 10 minutes, for every
   caller (a [stdio upstream's](stdio-upstream.md) is kept for each caller, as a process serves one user). An
