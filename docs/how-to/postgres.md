@@ -67,8 +67,11 @@ BYWARD_STORE_POSTGRES_DSN_FILE=/run/secrets/byward-postgres
   the timeout is dropped, and the next is tried. After a failover, the pool's silent connections
   are given up two or three per call instead of one, so the revocation list is fresh again within
   its 30 seconds (#1180). A database whose ping takes 2 seconds or more then fails every call, and
-  byward fails at startup, instead of answering slowly: set a longer timeout, or
-  `pool_ping_timeout=-1s` for none (0 is taken as unset).
+  byward fails at startup. A longer timeout, or `pool_ping_timeout=-1s` for none (0 is taken as unset),
+  lifts only this limit. Each sync of the revocation list still has 5 seconds: when they keep failing, the log
+  has the warning `revocation list sync failed` for each, and after 30 seconds byward refuses every access
+  token. So a database that takes 2 seconds for each answer is too slow for byward, whatever the setting
+  ([measured](upgrade.md#v010-the-postgresql-pool-pings-within-2-s)).
 - **The string is never logged.** The startup log names the host, port, database and TLS mode, and
   an error about the string never repeats it.
 
@@ -127,7 +130,8 @@ replica it reached.
   and the client is told to call the tool again (`-32602`, reason `expired`).
 - **A relayed call may run on for 10 minutes after its round** (the 10 minutes the call waits for
   its answer): the answer is accepted only within the round, and the replica holding the call gives
-  it until then to finish. A call resumed at its own replica has no such bound.
+  it until then to finish. A call resumed at its own replica has no such bound. A client that leaves
+  doesn't cancel a relayed call ([Known gaps](gateway.md#known-gaps)).
 - **A replica that stops after it took the answer** (a crash, or a kill)
   never sends the outcome. The client waits until those 10 minutes after the round are over, then
   gets `-32602`, reason `expired`, with a hint that the call may have run: check before calling the
