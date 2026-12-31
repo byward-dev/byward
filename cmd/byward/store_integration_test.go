@@ -38,7 +38,7 @@ func TestIntegrationOperatorCommandsOnPostgreSQLExit2WithoutTheSchemaAndNameTheD
 		success       string // the whole success line; {varies} is the database's description
 		args          []string
 	}{
-		{"revoke-user", "revoke-user", "revoked user " + user + " in BYWARD_STORE_POSTGRES_DSN_FILE ({varies})" + revoked, []string{"revoke-user", user}},
+		{"revoke-user", "revoke-user", "revoked user " + user + " in BYWARD_STORE_POSTGRES_DSN_FILE ({varies})" + revokedNoGrant, []string{"revoke-user", user}},
 		{"revoke-all", "revoke-all", "revoked every user in BYWARD_STORE_POSTGRES_DSN_FILE ({varies})" + revoked, []string{"revoke-all", "--yes"}},
 		{"new-epoch", "store new-epoch", "started store epoch 2 in BYWARD_STORE_POSTGRES_DSN_FILE ({varies}): refresh tokens from before it stop working, and their users sign in again\n", []string{"store", "new-epoch", "--yes"}},
 	} {

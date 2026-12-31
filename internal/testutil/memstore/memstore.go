@@ -225,9 +225,9 @@ func (s *Store) SetIdPTokens(ctx context.Context, id string, held, sealed []byte
 	return s.Store.SetIdPTokens(ctx, id, held, sealed)
 }
 
-func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) error {
+func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) (grants int, err error) {
 	if err := s.err(ctx, "RevokeSubject"); err != nil {
-		return err
+		return 0, err
 	}
 	defer s.ran("RevokeSubject", ctx)
 	return s.Store.RevokeSubject(ctx, subject, before, at)

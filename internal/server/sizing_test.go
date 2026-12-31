@@ -340,7 +340,7 @@ func sizeRebuild(t *testing.T) sizingRebuild {
 		}
 	}
 	for i := range sizingRevokedSubjects {
-		if err := wired.Store.RevokeSubject(ctx, fmt.Sprintf("%s:%08d-0000-0000-0000-000000000000", fixtureTenant, i), now, now); err != nil {
+		if _, err := wired.Store.RevokeSubject(ctx, fmt.Sprintf("%s:%08d-0000-0000-0000-000000000000", fixtureTenant, i), now, now); err != nil {
 			t.Fatal(err)
 		}
 	}

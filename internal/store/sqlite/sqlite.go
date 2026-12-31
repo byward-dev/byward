@@ -509,21 +509,30 @@ func (s *Store) SetIdPTokens(ctx context.Context, id string, held, sealed []byte
 }
 
 // RevokeSubject implements store.Grants.
-func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) error {
+func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) (grants int, err error) {
 	if subject == "" {
-		return store.ErrInvalid
+		return 0, store.ErrInvalid
 	}
-	return s.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM grants WHERE subject = ? AND created_at < ?", subject, micros(before)); err != nil {
+	var deleted int64
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "DELETE FROM grants WHERE subject = ? AND created_at < ?", subject, micros(before))
+		if err != nil {
+			return err
+		}
+		if deleted, err = res.RowsAffected(); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM consents WHERE subject = ? AND approved_at < ?", subject, micros(before)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO revocations (grant_id, subject, before, at) VALUES ('', ?, ?, ?)",
+		_, err = tx.ExecContext(ctx, "INSERT INTO revocations (grant_id, subject, before, at) VALUES ('', ?, ?, ?)",
 			subject, micros(before), micros(at))
 		return err
 	})
+	if err != nil {
+		return 0, err
+	}
+	return int(deleted), nil
 }
 
 // RevokeAll implements store.Grants.

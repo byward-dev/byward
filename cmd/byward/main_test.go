@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -12,11 +13,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/sqlite"
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/testutil/closedport"
@@ -371,8 +374,8 @@ func TestRevokeCommandsExit2OnMisuseOrNoStore1OnAStoreFailureAndNameTheRevokedUs
 		{"revoke-all with a state directory that is a file", []string{"revoke-all", "--yes"}, stateDirIsAFile, exitConfig, "", "byward: revoke-all: BYWARD_STORE_DIR" + stateDirNotADir},
 		{"revoke-user with a store that cannot open", []string{"revoke-user", user}, corruptStore, exitRuntime, "", "byward: revoke-user failed: " + storeCannotOpen},
 		{"revoke-all with a store that cannot open", []string{"revoke-all", "--yes"}, corruptStore, exitRuntime, "", "byward: revoke-all failed: " + storeCannotOpen},
-		{"revoke-user", []string{"revoke-user", strings.ToUpper(user)}, proxysStore, exitOK, "revoked user " + user + " in BYWARD_STORE_DIR" + revoked, ""},
-		{"revoke-user with --key", []string{"revoke-user", "--key=" + strings.ToUpper(user)}, proxysStore, exitOK, "revoked user " + user + " in BYWARD_STORE_DIR" + revoked, ""},
+		{"revoke-user", []string{"revoke-user", strings.ToUpper(user)}, proxysStore, exitOK, "revoked user " + user + " in BYWARD_STORE_DIR" + revokedNoGrant, ""},
+		{"revoke-user with --key", []string{"revoke-user", "--key=" + strings.ToUpper(user)}, proxysStore, exitOK, "revoked user " + user + " in BYWARD_STORE_DIR" + revokedNoGrant, ""},
 		{"revoke-all", []string{"revoke-all", "--yes"}, proxysStore, exitOK, "revoked every user in BYWARD_STORE_DIR" + revoked, ""},
 	}
 	for _, tc := range cases {
@@ -486,6 +489,41 @@ func operatorEnv(t *testing.T, st operatorStore) (env []string, stateDir, counte
 	return env, stateDir, counter
 }
 
+// revoke-user says how many grants it deleted, and warns when there were none: for a mistyped key the
+// revocation is stored and cuts nobody off (#1320). It exits 0 all the same: an app-only caller never has a grant.
+func TestRevokeUserSaysHowManyGrantsItDeletedAndWarnsOfNone(t *testing.T) {
+	const user, other = "00000000-0000-0000-0000-00000000000a:11111111-1111-1111-1111-11111111111a", "00000000-0000-0000-0000-00000000000a:11111111-1111-1111-1111-11111111111b"
+	const warning = "byward: revoke-user: warning: no grant matched this key; if it is mistyped, the user still has access: compare it with user_key in the audit records. An app-only caller, or a user already revoked or signed out, has no grant\n"
+	for _, tc := range []struct {
+		grants int
+		said   string
+	}{{0, "no grant to delete"}, {1, "1 grant deleted"}, {2, "2 grants deleted"}} {
+		t.Run(tc.said, func(t *testing.T) {
+			env, stateDir, counter := operatorEnv(t, proxysStore)
+			s, err := sqlite.Open(context.Background(), sqlite.Options{Dir: stateDir, CounterFile: counter})
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := time.Now().Add(-time.Hour)
+			for i, subject := range append(slices.Repeat([]string{user}, tc.grants), other) {
+				if _, _, err := s.CreateGrant(context.Background(), store.Grant{ID: fmt.Sprint("g", i), ClientID: "c", Subject: subject, CreatedAt: created, ExpiresAt: created.Add(24 * time.Hour)}, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			code, stdout, stderr := runWith([]string{"revoke-user", user}, env...)
+			if want := "revoked user " + user + " in BYWARD_STORE_DIR: " + tc.said + ", and any token of theirs stops working within seconds\n"; code != exitOK || stdout != want {
+				t.Errorf("code %d, stdout %q; want 0 and %q", code, stdout, want)
+			}
+			if got := strings.Contains(stderr, warning); got != (tc.grants == 0) {
+				t.Errorf("stderr %q; want the warning %t: %q", stderr, tc.grants == 0, warning)
+			}
+		})
+	}
+}
+
 func TestRevokeUserHelpPrintsUsageAndExits0(t *testing.T) {
 	for _, flag := range []string{"-h", "--help"} {
 		t.Run(flag, func(t *testing.T) {
@@ -505,10 +543,10 @@ func TestRevokeUserTakesAnyKeyAfterKeyEqualsUnderOIDCAndNeverAKeyAfterDashes(t *
 		stdout string
 		stderr string
 	}{
-		{"--key=-odd-key", []string{"revoke-user", "--key=-odd-key"}, exitOK, "revoked user -odd-key in BYWARD_STORE_DIR" + revoked, ""},
+		{"--key=-odd-key", []string{"revoke-user", "--key=-odd-key"}, exitOK, "revoked user -odd-key in BYWARD_STORE_DIR" + revokedNoGrant, ""},
 		{"--key=", []string{"revoke-user", "--key="}, exitConfig, "", revokeUserUsage},
 		{"-- -odd-key", []string{"revoke-user", "--", "-odd-key"}, exitConfig, "", revokeUserUsage},
-		{"KEY -- cmd args", []string{"revoke-user", "alice", "--", "/bin/true", "arg"}, exitOK, "revoked user alice in BYWARD_STORE_DIR" + revoked, ""},
+		{"KEY -- cmd args", []string{"revoke-user", "alice", "--", "/bin/true", "arg"}, exitOK, "revoked user alice in BYWARD_STORE_DIR" + revokedNoGrant, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, _, _ := operatorEnv(t, proxysStore)
@@ -591,7 +629,7 @@ func TestRevokeAndNewEpochTakeAStdioUpstreamAfterDashes(t *testing.T) {
 		stdout string // the whole stdout: the store by its setting, never its path (#575)
 		stderr string // the whole stderr of a command that is not done; "" for a done one
 	}{
-		{"revoke-user revokes the user", []string{"revoke-user", user, "--"}, exitOK, "revoked user " + user + " in BYWARD_STORE_DIR" + revoked, ""},
+		{"revoke-user revokes the user", []string{"revoke-user", user, "--"}, exitOK, "revoked user " + user + " in BYWARD_STORE_DIR" + revokedNoGrant, ""},
 		{"revoke-all revokes every user", []string{"revoke-all", "--yes", "--"}, exitOK, "revoked every user in BYWARD_STORE_DIR" + revoked, ""},
 		{"store new-epoch refuses SQLite", []string{"store", "new-epoch", "--yes", "--"}, exitConfig, "", newEpochNeedsPostgres},
 		{"revoke-user without a key is a usage error", []string{"revoke-user", "--"}, exitConfig, "", revokeUserUsage},
@@ -650,6 +688,8 @@ const (
 	storeMissing = ": no byward store there: byward.db is missing; run the command with the proxy's settings (see docs/how-to/state.md)\n"
 	// revoked ends a revocation's success line, after the store's name.
 	revoked = ": their grants are gone and their tokens stop working within seconds\n"
+	// revokedNoGrant is the end of revoke-user's done message for a key without a grant.
+	revokedNoGrant = ": no grant to delete, and any token of theirs stops working within seconds\n"
 )
 
 // outputMatches reports whether got is want, where one {varies} in want stands for text byward does
@@ -851,9 +891,9 @@ func TestRevokeUserNamesACredentialShapedKeyOnlyByItsLength(t *testing.T) {
 			if tc.quoted != "" {
 				shown = tc.quoted
 			}
-			want := "revoked user " + shown + " in BYWARD_STORE_DIR" + revoked
+			want := "revoked user " + shown + " in BYWARD_STORE_DIR" + revokedNoGrant
 			if tc.hidden != "" {
-				want = "revoked user " + tc.hidden + ", a key that looks like a credential, in BYWARD_STORE_DIR" + revoked + hint
+				want = "revoked user " + tc.hidden + ", a key that looks like a credential, in BYWARD_STORE_DIR" + revokedNoGrant + hint
 			}
 			if code != exitOK || stdout != want {
 				t.Fatalf("code %d, stdout %q, stderr %q; want exit 0 and %q", code, stdout, stderr, want)

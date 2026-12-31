@@ -60,24 +60,28 @@ func operatorRevocationEvent(r store.Revocation) (e audit.Event, ok bool) {
 // RevokeUser is the operator's revoke-user (ADR-0006 §9, ADR-0010 §11): it deletes the user's grants
 // and records a cut-off, so every proxy using the same store refuses the user's access tokens at
 // its next deny-list sync and their refresh tokens at once. It runs beside a running proxy (the store
-// serializes the writers). It returns the canonical user key it revoked and the store it revoked
-// them in (storeName).
-func RevokeUser(ctx context.Context, cfg *config.Config, log *slog.Logger, key string) (user, where string, err error) {
+// serializes the writers). It returns the canonical user key it revoked, the store it revoked them in
+// (storeName) and how many grants it deleted. None is no failure: an app-only caller never has one, and
+// a user may hold an access token only.
+func RevokeUser(ctx context.Context, cfg *config.Config, log *slog.Logger, key string) (user, where string, grants int, err error) {
 	if cfg.NoAuth { // before the IdP, which is not configured then
-		return "", "", ErrNeedsAuthentication
+		return "", "", 0, ErrNeedsAuthentication
 	}
 	ip, err := newIdentityProvider(cfg, nil) // settings only; nothing is fetched
 	if err != nil {
-		return "", "", ConfigError{err} // as server.New reports it at startup (L174)
+		return "", "", 0, ConfigError{err} // as server.New reports it at startup (L174)
 	}
 	user, ok := ip.userKey(key)
 	if !ok {
-		return "", "", ErrNotAUserKey
+		return "", "", 0, ErrNotAUserKey
 	}
 	e, _ := operatorRevocationEvent(store.Revocation{Subject: user})
 	where, err = revoke(ctx, cfg, log, e,
-		func(st store.Grants, now time.Time) error { return st.RevokeSubject(ctx, user, now, now) })
-	return user, where, err
+		func(st store.Grants, now time.Time) (err error) {
+			grants, err = st.RevokeSubject(ctx, user, now, now)
+			return err
+		})
+	return user, where, grants, err
 }
 
 // RevokeAll is the operator's revoke-all, for incident response: the same as RevokeUser for every

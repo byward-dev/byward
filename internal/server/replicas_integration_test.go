@@ -189,7 +189,7 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, errUser := RevokeUser(context.Background(), cfg, discard, "00000000-0000-0000-0000-00000000000a:11111111-1111-1111-1111-11111111111a")
+		_, _, _, errUser := RevokeUser(context.Background(), cfg, discard, "00000000-0000-0000-0000-00000000000a:11111111-1111-1111-1111-11111111111a")
 		_, errAll := RevokeAll(context.Background(), cfg, discard)
 		_, _, errEpoch := NewEpoch(context.Background(), cfg, discard)
 		for name, err := range map[string]error{"revoke-user": errUser, "revoke-all": errAll, "new-epoch": errEpoch} {

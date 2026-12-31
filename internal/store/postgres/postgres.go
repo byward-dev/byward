@@ -273,21 +273,27 @@ func (s *Store) SetIdPTokens(ctx context.Context, id string, held, sealed []byte
 }
 
 // RevokeSubject implements store.Grants.
-func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) error {
+func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) (grants int, err error) {
 	if subject == "" {
-		return store.ErrInvalid
+		return 0, store.ErrInvalid
 	}
-	return s.write(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM grants WHERE subject = $1 AND created_at < $2", subject, ts(before)); err != nil {
+	err = s.write(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "DELETE FROM grants WHERE subject = $1 AND created_at < $2", subject, ts(before))
+		if err != nil {
 			return err
 		}
+		grants = int(tag.RowsAffected()) // set anew by a retried attempt
 		if _, err := tx.Exec(ctx, "DELETE FROM consents WHERE subject = $1 AND approved_at < $2", subject, ts(before)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO revocations (grant_id, subject, before, at) VALUES ('', $1, $2, $3)",
+		_, err = tx.Exec(ctx, "INSERT INTO revocations (grant_id, subject, before, at) VALUES ('', $1, $2, $3)",
 			subject, ts(before), ts(at))
 		return err
 	})
+	if err != nil {
+		return 0, err
+	}
+	return grants, nil
 }
 
 // RevokeAll implements store.Grants.

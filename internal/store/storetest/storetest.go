@@ -157,6 +157,14 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// revokeSubject revokes subject and returns how many grants that deleted.
+func revokeSubject(t *testing.T, s store.Store, subject string, before, at time.Time) int {
+	t.Helper()
+	n, err := s.RevokeSubject(ctx, subject, before, at)
+	must(t, err)
+	return n
+}
+
 func wantErr(t *testing.T, what string, err, want error) {
 	t.Helper()
 	if !errors.Is(err, want) {
@@ -241,7 +249,8 @@ func incompleteGrantsAndCutOffsAreInvalid(t *testing.T, s store.Store) {
 			}
 		})
 	}
-	wantErr(t, "RevokeSubject without a subject", s.RevokeSubject(ctx, "", t0, t0), store.ErrInvalid)
+	_, err := s.RevokeSubject(ctx, "", t0, t0)
+	wantErr(t, "RevokeSubject without a subject", err, store.ErrInvalid)
 	if revs, err := s.Revocations(ctx); err != nil || len(revs) != 0 {
 		t.Fatalf("revocations = %+v, %v; want none", revs, err)
 	}
@@ -492,17 +501,19 @@ func revokeUnknownGrantRecordsNothing(t *testing.T, s store.Store) {
 
 func revokeSubjectCutsOffEarlierGrants(t *testing.T, s store.Store) {
 	before := t0.Add(time.Hour)
-	old := grant("old", "tid:alice")
+	old, older := grant("old", "tid:alice"), grant("older", "tid:alice")
 	newer := grant("newer", "tid:alice")
 	newer.CreatedAt = before // not before the cut-off: kept
 	other := grant("other", "tid:bob")
-	for _, g := range []store.Grant{old, newer, other} {
+	for _, g := range []store.Grant{old, older, newer, other} {
 		mustCreate(t, s, g)
 		must(t, s.PutCode(ctx, pendingCode(g.ID)))
 		must(t, s.PutRefreshToken(ctx, refresh(g.ID, 1)))
 	}
 	at := before.Add(time.Second)
-	must(t, s.RevokeSubject(ctx, "tid:alice", before, at))
+	if n := revokeSubject(t, s, "tid:alice", before, at); n != 2 {
+		t.Errorf("%d grants deleted, want the 2 from before the cut-off", n)
+	}
 
 	_, err := s.Grant(ctx, "old")
 	wantErr(t, "grant before the cut-off", err, store.ErrNotFound)
@@ -518,7 +529,9 @@ func revokeSubjectCutsOffEarlierGrants(t *testing.T, s store.Store) {
 			t.Fatalf("refresh token of %s: %v", id, err)
 		}
 	}
-	must(t, s.RevokeSubject(ctx, "tid:nobody", before, at.Add(time.Second)))
+	if n := revokeSubject(t, s, "tid:nobody", before, at.Add(time.Second)); n != 0 {
+		t.Errorf("%d grants deleted for a subject without any, want 0", n)
+	}
 	revs, err := s.Revocations(ctx)
 	must(t, err)
 	want := []store.Revocation{{Subject: "tid:alice", Before: before, At: at}, {Subject: "tid:nobody", Before: before, At: at.Add(time.Second)}}
@@ -546,7 +559,7 @@ func revocationsAreOldestFirst(t *testing.T, s store.Store) {
 
 func cutOffRefusesLaterCreatedEarlierGrants(t *testing.T, s store.Store) {
 	before := t0.Add(time.Hour)
-	must(t, s.RevokeSubject(ctx, "tid:alice", before.In(otherZone), before))
+	revokeSubject(t, s, "tid:alice", before.In(otherZone), before)
 	inFlight := grant("in-flight", "tid:alice")
 	inFlight.CreatedAt = before.Add(-tick) // the login started just before revoke-user
 	_, _, err := s.CreateGrant(ctx, inFlight, 0)
@@ -586,7 +599,7 @@ func revokeSubjectAndCreateGrantNeverLeaveACoveredGrant(t *testing.T, s store.St
 		})
 		wg.Go(func() {
 			<-start
-			if err := s.RevokeSubject(ctx, subject, before, before); err != nil {
+			if _, err := s.RevokeSubject(ctx, subject, before, before); err != nil {
 				t.Errorf("RevokeSubject %s: %v", subject, err)
 			}
 		})
@@ -681,7 +694,8 @@ func revokeAllAndCreateGrantNeverLeaveACoveredGrant(t *testing.T, s store.Store)
 // every grant and every later login alone, so a zero value can never revoke everyone by mistake.
 func anEmptySubjectRevokesNobody(t *testing.T, s store.Store) {
 	mustCreate(t, s, grant("alice", "tid:alice"))
-	wantErr(t, "RevokeSubject without a subject", s.RevokeSubject(ctx, "", t0.Add(time.Hour), t0.Add(time.Hour)), store.ErrInvalid)
+	_, err := s.RevokeSubject(ctx, "", t0.Add(time.Hour), t0.Add(time.Hour))
+	wantErr(t, "RevokeSubject without a subject", err, store.ErrInvalid)
 	if _, err := s.Grant(ctx, "alice"); err != nil {
 		t.Fatalf("grant after a refused empty revocation: %v", err)
 	}
@@ -743,7 +757,7 @@ func collectRemovesOldRevocations(t *testing.T, s store.Store) {
 		mustCreate(t, s, grant("g", "tid:carol"))
 		must(t, s.RevokeGrant(ctx, "g", at))
 	}
-	userRow := func(at time.Time) { must(t, s.RevokeSubject(ctx, "tid:alice", at, at)) }
+	userRow := func(at time.Time) { revokeSubject(t, s, "tid:alice", at, at) }
 	allRow := func(at time.Time) { must(t, s.RevokeAll(ctx, at, at)) }
 	for _, tc := range []struct {
 		name string
@@ -926,7 +940,7 @@ func setIdPTokensAndRevokeSubjectNeverRestoreAGrant(t *testing.T, s store.Store)
 		})
 		wg.Go(func() {
 			<-start
-			if err := s.RevokeSubject(ctx, id, before, before); err != nil {
+			if _, err := s.RevokeSubject(ctx, id, before, before); err != nil {
 				t.Errorf("RevokeSubject %s: %v", id, err)
 			}
 		})
@@ -1835,7 +1849,7 @@ func revokeSubjectAndRevokeAllForgetConsentsBeforeTheCutOff(t *testing.T, s stor
 	for _, c := range []store.Consent{early, late, bob} {
 		must(t, s.RememberConsent(ctx, c))
 	}
-	must(t, s.RevokeSubject(ctx, "tid:alice", cut, cut))
+	revokeSubject(t, s, "tid:alice", cut, cut)
 	if remembered(t, s, early) || !remembered(t, s, late) || !remembered(t, s, bob) {
 		t.Fatal("revoke-user must forget exactly the subject's consents approved before the cut-off")
 	}

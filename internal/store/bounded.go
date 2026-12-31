@@ -57,7 +57,7 @@ func (b bounded) SetIdPTokens(ctx context.Context, id string, held, sealed []byt
 	return b.Store.SetIdPTokens(ctx, id, held, sealed)
 }
 
-func (b bounded) RevokeSubject(ctx context.Context, subject string, before, at time.Time) error {
+func (b bounded) RevokeSubject(ctx context.Context, subject string, before, at time.Time) (grants int, err error) {
 	ctx, cancel := b.bound(ctx)
 	defer cancel()
 	return b.Store.RevokeSubject(ctx, subject, before, at)

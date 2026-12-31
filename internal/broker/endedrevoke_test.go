@@ -319,7 +319,7 @@ func TestARevocationDuringASignInEndsItOnlyInsideItsWindow(t *testing.T) {
 						if kind == "revoke-all" {
 							revoked = e.st.RevokeAll(context.Background(), at, at)
 						} else {
-							revoked = e.st.RevokeSubject(context.Background(), subject, at, at)
+							_, revoked = e.st.RevokeSubject(context.Background(), subject, at, at)
 						}
 						e.now = e.now.Add(time.Millisecond)
 					})
