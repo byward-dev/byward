@@ -53,7 +53,7 @@ func TestUpstreamRefusalBecomesAReadableJSONRPCResponse(t *testing.T) {
 		wantBody        string // substring; "" means empty body
 	}{
 		{"403 on tools/call: tool error the model can read", 403, `forbidden`, "POST", toolsCall, 200,
-			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server denied this request; ask your operator.","type":"text"}],"isError":true}}`},
+			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server denied this request; ask your operator.","type":"text"}],"isError":true,"resultType":"complete"}}`},
 		{"401 on tools/call names the credential", 401, ``, "POST", toolsCall, 200, `rejected the proxy's credentials`},
 		{"403 on another method: JSON-RPC error", 403, ``, "POST", `{"jsonrpc":"2.0","id":"a-1","method":"initialize","params":{}}`, 200,
 			`{"error":{"code":-32603,"data":{"upstreamStatus":403},"message":"The upstream MCP server denied this request; ask your operator."},"id":"a-1","jsonrpc":"2.0"}`},
@@ -61,7 +61,7 @@ func TestUpstreamRefusalBecomesAReadableJSONRPCResponse(t *testing.T) {
 			`"missing role Mcp.Admin"`},
 		{"upstream's JSON-RPC answer of exactly the capture limit is relayed", 403, atLimit, "POST", toolsCall, 200, `"missing role"`},
 		{"upstream's JSON-RPC answer past the capture limit is not trusted", 403, atLimit + " ", "POST", toolsCall, 200,
-			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server denied this request; ask your operator.","type":"text"}],"isError":true}}`},
+			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server denied this request; ask your operator.","type":"text"}],"isError":true,"resultType":"complete"}}`},
 		{"upstream's JSON-RPC answer for another id is not trusted", 403, `{"jsonrpc":"2.0","id":8,"error":{"code":-32001,"message":"other"}}`, "POST", toolsCall, 200,
 			`"isError":true`},
 		{"notification: accepted", 403, ``, "POST", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, 202, ""},

@@ -72,7 +72,7 @@ func TestStalledUpstreamIsAnsweredAndDropped(t *testing.T) {
 		wantBody              string // substring; "" means empty body
 	}{
 		{"tools/call: tool error the model can read", "POST", toolsCall, 200,
-			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"` + answer.TimeoutMessage + `","type":"text"}],"isError":true}}`},
+			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"` + answer.TimeoutMessage + `","type":"text"}],"isError":true,"resultType":"complete"}}`},
 		{"another method: JSON-RPC error", "POST", `{"jsonrpc":"2.0","id":"a-1","method":"tools/list"}`, 200,
 			`{"error":{"code":-32603,"data":{"upstreamTimeout":true},"message":"` + answer.TimeoutMessage + `"},"id":"a-1","jsonrpc":"2.0"}`},
 		{"notification: accepted", "POST", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, 202, ""},

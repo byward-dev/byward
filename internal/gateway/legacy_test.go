@@ -121,9 +121,17 @@ func TestALegacyClientInitializesListsAndCallsThroughModernUpstreams(t *testing.
 	if names := listed(t, Tools, list); !slices.Equal(names, []string{"a_x", "b_y"}) {
 		t.Errorf("tools/list: %v, want [a_x b_y]", names)
 	}
+	b.setDown(true)
+	down := decoded(t, legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"b_y"}}`))["result"].(map[string]any)
+	b.setDown(false)
+	if down["isError"] != true {
+		t.Errorf("a call to an upstream that is down: %v, want byward's own tool error", down)
+	}
 	for _, k := range []string{"resultType", "ttlMs", "cacheScope"} {
-		if _, ok := res[k]; ok {
-			t.Errorf("tools/list result has %s, a 2026-07-28 key", k)
+		for what, r := range map[string]map[string]any{"tools/list": res, "byward's own tool error": down} {
+			if _, ok := r[k]; ok {
+				t.Errorf("%s result has %s, a 2026-07-28 key", what, k)
+			}
 		}
 	}
 	call := legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"b_y","arguments":{"q":1},"_meta":{"progressToken":"p1","IO.modelcontextprotocol/protocolVersion":"2025-06-18"}}}`,

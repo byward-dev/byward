@@ -30,7 +30,8 @@
 //
 // Flag -modern makes it a 2026-07-28 server (see serveModern), whose "progresshold" request sends one
 // progress notification and is then held, like "hold", until a "release"; a subscriptions/listen with
-// params.tag "holdack" is held the same way, unacknowledged, writing "holding listen" to stderr. With
+// params.tag "holdack" is held the same way, unacknowledged, writing "holding listen" to stderr, and a
+// tools/call to the tool "slow" is never answered. With
 // -mcp, a tools/call is held, silently, until a "release", except a call to the tool "elicit",
 // which asks the client. Flag -mcp makes it a 2025-11-25
 // JSON-RPC server instead (see serveMCP), whose "progresshold" is the modern one's; with -stubborn as well, it then
@@ -879,6 +880,9 @@ func serveModern() {
 					if *v == nil { // absent: null, so the result built around it is still JSON and is written
 						*v = json.RawMessage("null")
 					}
+				}
+				if call.Name == "slow" { // never answered
+					return
 				}
 				if call.Name != "elicit" { // any other tool is not found, as the default case answers
 					write(message{ID: id, Error: methodNotFound})

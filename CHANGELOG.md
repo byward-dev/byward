@@ -363,6 +363,11 @@ What changed in each byward release, for the operators who run it. The format fo
   **Not closed:** a client that reads nothing of a large answer from a direct resource's upstream, but keeps
   its connection open, still holds one of the resource's 64 in-flight slots until it disconnects, and one
   user can hold all 64 ([Known gaps](docs/security-posture.md#known-gaps)).
+- **byward's own tool errors have the `resultType` that MCP 2026-07-28 requires** ([#1359](https://github.com/byward-dev/byward/issues/1359)).
+  When byward answers a tool call itself, because the upstream is down, refused it or did not answer in time, or because no
+  downstream token could be had, the result lacked that field. The Python SDK, as a 2026-07-28 client, raised a validation error
+  instead of showing byward's message. A 2025-11-25 client of a direct resource gets the field too, which that version allows; one of a
+  gateway resource does not.
 
 ### Security
 

@@ -190,13 +190,25 @@ func TestALegacyInitializeThatTimesOutGetsPlainJSONAndNoSession(t *testing.T) {
 }
 
 func TestATimedOutToolCallGetsAToolResultWithIsError(t *testing.T) {
-	b := timed(newBridge(t, nil))
-	sid := b.initialize(t, "alice")
-	ev := eventsOf(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"slow","arguments":{}}}`))
-	b.expire(t)
-	const want = `{"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server did not answer in time; try again later, or ask your operator.","type":"text"}],"isError":true}}`
-	if got := ev.all(); len(got) != 1 || got[0] != want {
-		t.Fatalf("events %q, want the relay's tool result with isError: the model reads it", got)
+	for era, call := range map[string]func(t *testing.T) (*bridgeHarness, *http.Response){
+		"legacy": func(t *testing.T) (*bridgeHarness, *http.Response) {
+			b := timed(newBridge(t, nil))
+			return b, b.post(t, "alice", b.initialize(t, "alice"), `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"slow","arguments":{}}}`)
+		},
+		"modern": func(t *testing.T) (*bridgeHarness, *http.Response) {
+			b := timed(newModernBridge(t, nil))
+			return b, b.modern(t, "alice", modernBody(`5`, "tools/call", "", `"name":"slow","arguments":{}`))
+		},
+	} {
+		t.Run(era, func(t *testing.T) {
+			b, res := call(t)
+			ev := eventsOf(t, res)
+			b.expire(t)
+			const want = `{"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server did not answer in time; try again later, or ask your operator.","type":"text"}],"isError":true,"resultType":"complete"}}`
+			if got := ev.all(); len(got) != 1 || got[0] != want {
+				t.Fatalf("events %q, want the relay's tool result with isError: the model reads it", got)
+			}
+		})
 	}
 }
 

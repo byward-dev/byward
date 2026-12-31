@@ -247,7 +247,7 @@ func TestDownstreamRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 		fix       string // the alert line's whole reason
 	}{
 		{"consent missing, tools/call", &fakeidp.ConsentRequired, oboToolsCall,
-			`"isError":true`, `"admin_consent_url":"https://login.microsoftonline.com/`, `"reason":"consent_required"`, "", ""},
+			`"isError":true,"resultType":"complete"`, `"admin_consent_url":"https://login.microsoftonline.com/`, `"reason":"consent_required"`, "", ""},
 		{"Conditional Access, another method", &fakeidp.InteractionRequired, `{"jsonrpc":"2.0","id":"a","method":"tools/list"}`,
 			`"data":{"downstream":"interaction_required"}`, "Conditional Access", `"reason":"interaction_required"`, "", ""},
 		{"Entra unavailable", &fakeidp.TemporarilyUnavailable, oboToolsCall,

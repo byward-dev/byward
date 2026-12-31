@@ -22,7 +22,7 @@ func TestAnswerFollowsTheRefusalShapes(t *testing.T) {
 		wantBody           string // a substring; "" means empty
 	}{
 		{"tools/call: a tool error the model can read", "POST", toolsCall, 200,
-			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"` + msg + `","type":"text"}],"isError":true}}`},
+			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"` + msg + `","type":"text"}],"isError":true,"resultType":"complete"}}`},
 		{"another method: JSON-RPC error with data", "POST", `{"jsonrpc":"2.0","id":"a-1","method":"tools/list"}`, 200,
 			`{"error":{"code":-32603,"data":{"downstream":"consent_required"},"message":"` + msg + `"},"id":"a-1","jsonrpc":"2.0"}`},
 		{"notification: accepted", "POST", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, 202, ""},

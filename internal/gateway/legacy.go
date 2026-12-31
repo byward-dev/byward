@@ -338,7 +338,10 @@ func legacyAnswer(out http.ResponseWriter, w *capture, method string, id json.Ra
 	var kind string
 	_ = json.Unmarshal(res["resultType"], &kind)
 	if kind != "" && kind != "complete" {
-		writeJSON(out, http.StatusOK, answer.JSONRPC(method, id, "The tool asked for input this client cannot give through the gateway; use a client that speaks MCP "+Version+".", nil))
+		w.status = http.StatusOK
+		w.body.Reset()
+		w.body.Write(answer.JSONRPC(method, id, "The tool asked for input this client cannot give through the gateway; use a client that speaks MCP "+Version+".", nil))
+		legacyAnswer(out, w, method, id) // byward's own answer is in 2026-07-28 terms too
 		return
 	}
 	for _, k := range modernOnly {
