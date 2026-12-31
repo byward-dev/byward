@@ -1,0 +1,287 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/config"
+)
+
+// link makes a symbolic link at p to target and returns p.
+func link(t *testing.T, target, p string) string {
+	t.Helper()
+	if err := os.Symlink(target, p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// planned is the error of cfg's plan with the extra path p, read-write or not.
+func planned(cfg *config.Config, h isolationHost, p string, write bool) error {
+	u := &cfg.Resources[0].Upstream
+	u.StdioIsolationPaths = []config.IsolationPath{{Path: p, Write: write}}
+	_, _, err := planIsolation(cfg, u, h)
+	return err
+}
+
+// A key or store file that is a link out of its directory is byward's own where it leads (#1315): an
+// extra path there is refused, read-only too, naming the directory's setting, the link and its target.
+func TestAnExtraPathHoldingWhatALinkInAKeyOrStoreDirectoryLeadsToIsRefused(t *testing.T) {
+	for _, c := range []struct {
+		name, what, file string
+		set              func(*config.Config, string)
+	}{
+		{"a sealing key", "the sealing keys, BYWARD_KEYS_DIR", "k1", func(c *config.Config, d string) { c.KeysDir = d }},
+		{"an assertion key", "the identity assertion keys, BYWARD_ASSERTION_KEYS_DIR", "k1", func(c *config.Config, d string) { c.AssertionKeysDir = d }},
+		{"the database", "the store, BYWARD_STORE_DIR", "byward.db", func(c *config.Config, d string) { c.StoreDir = d }},
+		{"the database's WAL", "the store, BYWARD_STORE_DIR", "byward.db-wal", func(c *config.Config, d string) { c.StoreDir = d }},
+	} {
+		for _, write := range []bool{false, true} {
+			cfg, own, far := isolationCfg(t, "auto"), t.TempDir(), resolved(t, t.TempDir())
+			target := fileIn(t, far, "target")
+			given := link(t, target, filepath.Join(own, c.file))
+			c.set(cfg, own)
+			want := "BYWARD_STDIO_ISOLATION_PATHS: " + far + " overlaps " + target + ", where " + given + " leads (" + c.what + "), which an upstream process must not reach: remove it"
+			if err := planned(cfg, testHost(t, 9), far, write); err == nil || err.Error() != want {
+				t.Errorf("%s, write %t: %v,\nwant %s", c.name, write, err, want)
+			}
+		}
+	}
+}
+
+// A database not created yet is made where its link leads, so that place is byward's own already.
+func TestAnExtraPathWhereALinkedDatabaseWillBeCreatedIsRefused(t *testing.T) {
+	cfg, far := isolationCfg(t, "auto"), resolved(t, t.TempDir())
+	cfg.StoreDir = t.TempDir()
+	link(t, filepath.Join(far, "real.db"), filepath.Join(cfg.StoreDir, "byward.db"))
+	if err := planned(cfg, testHost(t, 9), far, true); err == nil || !strings.Contains(err.Error(), far+" overlaps "+far+"/real.db, where ") {
+		t.Errorf("%v, want a refusal naming where the database will be", err)
+	}
+}
+
+// A key file that is a link under a default path is readable by every process: on refuses, auto
+// reports it. Both name the setting, the link, its target and what to move.
+func TestAKeyLinkedUnderADefaultPathIsRefusedUnderOnAndReportedUnderAuto(t *testing.T) {
+	cfg, target := isolationCfg(t, "on"), resolved(t, "/etc/hosts")
+	etc := filepath.Dir(target)
+	given := link(t, "/etc/hosts", filepath.Join(cfg.KeysDir, "k1"))
+	own := target + ", where " + given + " leads (the sealing keys, BYWARD_KEYS_DIR)"
+	u := &cfg.Resources[0].Upstream
+	want := "BYWARD_STDIO_ISOLATION is on, but " + own + " is under " + etc + ", which every isolated upstream process can read: move what the link leads to out of " + etc
+	if _, _, err := planIsolation(cfg, u, testHost(t, 9)); err == nil || err.Error() != want {
+		t.Errorf("on: %v,\nwant %s", err, want)
+	}
+	u.StdioIsolation = "auto"
+	_, findings, err := planIsolation(cfg, u, testHost(t, 9))
+	if err != nil || len(findings) != 2 {
+		t.Fatalf("auto: %v, %v, want the pass and one finding", findings, err)
+	}
+	if f := findings[1]; f.message != "every isolated upstream process can read "+own+", because it is under "+etc+", which isolation allows" ||
+		!strings.HasPrefix(f.fix, "move what the link leads to out of "+etc+";") {
+		t.Errorf("auto: %+v, want it to name the setting, the link, its target and the move", f)
+	}
+}
+
+// secretVolume is a Kubernetes Secret or ConfigMap volume with keys: each is a link to ..data/<key>, and
+// ..data one to a directory beside it.
+func secretVolume(t *testing.T, keys ...string) string {
+	t.Helper()
+	d := resolved(t, t.TempDir())
+	const real = "..2026_12_31_00_00_00.1"
+	if err := os.Mkdir(filepath.Join(d, real), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link(t, real, filepath.Join(d, "..data"))
+	for _, k := range keys {
+		fileIn(t, filepath.Join(d, real), k)
+		link(t, "..data/"+k, filepath.Join(d, k))
+	}
+	return d
+}
+
+// A Secret volume under a default path is reported once, not again for each key's link inside it. A
+// file whose path no message may show is reported by what it is, with no word of a link.
+func TestASecretVolumeUnderADefaultPathIsReportedOnce(t *testing.T) {
+	cfg, h, keys, secret := isolationCfg(t, "auto"), testHost(t, 9), secretVolume(t, "k1", "k2"), secretVolume(t, "pasted-S3CRET")
+	h.resolve = func(p string) (string, error) { // /opt and /usr are the volumes
+		if v, ok := map[string]string{"/opt": keys, "/usr": secret}[p]; ok {
+			return v, nil
+		}
+		return filepath.EvalSymlinks(p)
+	}
+	cfg.KeysDir = keys
+	cfg.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`/pasted-S3CRET"}]}`, 0o600)
+	_, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range findings[1:] {
+		if strings.HasPrefix(f.message, "every isolated upstream process can read ") {
+			got[f.message], _, _ = strings.Cut(f.fix, ";")
+		}
+	}
+	want := map[string]string{
+		"every isolated upstream process can read " + keys + " (the sealing keys, BYWARD_KEYS_DIR), because it is under " + keys + ", which isolation allows":                     "move it out of " + keys,
+		"every isolated upstream process can read static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE, because it is under " + secret + ", which isolation allows": "move it out of " + secret,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("findings %v,\nwant %v", got, want)
+	}
+}
+
+// A Kubernetes Secret or ConfigMap volume holds each key as a link to ..data/<key>, and ..data is a
+// link to a directory beside it. Mounted outside /etc, /opt and /usr, as the Helm chart mounts them,
+// byward's files start under on with no finding, beside a :rw data volume.
+func TestKubernetesSecretVolumesStartUnderOnWithNoFinding(t *testing.T) {
+	volume := func(keys ...string) string { return secretVolume(t, keys...) }
+	cfg, tls := isolationCfg(t, "on"), volume("tls.crt", "tls.key")
+	cfg.KeysDir, cfg.AssertionKeysDir = volume("k1", "k2"), volume("a1")
+	cfg.TLSCertFile, cfg.TLSKeyFile = filepath.Join(tls, "tls.crt"), filepath.Join(tls, "tls.key")
+	cfg.EntraFederatedTokenFile = filepath.Join(volume("token"), "token")
+	u := &cfg.Resources[0].Upstream
+	u.TLSCAFile = filepath.Join(volume("ca.pem"), "ca.pem")
+	u.StdioIsolationPaths = []config.IsolationPath{{Path: t.TempDir(), Write: true}}
+	if _, findings, err := planIsolation(cfg, u, testHost(t, 9)); err != nil || len(findings) != 1 {
+		t.Errorf("%v, %v, want only the pass", findings, err)
+	}
+	// The volumes are still byward's own.
+	if err := planned(cfg, testHost(t, 9), cfg.KeysDir, false); err == nil || !strings.Contains(err.Error(), "BYWARD_KEYS_DIR") {
+		t.Errorf("the keys' volume as an extra path: %v, want a refusal", err)
+	}
+}
+
+// byward's program, its certificates and the links it follows to its own files are no secret: a
+// read-only extra path may hold them, and a default path does on every image. A read-write one is
+// refused, as a process could replace them (#1315).
+func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
+	env := func(h *isolationHost, k, v string) {
+		host := h.lookup
+		h.lookup = func(name string) (string, bool) {
+			if name == k {
+				return v, true
+			}
+			return host(name)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		want string // what the refusal calls it, after " overlaps "; %d is the extra path
+		own  func(t *testing.T, d string, cfg *config.Config, h *isolationHost)
+	}{
+		{"byward's program", "%d/x (byward's own program)", func(t *testing.T, d string, _ *config.Config, h *isolationHost) { h.program = fileIn(t, d, "x") }},
+		{"the TLS certificate", "%d/x (the TLS certificate, BYWARD_TLS_CERT_FILE)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) { c.TLSCertFile = fileIn(t, d, "x") }},
+		{"an upstream's client certificate", "%d/x (the upstream's client certificate, BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
+			c.Resources = append(c.Resources, config.Resource{Upstream: config.Upstream{TLSClientCertFile: fileIn(t, d, "x")}})
+		}},
+		{"an upstream's CA", "%d/x (the upstream's CA certificates, BYWARD_UPSTREAM_TLS_CA_FILE)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
+			c.Resources = append(c.Resources, config.Resource{Upstream: config.Upstream{TLSCAFile: fileIn(t, d, "x")}})
+		}},
+		{"SSL_CERT_FILE", "the trusted CA certificates, SSL_CERT_FILE", func(t *testing.T, d string, _ *config.Config, h *isolationHost) {
+			env(h, "SSL_CERT_FILE", fileIn(t, d, "x"))
+		}},
+		{"the second of SSL_CERT_DIR", "the trusted CA certificates, SSL_CERT_DIR", func(_ *testing.T, d string, _ *config.Config, h *isolationHost) {
+			env(h, "SSL_CERT_DIR", "/etc/ssl/certs:"+d)
+		}},
+		{"the temporary directory's link", "%d/x (a symbolic link byward follows to " + tempDirWhat + ")", func(t *testing.T, d string, _ *config.Config, h *isolationHost) {
+			h.tempDir = link(t, h.tempDir, filepath.Join(d, "x"))
+		}},
+		{"the second link of a chain to a key", "%d/x (a symbolic link byward follows to the sealing keys, BYWARD_KEYS_DIR)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
+			link(t, link(t, fileIn(t, t.TempDir(), "k1"), filepath.Join(d, "x")), filepath.Join(c.KeysDir, "k1"))
+		}},
+	} {
+		cfg, h, d := isolationCfg(t, "on"), testHost(t, 9), resolved(t, t.TempDir())
+		c.own(t, d, cfg, &h)
+		if err := planned(cfg, h, d, false); err != nil {
+			t.Errorf("%s, read-only: %v, want it planned", c.name, err)
+		}
+		want := d + " overlaps " + strings.ReplaceAll(c.want, "%d", d) + ", which an upstream process must not reach: remove it"
+		if err := planned(cfg, h, d, true); err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%s, read-write: %v,\nwant it to end %s", c.name, err, want)
+		}
+	}
+}
+
+// Every image keeps byward's program under a default path, which each process can read: no finding.
+func TestBywardsProgramUnderADefaultPathIsNotReported(t *testing.T) {
+	cfg, h := isolationCfg(t, "on"), testHost(t, 9)
+	h.program = "/usr/bin/true"
+	if _, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err != nil || len(findings) != 1 {
+		t.Errorf("%v, %v, want only the pass", findings, err)
+	}
+}
+
+// Two names of one file or directory are one (#1315): a second hard link, and on a file system that
+// ignores case, another spelling of a directory above the own path.
+func TestAnExtraPathIsComparedByIdentityOnDiskToo(t *testing.T) {
+	cfg, other := isolationCfg(t, "auto"), filepath.Join(resolved(t, t.TempDir()), "other")
+	cfg.TLSKeyFile = fileIn(t, t.TempDir(), "tls.key")
+	if err := os.Link(cfg.TLSKeyFile, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := planned(cfg, testHost(t, 9), other, false); err == nil || !strings.Contains(err.Error(), "BYWARD_TLS_KEY_FILE") {
+		t.Errorf("a hard link to the TLS key: %v, want a refusal", err)
+	}
+
+	parent := resolved(t, t.TempDir())
+	dir, spelled := filepath.Join(parent, "data"), filepath.Join(parent, "DATA")
+	if err := os.MkdirAll(filepath.Join(dir, "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(spelled); err != nil {
+		t.Skip("this file system tells case apart")
+	}
+	cfg.KeysDir = filepath.Join(dir, "keys")
+	if err := planned(cfg, testHost(t, 9), spelled, false); err == nil || !strings.Contains(err.Error(), "BYWARD_KEYS_DIR") {
+		t.Errorf("another spelling of the keys' parent: %v, want a refusal", err)
+	}
+}
+
+// Opening the store replaces a counter file that is a link with a file of its own, so startup refuses
+// a link into an extra path before that (#1315): the store is never opened, and the link stays.
+func TestALinkedCounterFileInAnExtraPathIsRefusedBeforeTheStoreOpens(t *testing.T) {
+	withABI(t, func() (int, error) { return 9, nil })
+	orig := wireStore
+	t.Cleanup(func() { wireStore = orig })
+	opened := false
+	wireStore = func(ctx context.Context, cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
+		opened = true
+		return orig(ctx, cfg, log, rec)
+	}
+	cfg, shared := stdioAuthConfig(t, "/bin/sh"), resolved(t, t.TempDir())
+	hostTemp(t)
+	cfg.StoreCounterFile = link(t, filepath.Join(shared, "counter"), filepath.Join(t.TempDir(), "store-writes"))
+	cfg.Resources[0].Upstream.StdioIsolationPaths = []config.IsolationPath{{Path: shared, Write: true}}
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
+	if s != nil {
+		_ = s.closeStore()
+	}
+	if err == nil || !strings.Contains(err.Error(), "the store's counter, BYWARD_STORE_COUNTER_FILE") {
+		t.Errorf("New = %v, want a refusal naming the counter file", err)
+	}
+	if opened {
+		t.Error("the store was opened before the refusal")
+	}
+	if _, err := os.Readlink(cfg.StoreCounterFile); err != nil {
+		t.Errorf("the counter file is no longer the link: %v", err)
+	}
+}
+
+// hostTemp gives the running host's plan a temporary directory of its own: the test's other
+// directories are inside the real one, which byward owns whole.
+func hostTemp(t *testing.T) {
+	t.Helper()
+	real, tmp := hostIsolation, t.TempDir()
+	hostIsolation = func() isolationHost {
+		h := real()
+		h.tempDir = tmp
+		return h
+	}
+	t.Cleanup(func() { hostIsolation = real })
+}

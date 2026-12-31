@@ -108,6 +108,21 @@ func newCommand(argv []string, operatorEnv map[string]string, proxyEnv func(stri
 	return c, nil
 }
 
+// makeAbsolute joins a relative path to the working directory. The path is not cleaned: the kernel
+// takes a .. from where a link before it leads, so a cleaned one can name another program than the
+// one configured, which newCommand found and the isolation plan checks (#1315).
+func (c *command) makeAbsolute() error {
+	if filepath.IsAbs(c.path) {
+		return nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("stdio: command: %w", err)
+	}
+	c.path = wd + string(filepath.Separator) + c.path
+	return nil
+}
+
 // childPath is the PATH the upstream process will see; the command is resolved against it, not
 // against the proxy's PATH. operator reports that it comes from the operator env.
 func (c command) childPath(proxyEnv func(string) (string, bool)) (path string, operator bool) {

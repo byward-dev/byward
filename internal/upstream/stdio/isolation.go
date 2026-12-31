@@ -132,11 +132,10 @@ func CommandPaths(argv []string, operatorEnv map[string]string, lookupEnv func(s
 	if err != nil {
 		return nil, err
 	}
-	path, err := filepath.Abs(c.path) // as New passes it to the launcher
-	if err != nil {
-		return nil, fmt.Errorf("stdio: command: %w", err)
+	if err := c.makeAbsolute(); err != nil { // as New passes it to the launcher
+		return nil, err
 	}
-	out := []CommandPath{{Path: path, Hidden: c.pathHidden}}
+	out := []CommandPath{{Path: c.path, Hidden: c.pathHidden}}
 	for i, a := range c.args {
 		if !filepath.IsAbs(a) || strings.Contains(a, SessionDirPlaceholder) {
 			continue

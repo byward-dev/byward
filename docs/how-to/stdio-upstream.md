@@ -393,7 +393,20 @@ cleared (for CIFS, `file_mode=0660,dir_mode=0770`, see mount.cifs(8)) or keep da
 **byward's own files.** byward refuses an extra path, or a command directory, that holds or sits
 inside its keys, store, secret files or temporary directory. The secret files include each static
 client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace exporter's client key
-(`OTEL_EXPORTER_OTLP_CLIENT_KEY`, `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`). Keep those out of `/etc`, `/opt` and
+(`OTEL_EXPORTER_OTLP_CLIENT_KEY`, `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`).
+
+- A key file or store file that is a symbolic link counts where it leads, and so does any other of
+  these paths. A Kubernetes Secret volume holds its files as links inside the volume, so it counts as
+  the volume.
+- A `:rw` path is also refused when it holds one of those links, or a file every process may read but
+  none may change: byward's own program, its TLS certificate, an upstream's client certificate or CA
+  file, and what `SSL_CERT_FILE` and `SSL_CERT_DIR` name.
+- Paths are compared by name and by identity on disk, so another spelling or a second mount of the
+  same directory is recognised. byward doesn't recognise a mount of a directory *above* its own: with
+  the host's `/srv` mounted at `/data` and `/srv/keys` at `/keys`, it can't tell that `/data` holds
+  the keys. Don't list such a mount.
+
+Keep byward's own files out of `/etc`, `/opt` and
 `/usr` too: a file there is readable by every process. Under `auto` byward then isolates anyway and
 names the file at every start and in `doctor`; under `on` it refuses to start. Mount secrets under a
 path such as `/run/secrets/byward/` ([Deploy](deploy.md)).

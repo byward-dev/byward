@@ -195,7 +195,10 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	linkedModels, linkedData := linkTo(t, models), linkTo(t, data)
+	linkedModels, linkedData, outside := linkTo(t, models), linkTo(t, data), filepath.Join(data, "outside")
+	if err := os.Symlink(t.TempDir(), outside); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name  string
 		paths []config.IsolationPath
@@ -206,6 +209,7 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 		{"listed before the read-write one", []config.IsolationPath{{Path: models}, {Path: data, Write: true}}, models + " is inside " + data + ", which is read-write"},
 		{"the read-write path again, read-only", []config.IsolationPath{{Path: data, Write: true}, {Path: data}}, data + " is also listed read-write, as " + data},
 		{"a path inside it, through a link", []config.IsolationPath{{Path: data, Write: true}, {Path: linkedModels}}, linkedModels + " is inside " + data + ", which is read-write"},
+		{"a path outside it, through a link inside it", []config.IsolationPath{{Path: data, Write: true}, {Path: outside}}, outside + " is reached through a symbolic link inside " + data + ", which is read-write"},
 		{"the read-write path again, through a link", []config.IsolationPath{{Path: data, Write: true}, {Path: linkedData}}, linkedData + " is also listed read-write, as " + data},
 		{"read-write inside read-only", []config.IsolationPath{{Path: data}, {Path: cache, Write: true}}, ""},
 		{"read-write beside read-write", []config.IsolationPath{{Path: models, Write: true}, {Path: cache, Write: true}}, ""},
@@ -565,7 +569,7 @@ func TestALinkLoopEndsTheWalkForCodeUnderAReadWritePath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := reachedEntries(a); !slices.Contains(got, a) || !slices.Contains(got, b) {
+	if got, _ := reachedEntries(a); !slices.Contains(got, a) || !slices.Contains(got, b) {
 		t.Errorf("reached %v, want both links", got)
 	}
 }
@@ -942,6 +946,7 @@ func TestACommandInsideBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
 		for _, mode := range []string{"auto", "on"} {
 			t.Run(c.name+"/"+mode, func(t *testing.T) {
 				h := testHost(t, 9)
+				h.tempDir = resolved(t, h.tempDir)
 				dir := filepath.Join(h.tempDir, "bin")
 				if err := os.Mkdir(dir, 0o700); err != nil {
 					t.Fatal(err)
@@ -949,7 +954,7 @@ func TestACommandInsideBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
 				cmd := executableIn(t, dir, "server")
 				cfg := isolationCfg(t, mode)
 				// on's own refusal would advise listing the directory, which would then be refused too.
-				want := "overlaps " + resolved(t, h.tempDir) + " (byward's temporary directory, TMPDIR), so isolation cannot allow it"
+				want := "overlaps " + h.tempDir + " (byward's temporary directory, TMPDIR), so isolation cannot allow it"
 				cfg.Resources[0].Upstream.Command = []string{cmd}
 				if c.hidden {
 					cfg.Resources[0].Upstream.Command, cfg.Resources[0].Upstream.Env = []string{"server"}, map[string]string{"PATH": dir}
@@ -996,7 +1001,7 @@ func TestAnOwnPathUnderADefaultPathFailsDoctorUnderAutoAndRefusesUnderOn(t *test
 		edit       func(*config.Config, *isolationHost)
 	}{
 		{"a TLS key under /etc", "every isolated upstream process can read " + etc + "/passwd (the TLS key, BYWARD_TLS_KEY_FILE), because it is under " + etc,
-			func(c *config.Config, _ *isolationHost) { c.TLSKeyFile = "/etc/passwd" }},
+			func(c *config.Config, _ *isolationHost) { c.TLSKeyFile = etc + "/passwd" }},
 		{"the temporary directory under /usr", "it holds every session directory, so each upstream process can read the others' files",
 			func(_ *config.Config, h *isolationHost) { h.tempDir = "/usr/byward-test-missing/tmp" }},
 		{"a static client's secret file under /etc, named without its path", "every isolated upstream process can read static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE, because it is under " + etc,

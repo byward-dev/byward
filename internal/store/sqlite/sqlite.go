@@ -37,6 +37,17 @@ const DefaultDir = "/var/lib/byward"
 // fileName is the database file inside the state directory; back up this file (with its -wal).
 const fileName = "byward.db"
 
+// Files are the files SQLite keeps the store of the state directory dir in: the database, its WAL and
+// its shared memory. For a database that is a symbolic link, SQLite keeps the other two beside its
+// target.
+func Files(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	db := filepath.Join(dir, fileName)
+	return []string{db, db + "-wal", db + "-shm"}
+}
+
 const busyTimeoutMS = 5000
 
 // Options configure Open.
@@ -98,8 +109,8 @@ func CheckPaths(opts Options) error {
 	case err == nil && !fi.IsDir():
 		return errors.New("sqlite store: the state directory is not a directory")
 	case err == nil:
-		for _, name := range []string{fileName, fileName + "-wal", fileName + "-shm"} {
-			f := filepath.Join(opts.Dir, name)
+		for _, f := range Files(opts.Dir) {
+			name := filepath.Base(f)
 			// Open creates the database through a symlink whose target's directory exists (O_CREATE);
 			// SQLite does not do that for its WAL and SHM files.
 			if err := regularIfPresent(f, name == fileName); err != nil {
