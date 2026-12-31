@@ -61,8 +61,8 @@ func operatorRevocationEvent(r store.Revocation) (e audit.Event, ok bool) {
 // and records a cut-off, so every proxy using the same store refuses the user's access tokens at
 // its next deny-list sync and their refresh tokens at once. It runs beside a running proxy (the store
 // serializes the writers). It returns the canonical user key it revoked, the store it revoked them in
-// (storeName) and how many grants it deleted. None is no failure: an app-only caller never has one, and
-// a user may hold an access token only.
+// (storeName) and how many grants it deleted. None is no failure: an app-only caller never has one, nor
+// has a user whose sign-ins have all ended.
 func RevokeUser(ctx context.Context, cfg *config.Config, log *slog.Logger, key string) (user, where string, grants int, err error) {
 	if cfg.NoAuth { // before the IdP, which is not configured then
 		return "", "", 0, ErrNeedsAuthentication

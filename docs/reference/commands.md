@@ -396,8 +396,7 @@ each running proxy at its next deny-list sync ([where it is recorded](../how-to/
 It acts only on the store a proxy already uses, and prints the user, that store (`BYWARD_STORE_DIR`,
 never its path, or the PostgreSQL database, never the DSN) and how many grants it deleted. When there were
 none, it also warns on standard error, and still exits 0: the revocation is stored, but a mistyped key
-cuts nobody off. An app-only caller never has a grant, nor has a user who was revoked or signed out
-already. Where the settings point at no byward store (no
+cuts nobody off. An app-only caller never has a grant, nor has a user whose sign-ins have all ended. Where the settings point at no byward store (no
 `byward.db` in `BYWARD_STORE_DIR`, or a database that does not exist or holds no byward schema), it
 exits 2 naming the setting (and, for PostgreSQL, the database), having created and written nothing: a mistyped
 setting is never taken for a done revocation. It never migrates: a store at another byward version's
