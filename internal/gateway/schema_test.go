@@ -245,7 +245,7 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		{Site: "resume: Invalid params: inputResponses lacks the", Revision: modern, Method: "tools/call", Want: "inputResponses lacks", Send: parked(func(g *Gateway, state string) *httptest.ResponseRecorder {
 			return postID(g, caller("alice"), "tools/call", `"name":"l_x","requestState":"`+state+`"`, elicits(`{}`))
 		})},
-		{Site: "stateRefusal: Invalid or expired requestState", Revision: modern, Method: "tools/call", Want: "expired requestState", Send: parked(func(g *Gateway, state string) *httptest.ResponseRecorder {
+		{Site: "stateError: Invalid or expired requestState", Revision: modern, Method: "tools/call", Want: "expired requestState", Send: parked(func(g *Gateway, state string) *httptest.ResponseRecorder {
 			return postID(g, caller("bob"), "tools/call", resumeParams(state, "1"), elicits(`{}`))
 		})},
 
