@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,6 +32,10 @@ var relayCases = []struct {
 	{"AnAnswerIsTakenOnceAndOnlyByItsOwnerOldestFirst", anAnswerIsTakenOnceAndOnlyByItsOwnerOldestFirst},
 	{"AnAnswerIsTakenBackOnlyBeforeItsOwnerTookIt", anAnswerIsTakenBackOnlyBeforeItsOwnerTookIt},
 	{"ATakeAndATakeBackOfOneAnswerHaveOneWinner", aTakeAndATakeBackOfOneAnswerHaveOneWinner},
+	{"ARoundIsGivenUpUntilItHasItsOutcome", aRoundIsGivenUpUntilItHasItsOutcome},
+	{"AnOwnerFindsItsOwnLiveRoundsGivenUp", anOwnerFindsItsOwnLiveRoundsGivenUp},
+	{"AGiveUpAndAnOutcomeOfOneRoundHaveOneWinner", aGiveUpAndAnOutcomeOfOneRoundHaveOneWinner},
+	{"AGiveUpAndATakeOfOneAnswerAgreeOnWhetherItWasTaken", aGiveUpAndATakeOfOneAnswerAgreeOnWhetherItWasTaken},
 	{"ConcurrentTakesGiveEachAnswerOnce", concurrentTakesGiveEachAnswerOnce},
 	{"ConcurrentTakesOfAnOutcomeGiveItOnce", concurrentTakesOfAnOutcomeGiveItOnce},
 	{"AnOwnersSpendAndAnAnswerRacingForOneRoundHaveOneWinner", anOwnersSpendAndAnAnswerRacingForOneRoundHaveOneWinner},
@@ -221,6 +227,163 @@ func aTakeAndATakeBackOfOneAnswerHaveOneWinner(t *testing.T, s RelayStore) {
 	}
 }
 
+// giveUp is GiveUp's answer at t0, failing the test on an error.
+func giveUp(t *testing.T, s store.Relay, r store.RelayRound) (gaveUp, taken bool) {
+	t.Helper()
+	gaveUp, taken, err := s.GiveUp(ctx, r, t0)
+	must(t, err)
+	return gaveUp, taken
+}
+
+// givenUp is GivenUp's answer for r1 at t0, by park, failing the test on an error.
+func givenUp(t *testing.T, s store.Relay, rounds ...store.RelayRound) []string {
+	t.Helper()
+	got, err := s.GivenUp(ctx, "r1", rounds, t0)
+	must(t, err)
+	parks := []string{}
+	for _, r := range got {
+		parks = append(parks, r.Park)
+	}
+	slices.Sort(parks)
+	return parks
+}
+
+// A waiter gives a round up from the moment it is answered until it has its outcome, once; the give-up
+// says whether the owner had taken the answer. After it the owner takes no answer and puts no outcome,
+// and the round stays spent. An outcome put first stays for its waiter.
+func aRoundIsGivenUpUntilItHasItsOutcome(t *testing.T, s RelayStore) {
+	put := func(r store.RelayRound) { must(t, s.PutAnswer(ctx, answer(r.Park, r.Round, "yes"), t0)) }
+	take := func(r store.RelayRound) { put(r); takeAnswers(t, s, "r1", 10) }
+	outcome := func(r store.RelayRound) { take(r); must(t, s.PutOutcome(ctx, r, []byte("done"), t0)) }
+	for _, tc := range []struct {
+		name          string
+		before        func(store.RelayRound)
+		gaveUp, taken bool
+	}{
+		{"never given", func(store.RelayRound) {}, false, false},
+		{"spent by its owner", func(r store.RelayRound) { must(t, s.SpendRound(ctx, r, t0, t0.Add(parkTime))) }, false, false},
+		{"answered", put, true, false},
+		{"taken", take, true, true},
+		{"taken back", func(r store.RelayRound) {
+			put(r)
+			if ok, err := s.TakeBack(ctx, r, t0); err != nil || !ok {
+				t.Fatalf("TakeBack = %v, %v; want true", ok, err)
+			}
+		}, false, false},
+		{"given up", func(r store.RelayRound) { take(r); giveUp(t, s, r) }, false, false},
+		{"with its outcome", outcome, false, false},
+		{"with its outcome taken", func(r store.RelayRound) {
+			outcome(r)
+			if _, ok, err := s.TakeOutcome(ctx, r, t0); err != nil || !ok {
+				t.Fatalf("TakeOutcome = %v, %v; want the outcome", ok, err)
+			}
+		}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := round(tc.name, 1)
+			tc.before(r)
+			if gaveUp, taken := giveUp(t, s, r); gaveUp != tc.gaveUp || taken != tc.taken {
+				t.Fatalf("GiveUp = %v, taken %v; want %v, %v", gaveUp, taken, tc.gaveUp, tc.taken)
+			}
+			if tc.gaveUp {
+				if got := takeAnswers(t, s, "r1", 10); len(got) != 0 {
+					t.Errorf("the owner's take after the give-up = %+v, want none", got)
+				}
+				wantErr(t, "PutOutcome after the give-up", s.PutOutcome(ctx, r, []byte("x"), t0), store.ErrNotFound)
+				wantErr(t, "PutAnswer after the give-up", s.PutAnswer(ctx, answer(r.Park, 1, "yes"), t0), store.ErrConsumed)
+			}
+		})
+	}
+	if got, ok, err := s.TakeOutcome(ctx, round("with its outcome", 1), t0); err != nil || !ok || string(got) != "done" {
+		t.Errorf("TakeOutcome after a give-up that came too late = %q, %v, %v; want the outcome", got, ok, err)
+	}
+}
+
+// An owner finds the rounds it asks about that were given up: not another owner's, another round of
+// the same park, one still taken or one expired. It may ask about none, and at most MaxGivenUp.
+func anOwnerFindsItsOwnLiveRoundsGivenUp(t *testing.T, s RelayStore) {
+	theirs := answer("theirs", 1, "yes")
+	theirs.Owner = "r3"
+	for _, a := range []store.RelayAnswer{answer("up", 1, "yes"), answer("up", 2, "yes"), answer("up too", 1, "yes"), answer("unasked", 1, "yes"), answer("running", 1, "yes"), theirs} {
+		must(t, s.PutAnswer(ctx, a, t0))
+	}
+	takeAnswers(t, s, "r1", 10)
+	for _, r := range []store.RelayRound{round("up", 1), round("up too", 1), round("unasked", 1), round("theirs", 1)} {
+		if gaveUp, _ := giveUp(t, s, r); !gaveUp {
+			t.Fatalf("GiveUp(%+v) = false, want true", r)
+		}
+	}
+	asked := []store.RelayRound{round("up", 1), round("up", 2), round("up too", 1), round("running", 1), round("theirs", 1), round("never", 1)}
+	got, err := s.GivenUp(ctx, "r1", asked, t0)
+	must(t, err)
+	slices.SortFunc(got, func(a, b store.RelayRound) int { return strings.Compare(a.Park, b.Park) })
+	if want := []store.RelayRound{round("up", 1), round("up too", 1)}; !slices.Equal(got, want) {
+		t.Errorf("GivenUp = %+v, want %+v", got, want)
+	}
+	if got, err := s.GivenUp(ctx, "r1", asked, t0.Add(parkTime)); err != nil || len(got) != 0 {
+		t.Errorf("GivenUp at the expiry = %+v, %v; want none", got, err)
+	}
+	if got := givenUp(t, s); len(got) != 0 {
+		t.Errorf("GivenUp of no rounds = %v, want none", got)
+	}
+	most := slices.Repeat([]store.RelayRound{round("never", 1)}, store.MaxGivenUp)
+	if got := givenUp(t, s, most...); len(got) != 0 {
+		t.Errorf("GivenUp of MaxGivenUp rounds = %v, want none", got)
+	}
+	if _, err := s.GivenUp(ctx, "r1", append(most, round("never", 1)), t0); !errors.Is(err, store.ErrInvalid) {
+		t.Errorf("GivenUp of more than MaxGivenUp rounds: %v, want ErrInvalid", err)
+	}
+}
+
+// A give-up by the waiter racing the owner's outcome: exactly one of them wins. When the outcome
+// does, the waiter can take it at once; when the give-up does, the owner finds it.
+func aGiveUpAndAnOutcomeOfOneRoundHaveOneWinner(t *testing.T, s RelayStore) {
+	for i := range 50 {
+		r := round(fmt.Sprintf("race%d", i), 1)
+		must(t, s.PutAnswer(ctx, answer(r.Park, 1, "yes"), t0))
+		takeAnswers(t, s, "r1", 10)
+		var gaveUp, taken, readable bool
+		var errUp, errPut, errTake error
+		var wg sync.WaitGroup
+		wg.Go(func() { errPut = s.PutOutcome(ctx, r, []byte("done"), t0) })
+		wg.Go(func() {
+			if gaveUp, taken, errUp = s.GiveUp(ctx, r, t0); errUp == nil && !gaveUp {
+				_, readable, errTake = s.TakeOutcome(ctx, r, t0)
+			}
+		})
+		wg.Wait()
+		must(t, errUp)
+		must(t, errTake)
+		switch {
+		case gaveUp && (!taken || !errors.Is(errPut, store.ErrNotFound) || len(givenUp(t, s, r)) != 1):
+			t.Fatalf("run %d: given up, taken %v, but PutOutcome: %v, GivenUp %v; want ErrNotFound and the round", i, taken, errPut, givenUp(t, s, r))
+		case !gaveUp && (errPut != nil || !readable):
+			t.Fatalf("run %d: not given up, but PutOutcome: %v, and the outcome readable = %v; want it put and readable", i, errPut, readable)
+		}
+	}
+}
+
+// A give-up by the waiter racing the owner's take of the answer always gives the round up, and says
+// taken exactly when the owner got the answer.
+func aGiveUpAndATakeOfOneAnswerAgreeOnWhetherItWasTaken(t *testing.T, s RelayStore) {
+	for i := range 50 {
+		r := round(fmt.Sprintf("race%d", i), 1)
+		must(t, s.PutAnswer(ctx, answer(r.Park, 1, "yes"), t0))
+		var got []store.RelayAnswer
+		var gaveUp, taken bool
+		var errTake, errUp error
+		var wg sync.WaitGroup
+		wg.Go(func() { got, errTake = s.TakeAnswers(ctx, "r1", t0, 10) })
+		wg.Go(func() { gaveUp, taken, errUp = s.GiveUp(ctx, r, t0) })
+		wg.Wait()
+		must(t, errTake)
+		must(t, errUp)
+		if !gaveUp || taken != (len(got) == 1) {
+			t.Fatalf("run %d: the owner took %d answers, GiveUp = %v, taken %v; want it given up, and taken as the owner says", i, len(got), gaveUp, taken)
+		}
+	}
+}
+
 // Several takes by the owner at once give each answer to one of them.
 func concurrentTakesGiveEachAnswerOnce(t *testing.T, s RelayStore) {
 	const n = 40
@@ -372,6 +535,9 @@ func nothingExpiredIsGivenAndCollectDeletesOnlyExpiredRounds(t *testing.T, s Rel
 	if ok, err := s.TakeBack(ctx, round("held", 1), end); err != nil || ok {
 		t.Errorf("TakeBack at the expiry = %v, %v; want false", ok, err)
 	}
+	if gaveUp, _, err := s.GiveUp(ctx, round("held", 1), end); err != nil || gaveUp {
+		t.Errorf("GiveUp at the expiry = %v, %v; want false", gaveUp, err)
+	}
 	wantErr(t, "PutOutcome at the expiry", s.PutOutcome(ctx, round("taken", 1), []byte("x"), end), store.ErrNotFound)
 	if got, ok, err := s.TakeOutcome(ctx, round("outcome", 1), end); err != nil || ok {
 		t.Errorf("TakeOutcome at the expiry = %q, %v, %v; want none", got, ok, err)
@@ -464,6 +630,12 @@ func incompleteRoundsAndAnswersAreInvalid(t *testing.T, s RelayStore) {
 		if _, err := s.TakeBack(ctx, r, t0); !errors.Is(err, store.ErrInvalid) {
 			t.Errorf("TakeBack(%+v): %v, want ErrInvalid", r, err)
 		}
+		if _, _, err := s.GiveUp(ctx, r, t0); !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("GiveUp(%+v): %v, want ErrInvalid", r, err)
+		}
+		if _, err := s.GivenUp(ctx, "r1", []store.RelayRound{r}, t0); !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("GivenUp(%+v): %v, want ErrInvalid", r, err)
+		}
 		wantErr(t, "PutOutcome", s.PutOutcome(ctx, r, []byte("x"), t0), store.ErrInvalid)
 		if _, _, err := s.TakeOutcome(ctx, r, t0); !errors.Is(err, store.ErrInvalid) {
 			t.Errorf("TakeOutcome(%+v): %v, want ErrInvalid", r, err)
@@ -549,6 +721,15 @@ func anAnswerOrOutcomeWakesItsReplicaOnlyAndABurstLeavesOneSignal(t *testing.T, 
 	if Signalled(r1, 300*time.Millisecond) || Signalled(r3, 0) {
 		t.Error("a replica the outcome is not for was woken")
 	}
+	must(t, s.PutAnswer(ctx, answer("p", 2, "yes"), t0))
+	Drain(r1)
+	giveUp(t, s, round("p", 2))
+	if !Signalled(r1, 5*time.Second) {
+		t.Fatal("the owner was not woken by the give-up")
+	}
+	if Signalled(r2, 300*time.Millisecond) || Signalled(r3, 0) {
+		t.Error("a replica the give-up is not for was woken")
+	}
 
 	for i := range 1000 {
 		must(t, s.PutAnswer(ctx, answer("burst", i+1, "yes"), t0))
@@ -595,6 +776,11 @@ func relayCallsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s RelayStor
 		"PutAnswer":   func() error { return s.PutAnswer(ended, answer("new2", 1, "yes"), t0) },
 		"TakeAnswers": func() error { _, err := s.TakeAnswers(ended, "r1", t0, 10); return err },
 		"TakeBack":    func() error { _, err := s.TakeBack(ended, round("back", 1), t0); return err },
+		"GiveUp":      func() error { _, _, err := s.GiveUp(ended, round("back", 1), t0); return err },
+		"GivenUp": func() error {
+			_, err := s.GivenUp(ended, "r1", []store.RelayRound{round("held", 1)}, t0)
+			return err
+		},
 		"PutOutcome":  func() error { return s.PutOutcome(ended, round("held", 1), []byte("x"), t0) },
 		"TakeOutcome": func() error { _, _, err := s.TakeOutcome(ended, round("held", 1), t0); return err },
 		"Wakeups": func() error {

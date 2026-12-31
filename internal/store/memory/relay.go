@@ -12,7 +12,7 @@ import (
 var _ store.Relay = (*Store)(nil)
 
 // relayState is where a relayed round is: spent by its owner, answered, taken by the owner, taken
-// back by the waiter, given its outcome, or its outcome taken.
+// back or given up by the waiter, given its outcome, or its outcome taken.
 type relayState int
 
 const (
@@ -122,6 +122,45 @@ func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, now time.Time)
 	}
 	row.a.Sealed, row.state = nil, relayWithdrawn
 	return true, nil
+}
+
+// GiveUp implements store.Relay.
+func (s *Store) GiveUp(ctx context.Context, r store.RelayRound, now time.Time) (gaveUp, taken bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, false, err
+	}
+	if err := r.Check(); err != nil {
+		return false, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.relay[r]
+	if !ok || row.state != relayAnswered && row.state != relayTaken || !row.live(now) {
+		return false, false, nil
+	}
+	taken = row.state == relayTaken
+	row.a.Sealed, row.state = nil, relayWithdrawn
+	s.wakeLocked(row.a.Owner)
+	return true, taken, nil
+}
+
+// GivenUp implements store.Relay.
+func (s *Store) GivenUp(ctx context.Context, owner string, rounds []store.RelayRound, now time.Time) ([]store.RelayRound, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := store.CheckGivenUp(rounds); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.RelayRound
+	for _, r := range rounds {
+		if row, ok := s.relay[r]; ok && row.state == relayWithdrawn && row.a.Owner == owner && row.live(now) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // PutOutcome implements store.Relay.

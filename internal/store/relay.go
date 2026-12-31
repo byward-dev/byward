@@ -16,6 +16,9 @@ const (
 	MaxRelayID      = 128
 )
 
+// MaxGivenUp is the most rounds one GivenUp asks about.
+const MaxGivenUp = 100
+
 // RelayRound names one round of a parked call: the park's ID and the round's number, from 1.
 type RelayRound struct {
 	Park  string
@@ -64,6 +67,19 @@ func relayID(id string) bool {
 	return id != "" && len(id) <= MaxRelayID && !strings.ContainsRune(id, 0)
 }
 
+// CheckGivenUp is GivenUp's ErrInvalid rule: at most MaxGivenUp rounds, each named as Check wants.
+func CheckGivenUp(rounds []RelayRound) error {
+	if len(rounds) > MaxGivenUp {
+		return ErrInvalid
+	}
+	for _, r := range rounds {
+		if err := r.Check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CheckOutcome is PutOutcome's ErrInvalid rule: the round, and an outcome within its bound.
 func CheckOutcome(r RelayRound, sealed []byte) error {
 	if err := r.Check(); err != nil {
@@ -83,7 +99,8 @@ func CheckOutcome(r RelayRound, sealed []byte) error {
 //
 // Each round is spent once, across the replicas: by the owner's own resume (SpendRound) or by an
 // answer given elsewhere (PutAnswer). An answer is then taken once, by its owner, or taken back by
-// its waiter when no owner took it; a taken answer gets one outcome, taken once by its waiter. Every
+// its waiter when no owner took it; a taken answer gets one outcome, taken once by its waiter, unless
+// the waiter gave the round up first (GiveUp), which its owner finds with GivenUp. Every
 // row is spent, answered or outcome until its expiry, after which none is returned and
 // Collect deletes it. Polling is how a replica finds what is addressed to it; Wakeups only tells it
 // sooner. A call under an ended context returns the context's error and changes nothing, as Store's.
@@ -101,15 +118,24 @@ type Relay interface {
 	// TakeBack withdraws r's answer when its owner has not taken it, and reports whether it did;
 	// the round stays spent. false for an answer taken, taken back, expired at now, or never given.
 	TakeBack(ctx context.Context, r RelayRound, now time.Time) (bool, error)
+	// GiveUp withdraws r's answer whether or not its owner has taken it, and wakes the owner: nobody
+	// waits for its outcome any more. gaveUp is whether it did, and taken whether the owner had taken
+	// the answer, so may have used it. gaveUp is false for an answer that has its outcome (which stays,
+	// for TakeOutcome), one withdrawn already, expired at now, or never given. A give-up and a
+	// PutOutcome of one round have one winner.
+	GiveUp(ctx context.Context, r RelayRound, now time.Time) (gaveUp, taken bool, err error)
+	// GivenUp returns those of rounds that are owner's, withdrawn and not expired at now, in any order.
+	// ErrInvalid as CheckGivenUp.
+	GivenUp(ctx context.Context, owner string, rounds []RelayRound, now time.Time) ([]RelayRound, error)
 	// PutOutcome holds the outcome of r's answer for its waiter, which it wakes. ErrNotFound unless
-	// r's answer was taken, has no outcome yet and is not expired at now; ErrInvalid as
-	// CheckOutcome.
+	// r's answer was taken, has no outcome yet, was not given up and is not expired at now; ErrInvalid
+	// as CheckOutcome.
 	PutOutcome(ctx context.Context, r RelayRound, sealed []byte, now time.Time) error
 	// TakeOutcome returns r's outcome once, and false while it has none, or once it is taken or
 	// expired at now.
 	TakeOutcome(ctx context.Context, r RelayRound, now time.Time) (sealed []byte, ok bool, err error)
-	// Wakeups is a channel that receives when an answer is put for replica as owner, or an outcome
-	// for it as waiter, and once more whenever the store may have missed telling it (the PostgreSQL
+	// Wakeups is a channel that receives when an answer is put for replica as owner or given up, or an
+	// outcome for it as waiter, and once more whenever the store may have missed telling it (the PostgreSQL
 	// store, after its listening connection is lost). Signals coalesce: one is pending at most, so a
 	// burst never queues. It is closed when ctx ends, and given closed by a store that was closed.
 	// Each call has its own channel.
