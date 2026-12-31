@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -282,17 +283,36 @@ func TestAProcessThatReadsItsAnswersLateKeepsRunning(t *testing.T) {
 	}
 }
 
-// Few answers can be large: each holds the id the process chose. What waits is bounded in bytes too.
-func TestAProcessThatReadsNoneOfItsLargeAnswersIsStopped(t *testing.T) {
-	b, send := writeEras[1].start(t, 0)
-	p := b.unread(t, send)
-	p.answer(bytes.Repeat([]byte("m"), maxAnswerBytes))
-	if stops := b.log.with("stopping upstream process"); len(stops) != 0 {
-		t.Fatalf("stops %v after one answer, however large; want none", stops)
-	}
-	p.answer([]byte(`{}`))
-	if n := b.stops("stdin_unread"); n != 1 {
-		t.Fatalf("stops %v, want one, for the unread answers", b.log.with("stopping upstream process"))
+// Every kind of answer to the process's own requests waits in the one bounded queue, and few answers can
+// be large, as each holds the id the process chose, so what waits is bounded in bytes too.
+func TestEveryKindOfAnswerCountsTowardsTheLimit(t *testing.T) {
+	ping, roots := []byte(keepalive), []byte(`{"jsonrpc":"2.0","id":1,"method":"roots/list"}`)
+	for _, c := range []struct {
+		name string
+		n    int // as many as may wait
+		add  func(*session)
+	}{
+		{"pongs", maxAnswers, func(s *session) { s.route(ping) }},
+		{"errors for questions no client takes", maxAnswers, func(s *session) { s.route(roots) }},
+		{"bytes", 1, func(s *session) { s.p.answer(bytes.Repeat([]byte("m"), maxAnswerBytes)) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp"} })
+			p := h.get(t, "s1", alice)
+			p.turn <- struct{}{} // white-box: nothing can be written
+			defer func() { <-p.turn }()
+			s := &session{p: p, log: slog.New(h.log)}
+			for range c.n {
+				c.add(s)
+			}
+			if stops := h.log.with("stopping upstream process"); len(stops) != 0 {
+				t.Fatalf("stops %v at the limit, want one only past it", stops)
+			}
+			c.add(s)
+			if stops := h.log.with("stopping upstream process"); len(stops) != 1 || stops[0].attrs["reason"] != "stdin_unread" {
+				t.Fatalf("stops %v, want one, with reason stdin_unread", stops)
+			}
+		})
 	}
 }
 
