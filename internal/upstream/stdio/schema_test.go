@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/mcpschema"
@@ -135,6 +136,13 @@ func whenExpired(t *testing.T, b *bridgeHarness, send func() string) string {
 	t.Helper()
 	got := make(chan string, 1)
 	go func() { defer close(got); got <- send() }() // closed also when send fails t
+	t.Cleanup(b.srv.CloseClientConnections)         // a request still unanswered would keep the server from closing
 	b.expire(t)
-	return <-got
+	select {
+	case body := <-got:
+		return body
+	case <-time.After(guard):
+		t.Fatal("no answer once the request timeout passed")
+		return ""
+	}
 }

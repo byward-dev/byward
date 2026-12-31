@@ -20,6 +20,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/byward-dev/byward/internal/testutil/gosource"
+	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
 // The revisions with a schema here.
@@ -78,11 +79,13 @@ func Check(revision, method string, msg []byte) error {
 		return validate(revision, withMethod(defs, m.Method), m.Method, msg)
 	case m.Error != nil:
 		return validate(revision, cmp.Or(withCode(defs, m.Error.Code), "JSONRPCErrorResponse"), method, msg)
-	case withMethod(defs, method) == "":
-		return fmt.Errorf("MCP %s defines no %s", revision, method)
 	}
+	// First, so that a result MCP has no definition of is still held to what every result needs.
 	if err := validate(revision, "JSONRPCResultResponse", method, msg); err != nil {
 		return err
+	}
+	if withMethod(defs, method) == "" {
+		return fmt.Errorf("MCP %s defines no %s", revision, method)
 	}
 	def := results[method]
 	if def == "" {
@@ -217,6 +220,9 @@ func Table(t *testing.T, dir string, writers []string, uncovered map[string]stri
 		if !slices.Contains(sites, s) {
 			t.Errorf("uncovered names %q, which writes no message", s)
 		}
+		if slices.ContainsFunc(rows, func(r Row) bool { return r.Site == s }) {
+			t.Errorf("uncovered names %q, which a row checks", s)
+		}
 	}
 	for _, r := range rows {
 		revisions := []string{r.Revision}
@@ -249,10 +255,8 @@ func message(t *testing.T, sent, want string) []byte {
 	msgs := []string{sent}
 	if !strings.HasPrefix(sent, "{") { // an event stream
 		msgs = nil
-		for line := range strings.Lines(sent) {
-			if d, ok := strings.CutPrefix(line, "data: "); ok {
-				msgs = append(msgs, strings.TrimSpace(d))
-			}
+		for d := range ssedata.Read(strings.NewReader(sent)) {
+			msgs = append(msgs, d)
 		}
 	}
 	msgs = slices.DeleteFunc(msgs, func(m string) bool { return !strings.Contains(m, want) })
@@ -264,9 +268,13 @@ func message(t *testing.T, sent, want string) []byte {
 
 // Sites are the places in the package in dir that write a message byward builds itself: each outermost
 // call of one of writers or of an answer builder, and outside those each map literal with a "jsonrpc"
-// or "resultType" key and each string literal that begins a message. A bare writer of bytes built elsewhere is none. A site is named "<function>: <the first string literal in it that is no key>", or
-// by what it calls when it has none; one with a name already taken gets " #2" and so on. A package
-// with no site fails t: the scan no longer sees what it is for.
+// or "resultType" key and each string literal that begins a message. A bare writer of bytes built
+// elsewhere is none, and one of writers has none in its own body: it writes what its callers give it.
+//
+// A site is named "<function>: <what>": what is the first string literal among a call's arguments,
+// those inside a composite literal aside, or the function it calls when there is none; a map is "map"
+// and a string "literal". One with a name already taken gets " #2" and so on. A package with no site
+// fails t: the scan no longer sees what it is for.
 func Sites(t testing.TB, dir string, writers ...string) []string {
 	t.Helper()
 	var out []string

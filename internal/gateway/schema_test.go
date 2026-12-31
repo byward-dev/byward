@@ -308,7 +308,7 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 			l := &fakelegacy.Upstream{Notices: make(chan string)}
 			return got(l, func(t *testing.T, g *Gateway) {
 				callsL()(t, g)
-				l.Notices <- ask // taken once the session's GET stream is open
+				l.Notify(t, "s1", ask)
 				waitFor(t, func() bool { return len(l.Answered()) == 1 })
 			}, func(c *Config) { c.Changes = NewHub() })(t)
 		}},

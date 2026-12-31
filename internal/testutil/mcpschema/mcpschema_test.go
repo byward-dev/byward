@@ -33,6 +33,7 @@ func TestCheckHoldsAMessageToItsRevisionsSchema(t *testing.T) {
 		{"a request, by its method", V20251125, "", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x"}}`, ""},
 		{"a request lacking what its revision needs", V20260728, "", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x"}}`, "_meta"},
 		{"a method the schema has not", V20260728, "groups/list", `{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete"}}`, "defines no"},
+		{"the same, lacking what every result needs", V20260728, "groups/list", `{"jsonrpc":"2.0","id":1,"result":{}}`, "resultType"},
 		{"not JSON", V20260728, "ping", `x`, "invalid character"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
