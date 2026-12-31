@@ -264,7 +264,7 @@ runs, in `{session_dir}` too:
 | `git init`, `git clone` ("chmod on …/config.lock failed") | `git config --file`; reading a repository |
 | `python -m venv`; `shutil.copy`, `copy2`, `copytree`; `os.chmod`, `os.utime` | `shutil.copyfile`; `pathlib.Path.touch` |
 | Node's `fs.copyFile`, `fs.cp`, `fs.utimes`, `fs.chmod` | `fs.writeFile` with a `mode`, `fs.rename`, `fs.mkdtemp` |
-| `cp -p`, `cp -a`, `tar -x`, `touch` of an existing file, `chmod` | `cp`, `mkdir`, `mv`, `sed -i`, writes |
+| `cp -p`, `cp -a`, `tar -x`, `touch`, `chmod` | `cp`, `mkdir`, `mv`, `sed -i`, writes |
 
 A process changes its own limits and priority only when it names itself as process 0, as `nice`, `ionice`,
 `taskset`, `ulimit` and Python's `os.nice` do. By its own PID it is refused: `renice -p $$`,

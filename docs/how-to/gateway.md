@@ -355,6 +355,16 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   direct resource to any HTTP upstream: MCP has a server in between forward one it doesn't recognize and otherwise
   ignore it. MCP requires the upstream server to compare those its tool declares and to refuse a mismatch. If something between byward and
   the upstream routes or limits by such a header, remember that a signed-in user can set it to anything.
+- **A 2025-11-25 client can't call a tool that needs `Mcp-Param-*` headers.** When a 2026-07-28 upstream's tool
+  declares `x-mcp-header` and the upstream checks the header, it refuses the call with `-32020`: such a client
+  doesn't send these headers, and byward doesn't add them. A 2026-07-28 client, or a direct resource, isn't
+  affected ([#1367](https://github.com/byward-dev/byward/issues/1367)).
+- **With several replicas, a call that waited for the user's answer can outlive its client, or run twice.** This
+  concerns a 2025-11-25 upstream's parked call whose answer reaches a replica other than the one holding it. If
+  the client disconnects, or the replica it reached shuts down, before the call ends, the call goes on and the
+  upstream isn't told to cancel it. A client that then calls the tool again can run it twice. With one
+  replica too: one that stops while it runs a call the user has answered tells the client to try again later,
+  although the upstream may already have acted ([#1370](https://github.com/byward-dev/byward/issues/1370)).
 - **Over 16 upstreams, a 2025-11-25 client's session ID may be too long for a proxy in front.** It
   carries a session ID for each 2025-11-25 upstream, up to 256 characters each, and may pass the
   8 KB header limit of a proxy in front of byward. byward warns at startup above 16 upstreams.

@@ -134,10 +134,17 @@ silently, end it: the user is signed out of a session in use.
 With the PostgreSQL store, the pool now drops a connection that does not answer its ping within 2
 seconds (`pool_ping_timeout`, unless the connection string sets one), so a failover's silent
 connections no longer keep the revocation list stale (#1180). A database whose ping takes 2 seconds
-or more now fails every store call, where v0.9 ran slowly: byward fails at startup, and a running byward's
-requests fail for as long as the database is that slow. If yours can be, set `pool_ping_timeout` in the
-connection string to a longer duration, or to a negative one, such as `-1s`, for none
-([PostgreSQL](postgres.md)). `0`, which meant none on v0.9, now means the 2 seconds.
+or more now fails every store call: byward fails at startup, and a running byward's
+requests fail for as long as the database is that slow, where a running v0.9 went on slowly.
+**Speed up such a database, or its network path, before upgrading.** A setting does not make it usable:
+
+- **`pool_ping_timeout` lifts only the ping's limit.** A longer duration, or a negative one such as `-1s` for none,
+  leaves the 5 seconds each revocation list sync has (below). `0`, which meant none on v0.9, now means the 2 seconds.
+- **Measured, with every answer of the database delayed** by 2.1 and by 2.7 seconds, as a slow network does, and
+  `pool_ping_timeout=-1s`: a running v0.10 refused every access token about 30 seconds later, and a running v0.9.1
+  accepted them throughout. With 2.5 seconds, neither version started.
+- **Not measured:** a database where only the ping is slow.
+
 `byward check --offline` connects to no database, so it can't report this.
 
 The replica's background store calls are bounded too: each revocation list sync ends at 5 seconds,
@@ -145,6 +152,10 @@ and starting a new epoch after a restored database at 30.
 A store whose revocation reads steadily take 5 to 10 seconds kept the list fresh on v0.9. It now starts, and
 then refuses every access token once the list is 30 seconds old: speed up the database, or its network
 path, before upgrading. One that takes longer than 10 seconds fails at startup, as on v0.9.
+
+In the log, each sync that fails is a warning, `revocation list sync failed`, with the cause in `error`, such as
+`context deadline exceeded`. When they go on for 30 seconds, clients get 401 for every access token until a sync
+succeeds. A failed start names the DSN's setting or `loading the revocation list`, with the same cause.
 
 ## v0.10: the upstream no longer gets X-Real-IP and similar headers
 
@@ -193,7 +204,7 @@ its own files while it runs, or uses io_uring, gets the same error, in `{session
 | `git init`, `git clone` ("chmod on …/config.lock failed") | `git config --file`; reading a repository |
 | `python -m venv`; `shutil.copy`, `copy2`, `copytree`; `os.chmod`, `os.utime` | `shutil.copyfile`; `pathlib.Path.touch` |
 | Node's `fs.copyFile`, `fs.cp`, `fs.utimes`, `fs.chmod` | `fs.writeFile` with a `mode`, `fs.rename`, `fs.mkdtemp` |
-| `cp -p`, `cp -a`, `tar -x`, `touch` of an existing file, `chmod` | `cp`, `mkdir`, `mv`, `sed -i`, writes |
+| `cp -p`, `cp -a`, `tar -x`, `touch`, `chmod` | `cp`, `mkdir`, `mv`, `sed -i`, writes |
 
 Try your server with v0.10 before you upgrade. A 32-bit or x32 program is killed at its first system
 call. If the container's seccomp profile refuses the `seccomp` system call,

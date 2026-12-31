@@ -118,11 +118,12 @@ What changed in each byward release, for the operators who run it. The format fo
   and with it every access token, for good. The pool's `pool_ping_timeout` is now 2 seconds unless the
   connection string sets one, so silent connections are given up quickly, and each background store
   call ends at 5 seconds (the collection at 1 minute, starting a new epoch after a restore at 30 seconds).
-  A database that slow ran slowly before. Now byward fails at startup, and a running byward's store calls
-  fail while the database is that slow: set `pool_ping_timeout` longer, or to `-1s` for none. `0` means
-  the 2 seconds too. A store whose revocation
+  A running byward on a database that slow ran slowly before. Now its store calls fail while the database is that
+  slow, and byward fails at startup. A longer `pool_ping_timeout`, or `-1s` for none, lifts only the ping's limit: the
+  revocation list's sync still has its 5 seconds, and once the list is 30 seconds old byward refuses every token. So
+  speed up the database or its network path. `0` means the 2 seconds too. A store whose revocation
   reads take 5 to 10 seconds, which once kept the list fresh, now starts and then refuses every token
-  once the list is 30 seconds old. `byward check --offline` connects to no database, so it can't report either. See
+  the same way. `byward check --offline` connects to no database, so it can't report either. See
   [upgrading](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s).
 - **A gateway upstream that answers byward's version probe with 401 or 403 is unavailable** ([#1220](https://github.com/byward-dev/byward/pull/1220), [#1205](https://github.com/byward-dev/byward/issues/1205)).
   Gateway mode, a preview since v0.9, asks each upstream with `server/discover` which MCP version it
@@ -399,7 +400,7 @@ What changed in each byward release, for the operators who run it. The format fo
   expired, as Microsoft states no maximum lifetime for them; the audit reason is `too_old`. Repeat
   recent revocations after the upgrade: see
   [upgrading](docs/how-to/upgrade.md#v010-repeat-recent-revocations-of-app-only-callers).
-- **A signing key the IdP withdraws is refused within an hour** ([#1336](https://github.com/byward-dev/byward/pull/1336), [#1300](https://github.com/byward-dev/byward/issues/1300)).
+- **A signing key the IdP withdraws is refused within an hour, or within a day while the keys can't be loaded** ([#1336](https://github.com/byward-dev/byward/pull/1336), [#1300](https://github.com/byward-dev/byward/issues/1300)).
   byward loaded the IdP's signing keys again only when a token named a key it didn't know, so a withdrawn
   key stayed trusted until then or until a restart. This mattered for app-only tokens
   (`BYWARD_APP_TOKENS=entra`) and the ID-JAG grant. byward now loads the keys again every hour while in

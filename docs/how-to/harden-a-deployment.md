@@ -384,7 +384,8 @@ by /64. The budgets per endpoint: [rate limits](../reference/rate-limits.md#budg
         cannot attach as the same uid. `byward --print-config` with the same settings, or the
         startup log, shows the settings instead, with secrets hidden.
       - If the runtime's seccomp profile refuses `prctl`, byward does not start: it exits 1 with
-        `byward: cannot make byward non-dumpable (prctl PR_SET_DUMPABLE): …`. The default
+        `byward: cannot make byward a child subreaper (prctl PR_SET_CHILD_SUBREAPER): …`, or, when it
+        refuses only that option, `byward: cannot make byward non-dumpable (prctl PR_SET_DUMPABLE): …`. The default
         profiles of Docker and containerd (Kubernetes `RuntimeDefault`) allow it.
 - [ ] Verify the image signature and provenance before deploying
       ([packaging](../reference/packaging.md#verifying-a-release)).
