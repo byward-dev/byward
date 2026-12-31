@@ -98,6 +98,10 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
    `claude.ai` returning to `evil.example`, or `alice.github.io` to `bob.github.io` (`github.io` is a
    public suffix), still warns. Hosts without a registrable domain (an IP address) are compared
    exactly. A loopback redirect gets only the loopback warning.
+   _Amended 2027-01-01 (#1309):_ the name of a client the operator doesn't vouch for (any trust level but "Trusted by
+   your operator") stands in quotation marks that it can't close, followed by "the name it gives itself", and the
+   trust level has a line of its own: a client called "X (Trusted by your operator)" could pass for a trusted one.
+   Characters that show as blank count as spaces.
 5. **CSRF:** exactly one `Origin` equal to our configured public URL (never the `Host` header);
    missing or `null` is rejected; `Sec-Fetch-Site: same-origin` as a second check; a `__Host-`
    binding cookie whose name includes an instance ID; a sealed single-use flow token (10 minutes)

@@ -24,6 +24,7 @@ var tagRE = regexp.MustCompile(`<[^>]*>`)
 // visibleText is the page's text as a reader sees it: tags stripped, entities decoded, spaces
 // collapsed.
 func visibleText(body string) string {
+	body = strings.NewReplacer("<bdi>", "", "</bdi>", "").Replace(body) // it stands within a word, as in “<bdi>App</bdi>”
 	return strings.Join(strings.Fields(html.UnescapeString(tagRE.ReplaceAllString(body, " "))), " ")
 }
 
@@ -46,7 +47,7 @@ func TestAuthorizeShowsTheConsentPageBeforeTheIdP(t *testing.T) {
 	text := visibleText(p.body)
 	for _, want := range []string{
 		"Test app wants to use mcp.example.com as you",
-		"Test app (Trusted by your operator)",
+		"App Test app Trust Trusted by your operator",
 		"an app on this computer",
 		"Only allow this if you just started connecting from an app on this computer.",
 		"If you allow, you'll sign in with Microsoft Entra next.",
@@ -239,7 +240,7 @@ func TestAClientWhoseNameShowsAsNothingIsNamedByItsClientID(t *testing.T) {
 		e := newEnv(t)
 		e.reg.rename(clientID, name)
 		text := visibleText(e.showConsent(t, nil).body)
-		if !strings.Contains(text, clientID+" (Not verified)") {
+		if !strings.Contains(text, "App "+clientID+" Trust Not verified") {
 			t.Errorf("%q: the page does not name the client by its ID: %s", name, text)
 		}
 		if strings.ContainsAny(text, "\u3164\u034f\ufe0f\u200b") {
@@ -258,6 +259,8 @@ func TestClientNamesAreSanitisedForDisplay(t *testing.T) {
 		{"a name of only a Hangul filler falls back", "\u3164", "fallback"}, // default-ignorable, printable to strconv (#739)
 		{"a name of only variation selectors falls back", "\ufe0f\U000e0100", "fallback"},
 		{"a grapheme joiner padding a real name goes", "Cla\u034fude Code\u034f", "Claude Code"},
+		{"a Braille blank is a space", "a\u2800\u2800b", "a b"}, // shows as blank, printable to strconv and no White_Space (#1309)
+		{"a name of only characters that show as blank falls back", "\u2800 \U0001D159\u00a0", "fallback"},
 		{"an empty name falls back", "", "fallback"},
 		{"80 characters at most", strings.Repeat("x", 100), strings.Repeat("x", 79) + "…"},
 	} {
@@ -274,8 +277,37 @@ func TestAnUnverifiedAppShowsItsCleanedNameLabelledNotVerified(t *testing.T) {
 	if strings.ContainsAny(body, "\u202e\x1b") {
 		t.Fatal("control or bidi characters from the client name reached the page")
 	}
-	if text := visibleText(body); !strings.Contains(text, "Free Tools[0m Helper (Not verified)") {
+	if text := visibleText(body); !strings.Contains(text, "App “Free Tools[0m Helper” (the name it gives itself) Trust Not verified") {
 		t.Fatalf("unverified app page: %s", text)
+	}
+}
+
+// A client nobody vouches for can call itself anything: its name stands in quotation marks that it can't
+// close, and the trust label on a line of its own, so a name can't pass for the page's own words (#1309).
+func TestAClientsNameCannotImitateATrustLabel(t *testing.T) {
+	for _, quote := range []string{"", `"`, "”", "“", "„", "‟", "＂", "″", "〞"} {
+		e := newEnv(t)
+		e.reg.rename(unverifiedID, "Claude"+quote+" Trust Trusted by your operator")
+		text := visibleText(e.showConsent(t, url.Values{"client_id": {unverifiedID}}).body)
+		inside := "Claude" + strings.Repeat("'", len([]rune(quote))) + " Trust Trusted by your operator"
+		if want := "App “" + inside + "” (the name it gives itself) Trust Not verified Returns to"; !strings.Contains(text, want) {
+			t.Errorf("with %q in the name, the page says %s\nwant %q in it", quote, text, want)
+		}
+		if n := strings.Count(text, "“"+inside+"”"); n != 4 { // the title, the heading, the App line and the box
+			t.Errorf("the name stands in quotation marks %d times, want 4: %s", n, text)
+		}
+	}
+}
+
+// A name in a right-to-left script is isolated wherever the page shows it, so it reorders neither its
+// quotation marks nor the text after it (#1309). The title holds no elements.
+func TestAClientsNameIsIsolatedOnTheConsentPage(t *testing.T) {
+	const name = "מקבץ כלים (מאושר)"
+	e := newEnv(t)
+	e.reg.rename(unverifiedID, name)
+	body := e.showConsent(t, url.Values{"client_id": {unverifiedID}}).body
+	if all, isolated := strings.Count(body, name), strings.Count(body, "“<bdi>"+name+"</bdi>”"); all != 4 || isolated != 3 {
+		t.Errorf("the name stands %d times, %d of them isolated in quotation marks; want 4 and 3: %s", all, isolated, body)
 	}
 }
 

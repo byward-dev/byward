@@ -55,8 +55,8 @@ custom-scheme callbacks. The first release that works is not known.
 - **Older Cursor** (2.6.22): the proxy refuses its registration with `400 invalid_redirect_uri`,
   because no callback passes the redirect policy. Update Cursor.
 
-The consent page shows Cursor as "Cursor (Not verified)", as for every DCR client: the name is
-what the app registered, not something the proxy checked. Registration, sign-in and the relay
+The consent page shows Cursor as “Cursor” (the name it gives itself), with the trust "Not verified", as
+every DCR client: the name is what the app registered, not something the proxy checked. Registration, sign-in and the relay
 were observed against real Entra on 2026-11-06.
 
 ## Limits and lifetime

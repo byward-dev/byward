@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 // consentView is what the consent page shows (ADR-0010 §4).
 type consentView struct {
 	Client      string
+	OwnName     bool // Client is only what the client calls itself, shown in quotation marks (ownName)
 	Trust       string
 	ReturnsTo   string // the redirect host, or "an app on this computer"
 	Loopback    bool
@@ -49,7 +51,8 @@ func (b *Broker) renderConsent(w http.ResponseWriter, r *http.Request, client re
 		b.page(w, r, http.StatusBadRequest, staleResourceTitle, staleResourceHint)
 		return
 	}
-	v := consentView{Client: displayName(client.Name(), client.ID()), Trust: trustLabel(client.Trust()), Upstream: upstreamName(res),
+	name, own := ownName(client)
+	v := consentView{Client: name, OwnName: own, Trust: trustLabel(client.Trust()), Upstream: upstreamName(res),
 		IdP: displayName(b.cfg.IdPLabel, "your identity provider"), Operator: b.cfg.OperatorName, ScopeText: scopeText(res), Lifetime: upTo(b.shownLifetime(l.Refresh)),
 		Flow: sealed, Notice: notice, RequestID: logging.RequestID(r.Context()), Stylesheet: StylesheetPath, ContinueURL: "/consent"}
 	if b.remembers(client) {
@@ -101,23 +104,62 @@ func scopeText(res *Resource) string {
 	return "Use " + upstreamName(res) + " as you, with everything you can do there."
 }
 
-// displayName strips control and format characters (bidi overrides among them) and the other
-// default-ignorable ones, which show as nothing (U+3164 HANGUL FILLER, #739), and cuts the name to 80
-// characters; an empty result falls back, so a name of only such characters never shows the page a
-// blank client.
+// ownName is client's name as the consent page shows it, and whether it is only the client's own word: one
+// that nobody the operator trusts vouches for. The page puts such a name in quotation marks, so its own
+// are made single ones: it can't end them and go on as the page's text, a trust label among it (#1309).
+func ownName(client registration.Client) (name string, own bool) {
+	name = displayName(client.Name(), "")
+	switch {
+	case name == "":
+		return displayName(client.ID(), client.ID()), false
+	case client.Trust() == registration.Verified:
+		return name, false
+	}
+	return quotationMarks.Replace(name), true
+}
+
+// quotationMarks makes every character that looks like a double quotation mark a single one.
+var quotationMarks = strings.NewReplacer("\"", "'", "“", "'", "”", "'", "„", "'", "‟", "'", "″", "'", "‶", "'", "〝", "'", "〞", "'", "〟", "'", "＂", "'")
+
+// maxShownURI is how many characters of a redirect URI the error page shows.
+const maxShownURI = 200
+
+// redirectRefusal is err, a client's refused redirect URI, for the error page: each URI by its scheme, host
+// and path only, cleaned as a name is and cut (#1309). A query, which can hold a secret or a text to
+// mislead the reader, is never shown, nor is that of a registered URI.
+func redirectRefusal(err error) string {
+	var e *registration.RedirectError
+	if !errors.As(err, &e) {
+		return "Ask your operator to check the app's redirect URI."
+	}
+	return e.Text(func(u string) string { return cleaned(logging.URL(u), maxShownURI) })
+}
+
+// displayName is name cleaned and cut to 80 characters; an empty result falls back, so a name of only
+// characters that show as nothing never shows the page a blank client.
 func displayName(name, fallback string) string {
+	if clean := cleaned(name, maxNameRunes); clean != "" {
+		return clean
+	}
+	return fallback
+}
+
+// cleaned strips control and format characters (bidi overrides among them) and the other
+// default-ignorable ones, which show as nothing (U+3164 HANGUL FILLER, #739), takes one that shows as
+// blank for a space (#1309), joins spaces, and cuts the text to most characters.
+func cleaned(text string, most int) string {
 	clean := strings.Map(func(r rune) rune {
+		if invisible.Blank(r) {
+			return ' '
+		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || invisible.DefaultIgnorable(r) {
 			return -1
 		}
 		return r
-	}, name)
+	}, text)
 	clean = strings.Join(strings.Fields(clean), " ")
-	if rs := []rune(clean); len(rs) > maxNameRunes {
-		clean = string(rs[:maxNameRunes-1]) + "…"
-	}
-	if clean == "" {
-		return fallback
+	if rs := []rune(clean); len(rs) > most {
+		clean = string(rs[:most-1]) + "…"
 	}
 	return clean
 }
@@ -218,14 +260,17 @@ func site(h string) string {
 	return h // an IP address, a public suffix or a single label is its own site
 }
 
-var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype html>
+// The template "app" is the client's name wherever the page shows it: isolated (bdi), so a name in a
+// right-to-left script reorders nothing beside it.
+var consentTemplate = template.Must(template.New("consent").Parse(`{{define "app"}}{{if .OwnName}}“{{end}}<bdi>{{.Client}}</bdi>{{if .OwnName}}”{{end}}{{end}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Allow {{.Client}} to use {{.Upstream}}?</title><link rel="stylesheet" href="{{.Stylesheet}}"></head>
+<title>Allow {{if .OwnName}}“{{.Client}}”{{else}}{{.Client}}{{end}} to use {{.Upstream}}?</title><link rel="stylesheet" href="{{.Stylesheet}}"></head>
 <body><main>
-<h1><span class="name">{{.Client}}</span> wants to use <span class="name">{{.Upstream}}</span> as you</h1>
+<h1><span class="name">{{template "app" .}}</span> wants to use <span class="name">{{.Upstream}}</span> as you</h1>
 {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
 <dl>
-<dt>App</dt><dd>{{.Client}} <span class="trust">({{.Trust}})</span></dd>
+<dt>App</dt><dd>{{template "app" .}}{{if .OwnName}} <span class="trust">(the name it gives itself)</span>{{end}}</dd>
+<dt>Trust</dt><dd>{{.Trust}}</dd>
 {{if .PublishedBy}}<dt>Published by</dt><dd>{{.PublishedBy}}</dd>{{end}}
 <dt>Returns to</dt><dd>{{.ReturnsTo}}</dd>
 <dt>It will be able to</dt><dd>{{.ScopeText}}</dd>
@@ -238,7 +283,7 @@ var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype htm
 <form method="post" action="{{.ContinueURL}}" autocomplete="off">
 <input type="hidden" name="flow" value="{{.Flow}}">
 {{/* The form's default button, which Enter in the box presses (implicit submission): the page again, never Deny (consent.go actionReview, #1178). */}}<button type="submit" name="action" value="review" formnovalidate hidden aria-hidden="true" tabindex="-1"></button>
-{{/* The box sits inside its label, with no id: an id is a fragment target, and /authorize?…#confirm would scroll to the box and focus it (ADR-0010 §7: nothing on the page is auto-focused). */}}<label class="confirm"><input type="checkbox" name="confirm" value="yes" required><span>I want to allow {{.Client}} to use {{.Upstream}} as me</span></label>
+{{/* The box sits inside its label, with no id: an id is a fragment target, and /authorize?…#confirm would scroll to the box and focus it (ADR-0010 §7: nothing on the page is auto-focused). */}}<label class="confirm"><input type="checkbox" name="confirm" value="yes" required><span>I want to allow {{template "app" .}} to use {{.Upstream}} as me</span></label>
 <div class="actions"><button type="submit" name="action" value="deny" formnovalidate>Deny</button><button type="submit" name="action" value="allow">Allow</button></div>
 </form>
 <p class="next">If you allow, you'll sign in with {{.IdP}} next.</p>
