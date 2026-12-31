@@ -38,10 +38,10 @@ var calls = []struct {
 // #1366: MCP 2026-07-28 gives some JSON-RPC errors an HTTP status: 400 for -32020, -32021 and -32602,
 // 404 for -32601. Such an answer is the upstream's own, so a 2026-07-28 client gets it whole, with that
 // status, and nothing calls the upstream unavailable. -32020 and -32021 get their 400 even when they came
-// with 200, as from a stdio upstream.
+// with 200, as from a stdio upstream; any other error sent with 200 keeps it.
 func TestAnUpstreamsErrorWithItsHTTPStatusReachesTheClient(t *testing.T) {
 	for _, c := range calls {
-		for _, e := range []struct{ sent, code, want int }{{400, -32020, 400}, {400, -32021, 400}, {200, -32021, 400}, {200, -32020, 400}, {400, -32602, 400}, {404, -32601, 404}, {200, -32603, 200}} {
+		for _, e := range []struct{ sent, code, want int }{{400, -32020, 400}, {400, -32021, 400}, {200, -32021, 400}, {200, -32020, 400}, {400, -32602, 400}, {404, -32601, 404}, {200, -32602, 200}, {200, -32601, 200}, {200, -32603, 200}} {
 			t.Run(fmt.Sprintf("%s %d %d", c.k.Noun, e.sent, e.code), func(t *testing.T) {
 				g, ev := newGateway(t, time.Now)
 				setUpstreams(g, Upstream{Name: "a", Handler: answering(c.k.call, e.sent, fmt.Sprintf(upstreamError, e.code), false)})
@@ -153,7 +153,7 @@ func TestAListsErrorWithItsHTTPStatusIsTheUpstreamsAnswer(t *testing.T) {
 // #1366: a 2025-11-25 client gets HTTP 200 with every such error, since 404 would end its session. An
 // error it can do nothing about says so in words, as a tool result, which reaches the model, or an
 // error for a prompt or resource: -32021, input it cannot give, and a tool's -32020, headers the
-// gateway takes from a 2026-07-28 client only. The words carry nothing of 2026-07-28 (#1359).
+// gateway takes from a 2026-07-28 client only. That result has no resultType, which is 2026-07-28's (#1359).
 func TestALegacyClientIsToldWhatAnUpstreamsErrorMeans(t *testing.T) {
 	const headers = "The tool needs request headers this client cannot send through the gateway"
 	for _, c := range []struct {
