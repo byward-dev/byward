@@ -30,32 +30,53 @@ type writeEra struct {
 var writeEras = []writeEra{{"legacy", newBridge}, {"modern", newModernBridge}}
 
 // start starts the era's process with limit as its request timeout, and returns how to send it a
-// request of alice's with an id, a method and extra params.
-func (e writeEra) start(t *testing.T, limit time.Duration) (*bridgeHarness, func(id, method, params string) *httptest.ResponseRecorder) {
+// request.
+func (e writeEra) start(t *testing.T, limit time.Duration) (*bridgeHarness, sender) {
 	t.Helper()
 	b := e.new(t, nil)
 	b.bridge.c.RequestTimeout = limit
 	if e.name == "legacy" {
 		sid := b.initialize(t, "alice")
 		return b, func(id, method, params string) *httptest.ResponseRecorder {
-			return b.serve(context.Background(), http.MethodPost, "alice", sid, `{"jsonrpc":"2.0","id":`+id+`,"method":"`+method+`","params":{`+params+`}}`)
+			return b.serveInTime("alice", sid, `{"jsonrpc":"2.0","id":`+id+`,"method":"`+method+`","params":{`+params+`}}`)
 		}
 	}
 	send := func(id, method, params string) *httptest.ResponseRecorder {
 		body := modernBody(id, method, "", params)
-		return b.serve(context.Background(), http.MethodPost, "alice", "", body, modernHeaders(body)...)
+		return b.serveInTime("alice", "", body, modernHeaders(body)...)
 	}
 	send(`0`, "echo", "") // starts the process
 	return b, send
 }
 
-// unread suspends the process and fills its stdin, so nothing more can be written to it.
-func (b *bridgeHarness) unread(t *testing.T) {
+// sender sends a request of alice's with an id, a method and extra params.
+type sender func(id, method, params string) *httptest.ResponseRecorder
+
+// pause has the process read nothing more until resume.
+func pause(t *testing.T, send sender) {
 	t.Helper()
-	b.signal(t, syscall.SIGSTOP)
+	if got := send(`"pause"`, "pauseread", "").Body.String(); !strings.Contains(got, `"paused"`) {
+		t.Fatalf("pauseread got %q", got)
+	}
+}
+
+func resume(p *Process) { _ = syscall.Kill(p.pid, syscall.SIGUSR1) }
+
+// unread pauses the process and fills its stdin, so nothing more can be written to it.
+func (b *bridgeHarness) unread(t *testing.T, send sender) *Process {
+	t.Helper()
+	pause(t, send)
 	p := b.process(t)
-	t.Cleanup(func() { _ = syscall.Kill(p.pid, syscall.SIGCONT) })
 	fillStdin(t, p)
+	return p
+}
+
+// serveInTime is serve with a context that ends at guard, so a request nothing else ends fails its
+// test rather than hanging it.
+func (b *bridgeHarness) serveInTime(user, session, body string, header ...string) *httptest.ResponseRecorder {
+	ctx, cancel := context.WithTimeout(context.Background(), guard)
+	defer cancel()
+	return b.serve(ctx, http.MethodPost, user, session, body, header...)
 }
 
 // A process that does not read its stdin holds up every request to it. Each gets the timeout answer
@@ -65,13 +86,13 @@ func TestARequestTheProcessDoesNotReadGetsTheTimeoutAnswerAndTheProcessGoesOn(t 
 	for _, era := range writeEras {
 		for _, wait := range []struct {
 			name string
-			hold func(*testing.T, *bridgeHarness) (release func())
+			hold func(*testing.T, *bridgeHarness, sender) (release func())
 		}{
-			{"stdin full", func(t *testing.T, b *bridgeHarness) func() {
-				b.unread(t)
-				return func() { b.signal(t, syscall.SIGCONT) }
+			{"stdin full", func(t *testing.T, b *bridgeHarness, send sender) func() {
+				p := b.unread(t, send)
+				return func() { resume(p) }
 			}},
-			{"behind another message", func(t *testing.T, b *bridgeHarness) func() {
+			{"behind another message", func(t *testing.T, b *bridgeHarness, _ sender) func() {
 				p := b.process(t)
 				p.turn <- struct{}{} // white-box: as a write that waits for room holds it
 				return func() { <-p.turn }
@@ -79,7 +100,7 @@ func TestARequestTheProcessDoesNotReadGetsTheTimeoutAnswerAndTheProcessGoesOn(t 
 		} {
 			t.Run(era.name+"/"+wait.name, func(t *testing.T) {
 				b, send := era.start(t, writeLimit)
-				release := wait.hold(t, b)
+				release := wait.hold(t, b, send)
 				if got := send(`5`, "hold", "").Body.String(); !strings.Contains(got, "data: "+timeoutAnswerFor5+"\n") {
 					t.Fatalf("got %q, want the relay's timeout answer", got)
 				}
@@ -113,15 +134,14 @@ func TestARequestThatTimesOutPartlyWrittenStopsTheProcess(t *testing.T) {
 			go func() { other <- send(`1`, "hold", "").Body.String() }()
 			p := b.process(t)
 			eventually(t, "the other request to be in flight", func() bool { return b.inFlightOn(p) == 1 })
-			b.signal(t, syscall.SIGSTOP)
-			t.Cleanup(func() { _ = syscall.Kill(p.pid, syscall.SIGCONT) })
+			pause(t, send)
 			if got := send(`5`, "echo", bigParam()).Body.String(); !strings.Contains(got, "data: "+timeoutAnswerFor5+"\n") {
 				t.Fatalf("got %q, want the relay's timeout answer", got)
 			}
 			if n := b.stops("partial_write"); n != 1 {
 				t.Fatalf("stops %v, want one, for the partial write", b.log.with("stopping upstream process"))
 			}
-			_ = syscall.Kill(p.pid, syscall.SIGCONT) // its stdin is closed: it exits
+			resume(p) // its stdin is closed: it exits
 			if got := <-other; !strings.Contains(got, "upstream process exited") {
 				t.Fatalf("the other request got %q, want the answer for an exited process", got)
 			}
@@ -132,7 +152,7 @@ func TestARequestThatTimesOutPartlyWrittenStopsTheProcess(t *testing.T) {
 func TestAnInitializeTheProcessDoesNotReadTimesOutAsPlainJSONWithoutASession(t *testing.T) {
 	b := newBridge(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp", "-init=block"} })
 	b.bridge.c.RequestTimeout = writeLimit
-	w := b.serve(context.Background(), http.MethodPost, "alice", "", strings.Replace(initialize, `"params":{`, `"params":{`+bigParam()+`,`, 1))
+	w := b.serveInTime("alice", "", strings.Replace(initialize, `"params":{`, `"params":{`+bigParam()+`,`, 1))
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || w.Header().Get(sessionHeader) != "" || !strings.Contains(w.Body.String(), `"upstreamTimeout":true`) {
 		t.Fatalf("status %d, headers %v, body %s; want 200, JSON, no session, the timeout answer", w.Code, w.Header(), w.Body)
 	}
@@ -162,7 +182,7 @@ func TestAMessageWithoutATimedAnswerIsStillWrittenInTime(t *testing.T) {
 		{"modern subscription", listenBody, modern, http.StatusOK, `"upstreamTimeout":true`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			b, _ := c.era.start(t, writeLimit)
+			b, send := c.era.start(t, writeLimit)
 			var headers []string
 			session := ""
 			if c.era.name == "legacy" {
@@ -174,8 +194,8 @@ func TestAMessageWithoutATimedAnswerIsStillWrittenInTime(t *testing.T) {
 			} else if c.status == http.StatusOK {
 				headers = modernHeaders(c.body)
 			}
-			b.unread(t)
-			w := b.serve(context.Background(), http.MethodPost, "alice", session, c.body, headers...)
+			b.unread(t, send)
+			w := b.serveInTime("alice", session, c.body, headers...)
 			if w.Code != c.status || !strings.Contains(w.Body.String(), c.answer) {
 				t.Fatalf("status %d, body %q; want %d with %q", w.Code, w.Body, c.status, c.answer)
 			}
@@ -279,7 +299,7 @@ func TestCancellationsAProcessDoesNotReadAreDroppedAndDoNotStopIt(t *testing.T) 
 		t.Fatalf("echo got %q", got)
 	}
 	eventually(t, "every request to be written", func() bool { return len(p.turn) == 0 })
-	b.unread(t)
+	b.unread(t, send)
 	cancel()
 	for range maxCancellations + extra {
 		<-ended
@@ -296,7 +316,7 @@ func TestCancellationsAProcessDoesNotReadAreDroppedAndDoNotStopIt(t *testing.T) 
 	if stops := b.log.with("stopping upstream process"); len(stops) != 0 {
 		t.Fatalf("stops %v, want none", stops)
 	}
-	b.signal(t, syscall.SIGCONT)
+	resume(p)
 	if got := send(`7`, "echo", `"x":2`).Body.String(); !strings.Contains(got, `"x":2`) {
 		t.Fatalf("once the process reads again, echo got %q", got)
 	}
@@ -312,14 +332,13 @@ func TestWhatWaitsForAProcessGoesWithIt(t *testing.T) {
 		{"killed", func(_ *bridgeHarness, p *Process) { _ = syscall.Kill(p.pid, syscall.SIGKILL) }},
 		{"stopped by byward", func(b *bridgeHarness, p *Process) {
 			p.retire(stopIdle)
-			_ = syscall.Kill(p.pid, syscall.SIGCONT)
+			resume(p)
 			b.clk.Advance(DefaultKillGrace)
 		}},
 	} {
 		t.Run(end.name, func(t *testing.T) {
-			b, _ := writeEras[1].start(t, 0)
-			p := b.process(t)
-			b.unread(t)
+			b, send := writeEras[1].start(t, 0)
+			p := b.unread(t, send)
 			for range 3 {
 				p.answer([]byte(`{}`))
 				p.cancel([]byte(`{}`))
@@ -344,7 +363,7 @@ func TestAnOutboxRefusesAMessageByWhatAlreadyWaits(t *testing.T) {
 		max     int
 		bytes   int
 		add     [][]byte
-		refused int32
+		refused int
 	}{
 		{"one message over the byte limit, alone", 10, 100, [][]byte{big}, 0},
 		{"a message after one over the byte limit", 10, 100, [][]byte{big, []byte("m")}, 1},
@@ -358,11 +377,11 @@ func TestAnOutboxRefusesAMessageByWhatAlreadyWaits(t *testing.T) {
 			for _, m := range c.add {
 				o.add(func(context.Context, []byte) error { <-release; sent.Add(1); return nil }, m)
 			}
-			if got := refused.Load(); got != c.refused {
+			if got := int(refused.Load()); got != c.refused {
 				t.Errorf("%d refused, want %d", got, c.refused)
 			}
 			close(release)
-			eventually(t, "the rest to be sent", func() bool { return sent.Load() == int32(len(c.add))-c.refused })
+			eventually(t, "the rest to be sent", func() bool { return int(sent.Load()) == len(c.add)-c.refused })
 		})
 	}
 }

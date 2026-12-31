@@ -491,6 +491,16 @@ var exitOnDiscover bool
 // protocol version its InitializeResult names (flag -version=; "none" leaves it out).
 var initMode, version = "", "2025-11-25"
 
+// pauseReading runs answer, then waits for SIGUSR1. Stdin's only reader calls it, so no read is under
+// way meanwhile, as one can be in a process suspended by SIGSTOP.
+func pauseReading(answer func()) {
+	resume := make(chan os.Signal, 1)
+	signal.Notify(resume, syscall.SIGUSR1)
+	answer()
+	<-resume
+	signal.Stop(resume)
+}
+
 func serveMCP() {
 	if initMode == "block" {
 		fmt.Fprintln(os.Stderr, "blocking") // the process has started; stdin is never read
@@ -597,6 +607,10 @@ func serveMCP() {
 				continue
 			}
 			invalid(m.ID)
+			continue
+		}
+		if m.Method == "pauseread" {
+			pauseReading(func() { result(m.ID, "paused") })
 			continue
 		}
 		switch m.Method {
@@ -788,6 +802,7 @@ func serveMCP() {
 //	stray       writes a notification unrelated to any request, then the result
 //	crash       exits with status 3
 //	env         the environment as the result
+//	pauseread   "paused", then nothing is read from stdin until SIGUSR1 (serveMCP has it too)
 //	pingflood   params.n pings, written before it reads anything more, then the result; with
 //	            params.tag "block" it never reads stdin again, and gives no result
 //	burst       params.n notifications/progress for the token, written with no gap, then the result
@@ -883,6 +898,10 @@ func serveModern() {
 		if m.Method == "block" { // here, by stdin's only reader, so nothing reads it after the answer
 			result(m.ID, "blocking")
 			hang()
+		}
+		if m.Method == "pauseread" {
+			pauseReading(func() { result(m.ID, "paused") })
+			continue
 		}
 		if m.Method == "pingflood" { // here, by stdin's only reader, so no answer is read until all are written
 			var f struct{ N int }
