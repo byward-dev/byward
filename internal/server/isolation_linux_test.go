@@ -58,12 +58,7 @@ func TestEveryIsolationRuleHoldsUnderADirectorysSecondName(t *testing.T) {
 		}},
 	} {
 		cfg, h := isolationCfg(t, "auto"), testHost(t, 9)
-		h.resolve = func(p string) (string, error) {
-			if rest, ok := strings.CutPrefix(p, mount); ok {
-				return "/proc/self/root" + d + rest, nil
-			}
-			return filepath.EvalSymlinks(p)
-		}
+		h.resolve = resolvingTo(map[string]string{mount: "/proc/self/root" + d, mount + "/own": "/proc/self/root" + d + "/own"})
 		c.edit(cfg, &cfg.Resources[0].Upstream)
 		if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want a refusal containing %q", c.name, err, c.want)

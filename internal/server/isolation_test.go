@@ -33,6 +33,17 @@ func testHost(t *testing.T, abi int) isolationHost {
 		}, goos: "linux"}
 }
 
+// resolvingTo is an isolationHost's resolve that takes each path in to for the one given there, as if it
+// were a link or a mount, and resolves any other.
+func resolvingTo(to map[string]string) func(string) (string, error) {
+	return func(p string) (string, error) {
+		if r, ok := to[p]; ok {
+			return r, nil
+		}
+		return filepath.EvalSymlinks(p)
+	}
+}
+
 // resolved is p with its symbolic links resolved, as the plan names it (macOS's /var is /private/var).
 func resolved(t *testing.T, p string) string {
 	t.Helper()

@@ -327,7 +327,7 @@ the init `--init` adds, which exits with byward, or under systemd with `KillMode
 | `BYWARD_STDIO_ISOLATION` | Landlock available | Landlock unavailable |
 |---|---|---|
 | `auto` (default) | isolates | starts unconfined, with a warning at every start and a `doctor` failure |
-| `on` | isolates; refuses to start when one of byward's own files sits under a path above | refuses to start, naming why |
+| `on` | isolates; refuses to start when byward's keys, store, a secret file or its temporary directory sits under a path above | refuses to start, naming why |
 | `off` | does not isolate; a warning at every start | the same |
 
 **Servers that read files elsewhere.** These read nothing outside the paths above, as uid 65532
@@ -404,8 +404,8 @@ client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace e
   `SSL_CERT_FILE` and `SSL_CERT_DIR` name, the files a certificate directory links to included. An
   upstream's client certificate is a secret file, as it holds the private key.
 - Paths are compared by name and by identity on disk. So another spelling of a directory is
-  recognised, and so is a second mount of one of these paths, or of a directory it is in, when you
-  list that mount or a path inside it.
+  recognised, and so is a second mount of one of these paths, of one key or store file, or of a
+  directory they are in, when you list that mount or a path inside it.
 - Two layouts with a second mount are **not** recognised
   ([#1381](https://github.com/byward-dev/byward/issues/1381)), so don't list such a path:
   - one with byward's own files mounted again somewhere *below* it, such as `/data` with the keys

@@ -111,10 +111,10 @@ func landlockCause(goos string, err error) string {
 // its path belongs would be: messages name it by what it is only (security invariant 2, #461).
 // readable marks one a process may read but not change: byward's program, a certificate, or a
 // symbolic link byward reaches another own path through, which a process could point elsewhere (#1315).
-// A file that another own path, its directory, already stands for is marked so too (linkedFiles).
+// inDir marks a file inside another own path, its directory, which a default path is reported for.
 type ownPath struct {
-	what, path       string
-	hidden, readable bool
+	what, path              string
+	hidden, readable, inDir bool
 	// given is the path as byward was given it, or as it found it in a directory it was given, when a
 	// symbolic link leads from there to path; "" otherwise.
 	given string
@@ -213,7 +213,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	findings = append(findings, addFindings...)
 	for _, d := range defaults {
 		for _, o := range own {
-			if o.readable || !inside(d.Path, o.path) {
+			if o.readable || o.inDir || !inside(d.Path, o.path) {
 				continue
 			}
 			if u.StdioIsolation == "on" {
@@ -617,8 +617,8 @@ func readableFiles(cfg *config.Config, h isolationHost) []ownPath {
 
 // linkedFiles are the files of the own directory dir, named by list, each byward's own where its links
 // lead (#1315): a rule for a place outside dir would open the file there, or let a process point a link
-// there elsewhere, though the rule doesn't hold dir. A file that ends up inside dir is readable here:
-// dir stands for the file, so only the links on the way to it count. A directory that cannot be listed
+// there elsewhere, though the rule doesn't hold dir. So would a rule for a second name of a file inside
+// dir, such as a mount of that file alone. A directory that cannot be listed
 // has none here: byward refuses to start without its keys or store, and Go passes over SSL_CERT_DIR.
 func linkedFiles(dir ownPath, list func(string) ([]string, error)) []ownPath {
 	if dir.path == "" {
@@ -631,7 +631,7 @@ func linkedFiles(dir ownPath, list func(string) ([]string, error)) []ownPath {
 		f := dir
 		f.path = filepath.Join(dir.path, name) // as what reads the directory joins it
 		_, end := reachedEntries(absolute(f.path))
-		f.readable = inside(root, end)
+		f.inDir = inside(root, end)
 		out = append(out, f)
 	}
 	return out
@@ -657,7 +657,7 @@ func reached(o ownPath) []ownPath {
 // reachedFrom is o at the absolute path p, resolved, then each symbolic link on the way.
 func reachedFrom(o ownPath, p string) []ownPath {
 	entries, end := reachedEntries(p)
-	own := ownPath{what: o.what, path: end, hidden: o.hidden, readable: o.readable}
+	own := ownPath{what: o.what, path: end, hidden: o.hidden, readable: o.readable, inDir: o.inDir}
 	var links []ownPath
 	for _, e := range entries {
 		if fi, err := os.Lstat(e); err == nil && fi.Mode()&fs.ModeSymlink != 0 {

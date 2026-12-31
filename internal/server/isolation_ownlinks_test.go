@@ -145,12 +145,7 @@ func secretVolume(t *testing.T, keys ...string) string {
 // for one that leaves the volume and leads back. A file whose path no message may show is reported by what it is, with no word of a link.
 func TestASecretVolumeUnderADefaultPathIsReportedOnce(t *testing.T) {
 	cfg, h, keys, secret := isolationCfg(t, "auto"), testHost(t, 9), secretVolume(t, "k1", "k2"), secretVolume(t, "pasted-S3CRET")
-	h.resolve = func(p string) (string, error) { // /opt and /usr are the volumes
-		if v, ok := map[string]string{"/opt": keys, "/usr": secret}[p]; ok {
-			return v, nil
-		}
-		return filepath.EvalSymlinks(p)
-	}
+	h.resolve = resolvingTo(map[string]string{"/opt": keys, "/usr": secret})
 	cfg.KeysDir = keys
 	link(t, link(t, filepath.Join(keys, "k1"), filepath.Join(t.TempDir(), "hop")), filepath.Join(keys, "k3"))
 	cfg.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`/pasted-S3CRET"}]}`, 0o600)
@@ -267,6 +262,29 @@ func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
 	}
 }
 
+// A path that holds a file processes may read and one they may not is refused as one they must not
+// reach: without :rw it would be refused too, so the message must not advise that.
+func TestAReadWritePathHoldingASecretBesideAFileBywardTrustsIsToldToGo(t *testing.T) {
+	for name, own := range map[string]func(t *testing.T, d string, c *config.Config){
+		"a certificate file that holds its private key too": func(t *testing.T, d string, c *config.Config) {
+			c.TLSCertFile = fileIn(t, d, "both.pem")
+			c.TLSKeyFile = c.TLSCertFile
+		},
+		"a link to the keys beside the TLS key": func(t *testing.T, d string, c *config.Config) {
+			c.KeysDir, c.TLSKeyFile = link(t, c.KeysDir, filepath.Join(d, "x")), fileIn(t, d, "tls.key")
+		},
+	} {
+		cfg, d := isolationCfg(t, "auto"), resolved(t, t.TempDir())
+		own(t, d, cfg)
+		for _, write := range []bool{false, true} {
+			want := " (the TLS key, BYWARD_TLS_KEY_FILE), which an upstream process must not reach: remove it"
+			if err := planned(cfg, testHost(t, 9), d, write); err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("%s, write %t: %v, want a refusal ending %q", name, write, err, want)
+			}
+		}
+	}
+}
+
 // Every image keeps byward's program under a default path, which each process can read: no finding.
 func TestBywardsProgramUnderADefaultPathIsNotReported(t *testing.T) {
 	cfg, h := isolationCfg(t, "on"), testHost(t, 9)
@@ -287,15 +305,27 @@ func TestACommandBesideBywardsProgramIsPlanned(t *testing.T) {
 	}
 }
 
-// Two names of one file are one (#1315): here a second hard link.
+// Two names of one file are one (#1315): here a second hard link, as a mount of that file alone would
+// be. A process must not reach it, read-only or not, a file of the keys or the store included.
 func TestAnExtraPathThatIsAHardLinkToAnOwnFileIsRefused(t *testing.T) {
-	cfg, other := isolationCfg(t, "auto"), filepath.Join(resolved(t, t.TempDir()), "other")
+	cfg := isolationCfg(t, "auto")
+	cfg.StoreDir = t.TempDir()
 	cfg.TLSKeyFile = fileIn(t, t.TempDir(), "tls.key")
-	if err := os.Link(cfg.TLSKeyFile, other); err != nil {
-		t.Fatal(err)
-	}
-	if err := planned(cfg, testHost(t, 9), other, false); err == nil || !strings.Contains(err.Error(), "BYWARD_TLS_KEY_FILE") {
-		t.Errorf("a hard link to the TLS key: %v, want a refusal", err)
+	for file, setting := range map[string]string{
+		cfg.TLSKeyFile:                       "BYWARD_TLS_KEY_FILE",
+		fileIn(t, cfg.KeysDir, "k1"):         "BYWARD_KEYS_DIR",
+		fileIn(t, cfg.StoreDir, "byward.db"): "BYWARD_STORE_DIR",
+	} {
+		other := filepath.Join(resolved(t, t.TempDir()), "other")
+		if err := os.Link(file, other); err != nil {
+			t.Fatal(err)
+		}
+		for _, write := range []bool{false, true} {
+			want := setting + "), which an upstream process must not reach: remove it"
+			if err := planned(cfg, testHost(t, 9), other, write); err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("a hard link to a file of %s, write %t: %v, want a refusal ending %q", setting, write, err, want)
+			}
+		}
 	}
 }
 
@@ -362,19 +392,14 @@ func TestTheStartsIsolationCheckReachesAStdioUpstreamAfterOthers(t *testing.T) {
 	}
 }
 
-// A default path that is an own file under a second name is reported, as two mounts of one directory are.
-func TestAnOwnFileUnderADefaultPathsSecondNameIsRefusedUnderOn(t *testing.T) {
+// A default path that is a second name of an own file, as a second mount of it is, is refused under on.
+func TestADefaultPathThatIsAnOwnFilesSecondNameIsRefusedUnderOn(t *testing.T) {
 	cfg, h, second := isolationCfg(t, "on"), testHost(t, 9), filepath.Join(resolved(t, t.TempDir()), "second")
 	cfg.TLSKeyFile = fileIn(t, t.TempDir(), "tls.key")
 	if err := os.Link(cfg.TLSKeyFile, second); err != nil {
 		t.Fatal(err)
 	}
-	h.resolve = func(p string) (string, error) {
-		if p == "/opt" {
-			return second, nil
-		}
-		return filepath.EvalSymlinks(p)
-	}
+	h.resolve = resolvingTo(map[string]string{"/opt": second})
 	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.Contains(err.Error(), "BYWARD_TLS_KEY_FILE) is under "+second) {
 		t.Errorf("%v, want a refusal naming the TLS key", err)
 	}
@@ -388,12 +413,7 @@ func TestAKeysDirectoryUnderADefaultPathIsReportedOnceHoweverItIsSpelled(t *test
 	for spelled, named := range map[string]string{chain: keys + ", where " + chain + " leads (", keys + "/../" + filepath.Base(keys): keys + " ("} {
 		cfg, h := isolationCfg(t, "auto"), testHost(t, 9)
 		cfg.KeysDir = spelled
-		h.resolve = func(p string) (string, error) {
-			if p == "/opt" {
-				return keys, nil
-			}
-			return filepath.EvalSymlinks(p)
-		}
+		h.resolve = resolvingTo(map[string]string{"/opt": keys})
 		_, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
 		if err != nil || len(findings) != 2 {
 			t.Fatalf("%s: %v, %v, want the pass and one finding", spelled, findings, err)
@@ -416,6 +436,9 @@ func TestAReadWritePathBesideAnOwnPathReachedThroughALinkIsPlanned(t *testing.T)
 	cfg.KeysDir = filepath.Join(linkTo(t, d), "keys")
 	if err := planned(cfg, testHost(t, 9), filepath.Join(d, "data"), true); err != nil {
 		t.Errorf("%v, want it planned", err)
+	}
+	if err := planned(cfg, testHost(t, 9), filepath.Join(d, "keys"), true); err == nil {
+		t.Error("the keys' directory itself is planned, want a refusal")
 	}
 }
 
