@@ -21,7 +21,8 @@
   2026-12-30 (#1299: §§3, 4, a key given twice or in another case); amended 2026-12-31 (#1366: §5, an
   upstream's error with HTTP 400 or 404); amended 2027-01-01 (#1307: §§15, 23, what the audit
   records of a request, and the name-length warnings' limit per upstream; §3, whose answer a
-  relayed outcome is)
+  relayed outcome is); amended 2027-01-01 (#1207: §3, an upstream's `requestState` in the form of
+  byward's)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -364,6 +365,18 @@ decides something):
        and the call goes on as the upstream decides: byward does not fail it. The client's answer is
        a POST of its own, which may reach any replica, so it takes an in-flight slot there like any
        request.
+   - _Amended 2027-01-01 (#1207):_ **an upstream's own `requestState` that starts with byward's prefix**
+     is no longer taken for this gateway's. The upstream may be another byward's gateway resource with a
+     call parked. The gateway seals that state in one of its own, with the claims of a parked call's
+     but no park, round or replica: nothing waits here. The retry is a call like any other. It is
+     decided from the caller's catalogue and current token (invariant 26), and gives the upstream its
+     state back as it wrote it. If the name now resolves to another upstream or item, the state is
+     refused as another call's. A state no byward issued goes back too, and that upstream refuses
+     it. It expires a park time after the answer that brought it, so never before the inner call. A
+     state without the prefix still passes through untouched.
+     - _Rejected:_ to pass on every state of byward's form that does not open here. A tampered state
+       of this gateway's own would then reach an upstream (invariant 27), and be refused there in words
+       about another gateway.
    - _Amended 2026-12-18 (#977, the store relay):_ design D on several replicas. Interim E is gone:
      calls park on every store.
      - **The `requestState` also names the upstream, the item's own name there, and the round's
