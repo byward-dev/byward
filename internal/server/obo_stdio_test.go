@@ -158,6 +158,9 @@ func TestAStdioRequestWithoutADownstreamTokenIsAnsweredBeforeAnyProcessStarts(t 
 	if status != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || answer.Error.Data.Downstream != "consent_required" {
 		t.Fatalf("initialize got %d %s, want the proxy's consent_required answer", status, body)
 	}
+	if status, body := e.mcp(t, access, oboToolsCall, nil); status != http.StatusOK || !strings.Contains(body, `"isError":true,"resultType":"complete"`) {
+		t.Fatalf("tools/call got %d %s, want the proxy's tool error, a complete result", status, body)
+	}
 	if !strings.Contains(e.metrics(t), "byward_stdio_processes 0") {
 		t.Fatal("a process started for a request refused for want of a downstream token")
 	}

@@ -19,11 +19,14 @@ const TimeoutMessage = "The upstream MCP server did not answer in time; try agai
 
 // JSONRPC answers the request with method and id with msg: a tools/call gets a tool result with
 // isError (the spec's tool execution error, which reaches the model in every client); anything else
-// a JSON-RPC error -32603 carrying data.
+// a JSON-RPC error -32603 carrying data. A tool result says resultType "complete", which 2026-07-28
+// requires of every result (#1359). 2025-11-25 lacks that member but allows any other, so a direct
+// resource sends it to every client; a gateway resource removes it for a 2025-11-25 client, as from
+// every result.
 func JSONRPC(method string, id json.RawMessage, msg string, data any) []byte {
 	if method == "tools/call" {
 		return Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
-			"content": []map[string]string{{"type": "text", "text": msg}}, "isError": true}})
+			"resultType": "complete", "content": []map[string]string{{"type": "text", "text": msg}}, "isError": true}})
 	}
 	return ErrorWithData(id, -32603, msg, data)
 }

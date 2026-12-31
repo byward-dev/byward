@@ -409,7 +409,7 @@ func TestADeadUpstreamIsLeftOutOfTheListAndItsCallsGetAProxyAnswer(t *testing.T)
 	// Its last good list still resolves the name, so the caller is told it is unavailable, not unknown.
 	_, out = post(g, "tools/call", `"name":"b_y"`, time.Time{})
 	res, _ = out["result"].(map[string]any)
-	if res["isError"] != true || !strings.Contains(fmt.Sprint(res["content"]), "The upstream b is temporarily unavailable") {
+	if res["isError"] != true || res["resultType"] != "complete" || !strings.Contains(fmt.Sprint(res["content"]), "The upstream b is temporarily unavailable") {
 		t.Errorf("a call to a left-out upstream: %v", out)
 	}
 	// An upstream that fails a call it listed gets the same answer.
