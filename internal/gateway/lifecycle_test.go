@@ -121,7 +121,7 @@ func TestACallWaitingOnAnElicitationItPassedOnEndsWithItsRequest(t *testing.T) {
 var tokenEndings = []string{"expired", "revoked"}
 
 // endingToken is an identity whose token ends as how says, a Config edit under which byward knows it,
-// and end, which returns two seconds after the token ended. Call it in a synctest bubble: the gateway's
+// and end, which returns at least two seconds after the token ended. Call it in a synctest bubble: the gateway's
 // clock is the bubble's, so a timer or a deadline set for the token fires in end, and so does a check at
 // each keep-alive. end takes less than the 5 s fakelegacy waits for an answer.
 func endingToken(how string) (id resource.Identity, edit func(*Config), end func()) {
@@ -138,13 +138,6 @@ func endingToken(how string) (id resource.Identity, edit func(*Config), end func
 		revoked.Store(how == "revoked")
 		time.Sleep(4 * time.Second)
 	}
-}
-
-// answered is the JSON-RPC answer in w.
-func answered(w *httptest.ResponseRecorder) map[string]any {
-	var out map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &out)
-	return out
 }
 
 // A call already at its upstream goes on when its caller's token expires or is revoked, whatever the
@@ -175,7 +168,7 @@ func TestACallAtItsUpstreamOutlivesItsCallersToken(t *testing.T) {
 						return false
 					}), up.edit, token)
 					defer func() { _ = g.Close(context.Background()) }()
-					if text := answerText(answered(postID(g, id, "tools/call", `"name":"l_x"`))); !strings.HasPrefix(text, up.want) {
+					if text := answerText(decoded(t, postID(g, id, "tools/call", `"name":"l_x"`))); !strings.HasPrefix(text, up.want) {
 						t.Errorf("answered %s, want the upstream's result, %s", text, up.want)
 					}
 				})
@@ -212,14 +205,16 @@ func TestAParkedCallOutlivesTheTokensOfItsRequests(t *testing.T) {
 						if !where.other {
 							at = g
 						}
-						state := inputRequired(t, answered(postID(g, parkedBy, "tools/call", `"name":"l_x"`, elicits(`{}`))))
+						state := inputRequired(t, decoded(t, postID(g, parkedBy, "tools/call", `"name":"l_x"`, elicits(`{}`))))
 						if !resumed {
 							end()
 						}
 						if cancels, _ := l.Cancelled(); len(cancels) != 0 {
 							t.Errorf("cancelled %v while parked, want the call left alone", cancels)
 						}
-						if text := answerText(answered(postID(at, answeredBy, "tools/call", resumeParams(state, "1"), elicits(`{}`)))); !strings.Contains(text, `"content":{"n":1}`) {
+						if text := answerText(decoded(t, within(t, func() *httptest.ResponseRecorder {
+							return postID(at, answeredBy, "tools/call", resumeParams(state, "1"), elicits(`{}`))
+						}))); !strings.Contains(text, `"content":{"n":1}`) {
 							t.Errorf("answered %s, want the call's result holding the answer", text)
 						}
 					})
@@ -253,7 +248,7 @@ func TestACallWaitingOnAnElicitationItPassedOnOutlivesItsCallersToken(t *testing
 				if w := legacyPostID(g, id, sid, `{"jsonrpc":"2.0","id":"l.Nw","result":{"action":"accept","content":{"n":1}}}`); w.Code != http.StatusAccepted {
 					t.Errorf("the client's answer: %d %s, want 202", w.Code, w.Body)
 				}
-				events := sseEvents(t, <-call)
+				events := sseEvents(t, within(t, func() *httptest.ResponseRecorder { return <-call }))
 				if text := answerText(events[len(events)-1]); !strings.Contains(text, `"content":{"n":1}`) {
 					t.Errorf("answered %s, want the call's result holding the answer", text)
 				}
@@ -262,17 +257,79 @@ func TestACallWaitingOnAnElicitationItPassedOnOutlivesItsCallersToken(t *testing
 	}
 }
 
-// A call a 2025-11-25 upstream answers with HTTP 400, or with 404 outside a session, is that upstream
-// failing: its client is told it is unavailable, not the upstream's error, and no other session opens.
-func TestACallALegacyUpstreamAnswersWithAnHTTPErrorIsUnavailable(t *testing.T) {
+// A call resumed through another replica whose upstream then stays silent ends at the replica holding it,
+// a minute past its round: the client's replica has answered by then, and no request of a client's is
+// left to end it.
+func TestACallAnsweredAtAnotherReplicaWhoseUpstreamIsSilentEndsWhereItIsHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
+		g, at := replicas(t, fakeclock.New(time.Now()), l, memory.New(), realTime)
+		defer func() { _, _ = g.Close(context.Background()), at.Close(context.Background()) }()
+		state := park(t, g, "tid:oid")
+		if reason := refusedState(served(at, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired {
+			t.Errorf("the client's replica answered with reason %q, want %q", reason, StateExpired)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if cancels, done := l.Cancelled(); len(cancels) != 1 || !done {
+			t.Errorf("a minute past its round: cancelled %v, ended %t, want the call cancelled once and ended", cancels, done)
+		}
+	})
+}
+
+// A call resumed through another replica ends when the replica holding it shuts down, within the time
+// Close has. Close does not wait for it before it ends the upstream's sessions, so its cancellation may
+// come after its session's end, where the upstream does not take it.
+func TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
+		g, at := replicas(t, fakeclock.New(time.Now()), l, memory.New(), realTime)
+		defer func() { _ = at.Close(context.Background()) }()
+		state := park(t, g, "tid:oid")
+		call := make(chan struct{})
+		go func() {
+			defer close(call)
+			served(at, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+		}()
+		time.Sleep(3 * time.Second)
+		if len(l.Answered()) != 1 {
+			t.Error("the call is not at its upstream yet")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := g.Close(ctx); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+		synctest.Wait()
+		if cancels, done := l.Cancelled(); len(cancels) > 1 || !done {
+			t.Errorf("cancelled %v, ended %t, want the call ended, and cancelled once at most", cancels, done)
+		}
+		<-call
+	})
+}
+
+// realTime is a Config edit for a synctest bubble: the gateway's clock is the bubble's, so its deadlines
+// and its timers agree, and its replicas poll the relay once a second.
+func realTime(c *Config) { c.Now, c.RelayPoll = time.Now, time.Second }
+
+// A call a 2025-11-25 upstream answers with HTTP 400 or 502, or with 404 outside a session, or whose
+// answer it breaks off, is that upstream failing: its client is told it is unavailable, not the upstream's
+// error. The call is sent once and no other session opens, so a tool that ran does not run again.
+func TestACallALegacyUpstreamFailsIsUnavailableAndSentOnce(t *testing.T) {
 	for _, c := range []struct {
 		name      string
-		status    int
+		status    int // 0: it breaks the answer off
 		sessionID bool
-	}{{"400", http.StatusBadRequest, true}, {"400 without a session ID", http.StatusBadRequest, false}, {"404 without a session ID", http.StatusNotFound, false}} {
+	}{
+		{"400", http.StatusBadRequest, true},
+		{"400 without a session ID", http.StatusBadRequest, false},
+		{"404 without a session ID", http.StatusNotFound, false},
+		{"502", http.StatusBadGateway, true},
+		{"broken off", 0, true},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := &fakelegacy.Upstream{}
-			var calls atomic.Int32
+			var calls, sessions atomic.Int32
 			g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(l, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
 				var m struct {
 					ID     json.RawMessage
@@ -285,9 +342,19 @@ func TestACallALegacyUpstreamAnswersWithAnHTTPErrorIsUnavailable(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,%s}`, m.ID, msg)
 					return true
 				}
+				if m.Method == "initialize" {
+					sessions.Add(1)
+				}
 				switch {
 				case m.Method == "tools/call":
 					calls.Add(1)
+					switch c.status {
+					case 0:
+						panic(http.ErrAbortHandler)
+					case http.StatusBadGateway: // a proxy's in front of it, not JSON-RPC
+						http.Error(w, "upstream unavailable", c.status)
+						return true
+					}
 					return reply(c.status, `"error":{"code":-32602,"message":"the upstream's own"}`)
 				case c.sessionID: // l's own session
 				case m.Method == "initialize":
@@ -303,6 +370,9 @@ func TestACallALegacyUpstreamAnswersWithAnHTTPErrorIsUnavailable(t *testing.T) {
 			unavailableIn(t, parkKinds[0], served(g, "tid:oid", "tools/call", `"name":"l_x"`), ev)
 			if n := calls.Load(); n != 1 {
 				t.Errorf("the upstream got the call %d times, want once", n)
+			}
+			if n := sessions.Load(); n != 1 {
+				t.Errorf("%d sessions opened, want the call's only", n)
 			}
 		})
 	}

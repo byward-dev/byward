@@ -49,11 +49,11 @@ var lifecycleMatrix = []struct {
 			"TestTheBridgeMarksTheAnswersItWritesForASilentOrExitedProcessAsBywards",
 		},
 		"upstream gone": {
-			"TestACallBywardAnswersForItsUpstreamIsToldToFailedWithWhy",
+			"TestACallBywardAnswersForItsUpstreamIsToldToFailedWithWhy, TestACallALegacyUpstreamFailsIsUnavailableAndSentOnce",
 			"TestADeadUpstreamIsLeftOutOfTheListAndItsCallsGetAProxyAnswer",
 			"TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy",
 		},
-		"upstream answers HTTP 400 or 404 with an error": {"TestACallALegacyUpstreamAnswersWithAnHTTPErrorIsUnavailable, TestA404ReopensTheSessionOnceNeverInALoop", "later: #1366", "later: #1366"},
+		"upstream answers HTTP 400 or 404 with an error": {"TestACallALegacyUpstreamFailsIsUnavailableAndSentOnce, TestA404ReopensTheSessionOnceNeverInALoop", "later: #1366", "later: #1366"},
 		"token expired or revoked": {
 			"TestACallAtItsUpstreamOutlivesItsCallersToken",
 			"TestACallAtItsUpstreamOutlivesItsCallersToken",
@@ -96,7 +96,7 @@ var lifecycleMatrix = []struct {
 		"upstream silent after it": {
 			"n/a: its answer has started, which no bound of byward's cuts (docs/how-to/postgres.md)",
 			"n/a: its answer has started, which no bound of byward's cuts (TestAnAnswerThatStartsInTimeIsNotCutByTheRequestTimeout)",
-			"TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound",
+			"TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound, TestACallAnsweredAtAnotherReplicaWhoseUpstreamIsSilentEndsWhereItIsHeld",
 		},
 		"upstream gone": {
 			"TestAResumedCallWhoseUpstreamThenFailsIsUnavailable",
@@ -106,7 +106,7 @@ var lifecycleMatrix = []struct {
 		"the replica holding it gone": {
 			"n/a: its client's request ends with it",
 			"n/a: its client's request ends with it",
-			"TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack, TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound",
+			"TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack, TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound, TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown",
 		},
 	}},
 	// A stdio upstream's session is never sealed (TestAStdioUpstreamsSessionIsNeverSealed), so none of its calls waits like this.
