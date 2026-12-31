@@ -101,7 +101,11 @@ func (s *Store) TakeAnswers(ctx context.Context, owner string, now time.Time, li
 	var out []store.RelayAnswer
 	for _, row := range held[:min(limit, len(held))] {
 		out = append(out, row.a) // the row gives its answer up, so the caller's copy is the only one
-		row.a.Sealed, row.state = nil, relayTaken
+		row.state = relayTaken
+		if row.a.Sealed == nil {
+			row.state = relayWithdrawn
+		}
+		row.a.Sealed = nil
 	}
 	return out, nil
 }
@@ -139,7 +143,10 @@ func (s *Store) GiveUp(ctx context.Context, r store.RelayRound, now time.Time) (
 		return false, false, nil
 	}
 	taken = row.state == relayTaken
-	row.a.Sealed, row.state = nil, relayWithdrawn
+	row.a.Sealed = nil // one not taken stays held, empty, for its owner's take
+	if taken {
+		row.state = relayWithdrawn
+	}
 	s.wakeLocked(row.a.Owner)
 	return true, taken, nil
 }
@@ -201,7 +208,7 @@ func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Ti
 	return out, true, nil
 }
 
-// Wakeups implements store.Relay: put answers and outcomes signal at once, in process.
+// Wakeups implements store.Relay: put answers and outcomes, and give-ups, signal at once, in process.
 func (s *Store) Wakeups(ctx context.Context, replica string) <-chan struct{} {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()

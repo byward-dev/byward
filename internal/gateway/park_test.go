@@ -244,6 +244,14 @@ func stateHint(out map[string]any) string {
 	return hint
 }
 
+// wantHint checks that out is a requestState's expired error with the hint want.
+func wantHint(t *testing.T, what string, out map[string]any, want string) {
+	t.Helper()
+	if reason, hint := refusedState(out), stateHint(out); reason != StateExpired || hint != want {
+		t.Errorf("%s: reason %q, hint %q in %v; want %s and %q", what, reason, hint, out, StateExpired, want)
+	}
+}
+
 // A requestState of byward's resumes only the call it names, for the caller it was given to: another
 // caller's, another tool's or another method's, a tampered one, or one a gateway without parks gets,
 // is -32602 with its reason over HTTP 200, and no upstream is asked anything. StateRefused is told

@@ -16,7 +16,8 @@ import (
 // The store relay (store.Relay; ADR-0036 §3 as amended, design D). Each round is a row of
 // gateway_relay, keyed by park and round, whose state goes spent (its owner resumed the call) or
 // answered, then taken or withdrawn, then outcome and done; one taken may also be withdrawn, when its
-// waiter gave it up. The table is UNLOGGED, as rate_limits:
+// waiter gave it up. One given up before it was taken stays answered, with no answer, until its owner
+// takes it. The table is UNLOGGED, as rate_limits:
 // a crash or a failover empties it, which ends the calls parked anyway, and its writes take nothing
 // from store_writes (ADR-0007 §9). Each method is one statement at READ COMMITTED: a round's row
 // lock orders the racing ones, and a statement that waited for it checks its row again
@@ -80,7 +81,7 @@ func (s *Store) TakeAnswers(ctx context.Context, owner string, now time.Time, li
 	if limit <= 0 {
 		return nil, store.ErrInvalid
 	}
-	rows, err := s.pool.Query(ctx, `UPDATE gateway_relay r SET state = 'taken', answer = NULL
+	rows, err := s.pool.Query(ctx, `UPDATE gateway_relay r SET state = CASE WHEN p.answer IS NULL THEN 'withdrawn' ELSE 'taken' END, answer = NULL
 		FROM (SELECT park, round, n, answer FROM gateway_relay
 			WHERE owner = $1 AND state = 'answered' AND expires_at > $2
 			ORDER BY n LIMIT $3 FOR UPDATE SKIP LOCKED) p
@@ -128,7 +129,7 @@ func (s *Store) GiveUp(ctx context.Context, r store.RelayRound, now time.Time) (
 	if err := r.Check(); err != nil {
 		return false, false, err
 	}
-	err = s.pool.QueryRow(ctx, `WITH up AS (UPDATE gateway_relay r SET state = 'withdrawn', answer = NULL
+	err = s.pool.QueryRow(ctx, `WITH up AS (UPDATE gateway_relay r SET state = CASE o.state WHEN 'taken' THEN 'withdrawn' ELSE o.state END, answer = NULL
 			FROM (SELECT park, round, state FROM gateway_relay
 				WHERE park = $1 AND round = $2 AND state IN ('answered', 'taken') AND expires_at > $3 FOR UPDATE) o
 			WHERE r.park = o.park AND r.round = o.round

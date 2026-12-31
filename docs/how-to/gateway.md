@@ -352,7 +352,8 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   `url` gets the question in a sealed session.
 - **A call can outlive its client when a replica is killed.** With several replicas, a client's answer can
   go through one replica to a call held at another. When the first is killed, not shut down, while it
-  waits, the call isn't cancelled: it runs until it ends, for at most 20 minutes after it parked
+  waits, the call isn't cancelled: it runs until it ends, for at most 20 minutes after it parked, or 10
+  minutes after the upstream's next question
   ([parked gateway calls](postgres.md#parked-gateway-calls)).
 - **A gateway resource in front of another byward's gateway resource refuses its parked calls'
   states.** That one's `requestState` starts with `byw_rs_`, as this one's own does, so the client's

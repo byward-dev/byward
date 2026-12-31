@@ -120,7 +120,7 @@ func TestAGatewayListOneUpstreamRefusesIsNoFailure(t *testing.T) {
 	}
 }
 
-// failingSpend is a store relay that fails to spend a round, once it has run before (brokenRelay in
+// failingSpend is a store relay that fails to spend a round, once it has run before (steered in
 // internal/gateway is the first).
 type failingSpend struct {
 	store.Relay

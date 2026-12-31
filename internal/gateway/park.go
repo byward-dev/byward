@@ -306,11 +306,7 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 	}
 	p := g.parks.take(c.Park, c.Round)
 	if p == nil {
-		hint := hintCallAgain // the store had the round unspent, so its call ended unanswered
-		if g.c.Relay == nil {
-			hint = hintIfAnswered // spent, or its call ended: no store tells which
-		}
-		g.refuseState(w, req, k, StateExpired, hint)
+		g.refuseState(w, req, k, StateExpired, hintIfAnswered) // its call ended unanswered, or, with no relay or one that was emptied, it is spent
 		return
 	}
 	p.timer.Stop()

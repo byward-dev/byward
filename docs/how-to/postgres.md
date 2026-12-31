@@ -134,12 +134,13 @@ replica it reached.
 - **A client that leaves ends its call,** as at one replica. The replica the answer reached marks it in
   the store as given up, when its client leaves or when it shuts down itself, and the replica holding
   the call cancels the call at the upstream within one poll (250 ms). An answer that replica had not
-  taken yet is withdrawn and reaches no upstream. A client still connected gets `-32602`, reason
+  taken yet is withdrawn and reaches no upstream; its call is cancelled too. A client still connected gets `-32602`, reason
   `expired`, and the hint says whether to call the tool again or to check first, as the call may have
   run. When the store is down, or the replica the answer reached is killed, nothing is marked: the call
-  runs until it ends, at most until those 10 minutes after the round are over.
-- **The replica holding the call shuts down:** the call is cancelled at the upstream, and the client is
-  told that the upstream is unavailable and that the call may have run.
+  runs until it ends, at most until those 10 minutes after the round are over, or, when the upstream
+  asks again, until that question's own 10 minutes are.
+- **The replica holding the call shuts down while the resumed call runs:** the call is cancelled at the
+  upstream, and the client is told that the upstream is unavailable and that the call may have run.
 - **A replica that stops after it took the answer** (a crash, or a kill)
   never sends the outcome. The client waits until those 10 minutes after the round are over, then
   gets `-32602`, reason `expired`, with a hint that the call may have run: check before calling the

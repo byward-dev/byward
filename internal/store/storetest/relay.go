@@ -249,7 +249,8 @@ func givenUp(t *testing.T, s store.Relay, rounds ...store.RelayRound) []string {
 }
 
 // A waiter gives a round up from the moment it is answered until it has its outcome, once; the give-up
-// says whether the owner had taken the answer. After it the owner takes no answer and puts no outcome,
+// says whether the owner had taken the answer. One it had not taken it then takes empty, once. After the
+// give-up the owner gets no answer and puts no outcome,
 // and the round stays spent. An outcome put first stays for its waiter.
 func aRoundIsGivenUpUntilItHasItsOutcome(t *testing.T, s RelayStore) {
 	put := func(r store.RelayRound) { must(t, s.PutAnswer(ctx, answer(r.Park, r.Round, "yes"), t0)) }
@@ -271,6 +272,7 @@ func aRoundIsGivenUpUntilItHasItsOutcome(t *testing.T, s RelayStore) {
 			}
 		}, false, false},
 		{"given up", func(r store.RelayRound) { take(r); giveUp(t, s, r) }, false, false},
+		{"given up before it was taken, and taken", func(r store.RelayRound) { put(r); giveUp(t, s, r); takeAnswers(t, s, "r1", 10) }, false, false},
 		{"with its outcome", outcome, false, false},
 		{"with its outcome taken", func(r store.RelayRound) {
 			outcome(r)
@@ -286,8 +288,13 @@ func aRoundIsGivenUpUntilItHasItsOutcome(t *testing.T, s RelayStore) {
 				t.Fatalf("GiveUp = %v, taken %v; want %v, %v", gaveUp, taken, tc.gaveUp, tc.taken)
 			}
 			if tc.gaveUp {
-				if got := takeAnswers(t, s, "r1", 10); len(got) != 0 {
-					t.Errorf("the owner's take after the give-up = %+v, want none", got)
+				got, err := s.TakeAnswers(ctx, "r1", t0, 10)
+				must(t, err)
+				if tc.taken && len(got) != 0 {
+					t.Errorf("the owner's take after the give-up of a taken answer = %+v, want none", got)
+				}
+				if !tc.taken && (len(got) != 1 || got[0].RelayRound != r || len(got[0].Sealed) != 0) {
+					t.Errorf("the owner's take after the give-up of an answer not taken = %+v, want the round with no answer", got)
 				}
 				wantErr(t, "PutOutcome after the give-up", s.PutOutcome(ctx, r, []byte("x"), t0), store.ErrNotFound)
 				wantErr(t, "PutAnswer after the give-up", s.PutAnswer(ctx, answer(r.Park, 1, "yes"), t0), store.ErrConsumed)
@@ -364,7 +371,7 @@ func aGiveUpAndAnOutcomeOfOneRoundHaveOneWinner(t *testing.T, s RelayStore) {
 }
 
 // A give-up by the waiter racing the owner's take of the answer always gives the round up, and says
-// taken exactly when the owner got the answer.
+// taken exactly when the owner got the answer; else the owner gets the round once, with no answer.
 func aGiveUpAndATakeOfOneAnswerAgreeOnWhetherItWasTaken(t *testing.T, s RelayStore) {
 	for i := range 50 {
 		r := round(fmt.Sprintf("race%d", i), 1)
@@ -378,7 +385,8 @@ func aGiveUpAndATakeOfOneAnswerAgreeOnWhetherItWasTaken(t *testing.T, s RelaySto
 		wg.Wait()
 		must(t, errTake)
 		must(t, errUp)
-		if !gaveUp || taken != (len(got) == 1) {
+		got = append(got, takeAnswers(t, s, "r1", 10)...) // the first take may pass over the row while the give-up holds it
+		if !gaveUp || len(got) != 1 || taken != (len(got[0].Sealed) != 0) {
 			t.Fatalf("run %d: the owner took %d answers, GiveUp = %v, taken %v; want it given up, and taken as the owner says", i, len(got), gaveUp, taken)
 		}
 	}
@@ -696,7 +704,7 @@ func Listening(t *testing.T, s store.Relay) {
 	t.Fatal("the store delivers no wakeups")
 }
 
-// An answer wakes its owner and an outcome its waiter, and no other replica. A burst of answers
+// An answer and a give-up wake the round's owner and an outcome its waiter, and no other replica. A burst of answers
 // leaves one signal pending, not one each. The channel closes when its context ends.
 func anAnswerOrOutcomeWakesItsReplicaOnlyAndABurstLeavesOneSignal(t *testing.T, s RelayStore) {
 	wctx, cancel := context.WithCancel(ctx)
@@ -722,6 +730,9 @@ func anAnswerOrOutcomeWakesItsReplicaOnlyAndABurstLeavesOneSignal(t *testing.T, 
 		t.Error("a replica the outcome is not for was woken")
 	}
 	must(t, s.PutAnswer(ctx, answer("p", 2, "yes"), t0))
+	if !Signalled(r1, 5*time.Second) { // else its late signal could pass for the give-up's
+		t.Fatal("the owner was not woken by its second answer")
+	}
 	Drain(r1)
 	giveUp(t, s, round("p", 2))
 	if !Signalled(r1, 5*time.Second) {

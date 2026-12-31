@@ -113,18 +113,20 @@ type Relay interface {
 	// is spent and not expired at now; ErrInvalid as RelayAnswer.CheckNew.
 	PutAnswer(ctx context.Context, a RelayAnswer, now time.Time) error
 	// TakeAnswers returns up to limit answers held for owner and not expired at now, oldest first,
-	// each to one call only: the answer is no longer held once returned. limit must be above 0.
+	// each to one call only: the answer is no longer held once returned. One given up before it was
+	// taken (GiveUp) has no Sealed: its owner only learns that. limit must be above 0.
 	TakeAnswers(ctx context.Context, owner string, now time.Time, limit int) ([]RelayAnswer, error)
 	// TakeBack withdraws r's answer when its owner has not taken it, and reports whether it did;
 	// the round stays spent. false for an answer taken, taken back, expired at now, or never given.
 	TakeBack(ctx context.Context, r RelayRound, now time.Time) (bool, error)
 	// GiveUp withdraws r's answer whether or not its owner has taken it, and wakes the owner: nobody
 	// waits for its outcome any more. gaveUp is whether it did, and taken whether the owner had taken
-	// the answer, so may have used it. gaveUp is false for an answer that has its outcome (which stays,
-	// for TakeOutcome), one withdrawn already, expired at now, or never given. A give-up and a
+	// the answer, so may have used it. The owner finds a taken one with GivenUp, and one it had not
+	// taken with TakeAnswers, with no Sealed. gaveUp is false for an answer that has its outcome (which
+	// stays, for TakeOutcome), one withdrawn already, expired at now, or never given. A give-up and a
 	// PutOutcome of one round have one winner.
 	GiveUp(ctx context.Context, r RelayRound, now time.Time) (gaveUp, taken bool, err error)
-	// GivenUp returns those of rounds that are owner's, withdrawn and not expired at now, in any order.
+	// GivenUp returns those of rounds that are owner's, taken and then withdrawn, and not expired at now, in any order.
 	// ErrInvalid as CheckGivenUp.
 	GivenUp(ctx context.Context, owner string, rounds []RelayRound, now time.Time) ([]RelayRound, error)
 	// PutOutcome holds the outcome of r's answer for its waiter, which it wakes. ErrNotFound unless

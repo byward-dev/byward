@@ -21,60 +21,6 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 )
 
-// steered is a store relay whose steps a test orders: each func, when set, is called in place of the
-// method, with the relay it wraps.
-type steered struct {
-	store.Relay
-	take    func(store.Relay, context.Context, string, time.Time, int) ([]store.RelayAnswer, error)
-	put     func(store.Relay, context.Context, store.RelayAnswer, time.Time) error
-	giveUp  func(store.Relay, context.Context, store.RelayRound, time.Time) (bool, bool, error)
-	givenUp func(store.Relay, context.Context, string, []store.RelayRound, time.Time) ([]store.RelayRound, error)
-	outcome func(store.Relay, context.Context, store.RelayRound, []byte, time.Time) error
-	read    func(store.Relay, context.Context, store.RelayRound, time.Time) ([]byte, bool, error)
-}
-
-func (s *steered) TakeAnswers(ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
-	if s.take != nil {
-		return s.take(s.Relay, ctx, owner, now, limit)
-	}
-	return s.Relay.TakeAnswers(ctx, owner, now, limit)
-}
-
-func (s *steered) PutAnswer(ctx context.Context, a store.RelayAnswer, now time.Time) error {
-	if s.put != nil {
-		return s.put(s.Relay, ctx, a, now)
-	}
-	return s.Relay.PutAnswer(ctx, a, now)
-}
-
-func (s *steered) GiveUp(ctx context.Context, r store.RelayRound, now time.Time) (gaveUp, taken bool, err error) {
-	if s.giveUp != nil {
-		return s.giveUp(s.Relay, ctx, r, now)
-	}
-	return s.Relay.GiveUp(ctx, r, now)
-}
-
-func (s *steered) GivenUp(ctx context.Context, owner string, rounds []store.RelayRound, now time.Time) ([]store.RelayRound, error) {
-	if s.givenUp != nil {
-		return s.givenUp(s.Relay, ctx, owner, rounds, now)
-	}
-	return s.Relay.GivenUp(ctx, owner, rounds, now)
-}
-
-func (s *steered) PutOutcome(ctx context.Context, r store.RelayRound, sealed []byte, now time.Time) error {
-	if s.outcome != nil {
-		return s.outcome(s.Relay, ctx, r, sealed, now)
-	}
-	return s.Relay.PutOutcome(ctx, r, sealed, now)
-}
-
-func (s *steered) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Time) ([]byte, bool, error) {
-	if s.read != nil {
-		return s.read(s.Relay, ctx, r, now)
-	}
-	return s.Relay.TakeOutcome(ctx, r, now)
-}
-
 // notTaken is take for a replica that takes no answer.
 func notTaken(store.Relay, context.Context, string, time.Time, int) ([]store.RelayAnswer, error) {
 	return nil, nil
@@ -89,12 +35,10 @@ func answeredAt(g *Gateway, ctx context.Context, state string) <-chan map[string
 	return out
 }
 
-// wantHint checks that out is a requestState's expired error with the hint want.
-func wantHint(t *testing.T, what string, out map[string]any, want string) {
+// answerOf is the answer that comes on out; it fails the test when none does in 10 s.
+func answerOf(t *testing.T, out <-chan map[string]any) map[string]any {
 	t.Helper()
-	if reason, hint := refusedState(out), stateHint(out); reason != StateExpired || hint != want {
-		t.Errorf("%s: reason %q, hint %q in %v; want %s and %q", what, reason, hint, out, StateExpired, want)
-	}
+	return within(t, func() map[string]any { return <-out })
 }
 
 // wantCancelled checks that l was told once that its one call is cancelled, and that the call ended.
@@ -133,9 +77,9 @@ func TestACallWhoseRelayingReplicaLosesItsRequestIsCancelledWhereItIsHeld(t *tes
 					time.Sleep(time.Second) // one poll (realTime)
 					wantCancelled(t, l)
 					noneInUse(t, g)
-					wantHint(t, "the client of the request that ended", within(t, func() map[string]any { return <-out }), wantMayHaveRun)
+					wantHint(t, "the client of the request that ended", answerOf(t, out), wantMayHaveRun)
 					for name, again := range map[string]*Gateway{"the replica relaying it": at, "the replica holding it": g} {
-						wantHint(t, "the same requestState again at "+name, <-answeredAt(again, context.Background(), state), wantMayHaveRun)
+						wantHint(t, "the same requestState again at "+name, answerOf(t, answeredAt(again, context.Background(), state)), wantMayHaveRun)
 					}
 					if got := l.Answered(); len(got) != 1 {
 						t.Errorf("the upstream got the answers %v, want one", got)
@@ -147,8 +91,10 @@ func TestACallWhoseRelayingReplicaLosesItsRequestIsCancelledWhereItIsHeld(t *tes
 }
 
 // When the request that relayed an answer ends before the replica holding the call took the answer, the
-// answer is withdrawn: it reaches no upstream, the client is told to call again, and StateRefused is told.
-// The call stays parked until its park time.
+// answer is withdrawn: it reaches no upstream and the client is told to call again. StateRefused is not told:
+// a request that ended is no failure. The same requestState sent again is spent, so the replica holding the
+// call ends it once it finds the give-up: nobody could answer it, and it would hold a slot and one of its
+// caller's parked calls until its park time.
 func TestAnAnswerGivenUpBeforeItIsTakenReachesNoUpstream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var takes atomic.Bool
@@ -168,15 +114,18 @@ func TestAnAnswerGivenUpBeforeItIsTakenReachesNoUpstream(t *testing.T) {
 		out := answeredAt(at, ctx, state)
 		time.Sleep(time.Second)
 		end()
-		wantHint(t, "an answer nobody took", within(t, func() map[string]any { return <-out }), wantCallAgain)
-		if refused := ev.takeStateRefused(); !slices.Equal(refused, []string{"tool expired"}) {
-			t.Errorf("StateRefused was told %q, want [tool expired]", refused)
+		wantHint(t, "an answer nobody took", answerOf(t, out), wantCallAgain)
+		if refused := ev.takeStateRefused(); len(refused) != 0 {
+			t.Errorf("StateRefused was told %q, want nothing", refused)
 		}
+		wantHint(t, "the same requestState again", answerOf(t, answeredAt(at, context.Background(), state)), wantMayHaveRun)
 		takes.Store(true)
 		time.Sleep(2 * time.Second)
 		if got := l.Answered(); len(got) != 0 {
 			t.Errorf("the upstream got the answers %v, want none", got)
 		}
+		wantCancelled(t, l)
+		noneInUse(t, g)
 	})
 }
 
@@ -204,7 +153,7 @@ func TestAnOutcomePutBeforeItsRoundIsGivenUpIsStillTheAnswer(t *testing.T) {
 		out := answeredAt(at, ctx, park(t, g, "tid:oid"))
 		time.Sleep(time.Second)
 		end()
-		if text := answerText(within(t, func() map[string]any { return <-out })); !strings.Contains(text, `"content":{"n":1}`) {
+		if text := answerText(answerOf(t, out)); !strings.Contains(text, `"content":{"n":1}`) {
 			t.Errorf("answered %s, want the call's result", text)
 		}
 	})
@@ -222,13 +171,19 @@ func TestALateGiveUpEndsNoLaterRound(t *testing.T) {
 			late.Add(1)
 			return []store.RelayRound{{Park: rounds[0].Park, Round: 1}}, nil
 		}
-		l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2, Working: func() { time.Sleep(3 * time.Second) }}
+		l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2, Stall: true}
 		g, at := replicas(t, fakeclock.New(time.Now()), l, relay, realTime)
 		defer closeSoon(g, at)
-		second := inputRequired(t, <-answeredAt(at, context.Background(), park(t, g, "tid:oid")))
-		if text := answerText(<-answeredAt(at, context.Background(), second)); !strings.Contains(text, `"content":{"n":1}`) {
-			t.Errorf("round 2 answered %s, want the call's result", text)
+		second := inputRequired(t, answerOf(t, answeredAt(at, context.Background(), park(t, g, "tid:oid"))))
+		ctx, end := context.WithCancel(context.Background())
+		defer end()
+		out := answeredAt(at, ctx, second)
+		time.Sleep(3 * time.Second)
+		if cancels, done := l.Cancelled(); len(cancels) != 0 || done {
+			t.Errorf("cancelled %v, ended %t while round 2 runs; want it left alone", cancels, done)
 		}
+		end()
+		answerOf(t, out)
 		if late.Load() == 0 {
 			t.Error("round 1's give-up was never found while round 2 ran")
 		}
@@ -256,7 +211,7 @@ func TestACallThatParksAgainAsItsRoundIsGivenUpIsEnded(t *testing.T) {
 		wantCancelled(t, l)
 		noneInUse(t, g)
 		end()
-		<-out
+		answerOf(t, out)
 	})
 }
 
@@ -276,9 +231,31 @@ func TestAClientWhoseRoundTheStoreCannotGiveUpIsToldTheCallMayHaveRun(t *testing
 		out := answeredAt(at, ctx, park(t, g, "tid:oid"))
 		time.Sleep(time.Second)
 		end()
-		wantHint(t, "a round the store could not give up", within(t, func() map[string]any { return <-out }), wantMayHaveRun)
-		time.Sleep(2 * ParkTime)
+		wantHint(t, "a round the store could not give up", answerOf(t, out), wantMayHaveRun)
+		time.Sleep(ParkTime)
+		if cancels, _ := l.Cancelled(); len(cancels) != 0 {
+			t.Errorf("cancelled %v, want the call to run on until its rows expire", cancels)
+		}
+		time.Sleep(ParkTime)
 		wantCancelled(t, l)
+	})
+}
+
+// When the store puts an answer but its reply is lost, and the call has ended by the time the round is given
+// up, its outcome is the answer.
+func TestAnOutcomeOfAnAnswerTheStoreSaidItDidNotPutIsStillTheAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		relay := &steered{Relay: memory.New()}
+		relay.put = func(r store.Relay, ctx context.Context, a store.RelayAnswer, now time.Time) error {
+			_ = r.PutAnswer(ctx, a, now)
+			time.Sleep(time.Second)
+			return errors.New("the connection broke after the commit")
+		}
+		g, at := replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create"}, relay, realTime)
+		defer closeSoon(g, at)
+		if text := answerText(answerOf(t, answeredAt(at, context.Background(), park(t, g, "tid:oid")))); !strings.Contains(text, `"content":{"n":1}`) {
+			t.Errorf("answered %s, want the call's result", text)
+		}
 	})
 }
 
@@ -299,7 +276,7 @@ func TestAReplicaWithNoRelayedCallAsksForNoGiveUp(t *testing.T) {
 		if n := asked.Load(); n != 0 {
 			t.Errorf("asked %d times with a call parked and none resumed, want never", n)
 		}
-		<-answeredAt(at, context.Background(), state)
+		answerOf(t, answeredAt(at, context.Background(), state))
 		ran := asked.Load()
 		if ran == 0 {
 			t.Error("never asked while the relayed call ran")
@@ -338,7 +315,7 @@ func TestEveryRelayedCallIsAskedAboutHoweverMany(t *testing.T) {
 // A requestState's hint says what its client can do: call again only when no answer to it can have
 // reached an upstream (#1370).
 func TestAStatesHintNeverSaysToCallAgainWhileItsCallMayRun(t *testing.T) {
-	const parked, spent, expired = "still parked past its park time", "spent", "expired"
+	const unanswered, spent, expired = "ended unanswered", "spent", "expired"
 	for _, c := range []struct {
 		name    string
 		relayed bool // the replicas share a store relay
@@ -349,7 +326,7 @@ func TestAStatesHintNeverSaysToCallAgainWhileItsCallMayRun(t *testing.T) {
 		{"one replica, expired", false, expired, wantIfAnswered},
 		{"replicas, spent", true, spent, wantMayHaveRun},
 		{"replicas, expired", true, expired, wantIfAnswered},
-		{"replicas, its call ended unanswered", true, parked, wantCallAgain},
+		{"replicas, its call ended unanswered", true, unanswered, wantIfAnswered}, // as after a crash emptied the table: the store cannot tell
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -367,13 +344,13 @@ func TestAStatesHintNeverSaysToCallAgainWhileItsCallMayRun(t *testing.T) {
 				state := park(t, g, "tid:oid")
 				switch c.state {
 				case spent:
-					<-answeredAt(g, context.Background(), state)
+					answerOf(t, answeredAt(g, context.Background(), state))
 				case expired:
 					clock.Advance(ParkTime + time.Second) // the box's clock
-				case parked:
+				case unanswered:
 					g.closeParks()
 				}
-				wantHint(t, c.name, <-answeredAt(g, context.Background(), state), c.want)
+				wantHint(t, c.name, answerOf(t, answeredAt(g, context.Background(), state)), c.want)
 			})
 		})
 	}
@@ -419,17 +396,17 @@ func TestAFailedResumeSaysTheCallMayHaveRunUnlessItsAnswerReachedNoUpstream(t *t
 				relay := &steered{Relay: memory.New()}
 				c.steer(relay)
 				l := &fakelegacy.Upstream{Ask: "elicitation/create", Working: func() { time.Sleep(3 * time.Second); panic(http.ErrAbortHandler) }}
-				g, at, ev := replicasEvents(t, fakeclock.New(time.Now()), l, relay, realTime)
-				defer closeSoon(g, at)
-				state := park(t, g, "tid:oid")
-				reached := g
-				if c.other {
-					reached = at
+				other, reached, ev := replicasEvents(t, fakeclock.New(time.Now()), l, relay, realTime) // ev is reached's
+				g := other
+				if !c.other {
+					g = reached
 				}
-				if text := answerText(<-answeredAt(reached, context.Background(), state)); !strings.Contains(text, "The upstream l is temporarily unavailable; "+c.want) {
+				defer closeSoon(other, reached)
+				state := park(t, g, "tid:oid")
+				if text := answerText(answerOf(t, answeredAt(reached, context.Background(), state))); !strings.Contains(text, "The upstream l is temporarily unavailable; "+c.want) {
 					t.Errorf("answered %q, want %q", text, c.want)
 				}
-				if failed := ev.recorded(&ev.failed); c.other && len(failed) != 1 {
+				if failed := ev.recorded(&ev.failed); len(failed) != 1 {
 					t.Errorf("Failed was told %q, want one failure", failed)
 				}
 				time.Sleep(5 * time.Second) // the upstream's handler ends
@@ -474,13 +451,53 @@ func TestARelayedCallIsCancelledBeforeItsSessionEndsAtShutdown(t *testing.T) {
 					t.Errorf("Close: %v", err)
 				}
 				end()
-				<-out
+				answerOf(t, out)
 			})
 		})
 	}
 }
 
-// Once Close began, an answer taken from the relay resumes nothing: its client is told to call again.
+// At shutdown the sessions do not wait for the store to take the refusal of an answer whose call is gone
+// either.
+func TestSessionsEndAtShutdownWhileAGoneCallsRefusalIsPut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stored := make(chan struct{})
+		var g *Gateway
+		relay := &steered{Relay: memory.New()}
+		relay.take = func(r store.Relay, ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
+			as, err := r.TakeAnswers(ctx, owner, now, limit)
+			if len(as) > 0 {
+				g.closeParks() // the call ends as its answer is taken
+			}
+			return as, err
+		}
+		relay.outcome = func(store.Relay, context.Context, store.RelayRound, []byte, time.Time) error { <-stored; return nil }
+		l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+		var at *Gateway
+		g, at = replicas(t, fakeclock.New(time.Now()), l, relay, realTime)
+		defer closeSoon(at)
+		ctx, end := context.WithCancel(context.Background())
+		defer end()
+		out := answeredAt(at, ctx, park(t, g, "tid:oid"))
+		time.Sleep(time.Second)
+		closing, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		closed := make(chan error, 1)
+		go func() { closed <- g.Close(closing) }()
+		synctest.Wait() // no time has passed
+		if _, deletes, _ := l.Record(); !slices.Equal(deletes, []string{"s1/tid:oid"}) {
+			t.Errorf("DELETEs %v, want the session, s1, ended", deletes)
+		}
+		close(stored)
+		if err := <-closed; err != nil {
+			t.Errorf("Close: %v", err)
+		}
+		end()
+		answerOf(t, out)
+	})
+}
+
+// Once Close began, an answer taken from the relay resumes nothing, and its client is told so.
 func TestAnAnswerTakenAsItsReplicaClosesResumesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := &fakelegacy.Upstream{Ask: "elicitation/create"}
@@ -488,7 +505,7 @@ func TestAnAnswerTakenAsItsReplicaClosesResumesNothing(t *testing.T) {
 		defer closeSoon(g, at)
 		state := park(t, g, "tid:oid")
 		g.relayed.close(context.Background()) // Close's step; its pick-up may still hold answers it took
-		wantHint(t, "an answer taken as its replica closes", <-answeredAt(at, context.Background(), state), wantCallAgain)
+		wantHint(t, "an answer taken as its replica closes", answerOf(t, answeredAt(at, context.Background(), state)), wantIfAnswered)
 		if got := l.Answered(); len(got) != 0 {
 			t.Errorf("the upstream got the answers %v, want none", got)
 		}

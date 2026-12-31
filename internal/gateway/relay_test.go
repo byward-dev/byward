@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/memory"
@@ -55,10 +56,23 @@ func replicas(t *testing.T, clock *fakeclock.Clock, l http.Handler, relay store.
 // replicasEvents is replicas and the events the second, waiting replica tells.
 func replicasEvents(t *testing.T, clock *fakeclock.Clock, l http.Handler, relay store.Relay, edit ...func(*Config)) (owner, other *Gateway, ev *events) {
 	t.Helper()
+	l = forAUser(l)
 	ring := legacyRing(t)
 	both := append([]func(*Config){withRelay(t, clock, ring, relay)}, edit...)
 	other, ev = legacyUpGatewayEvents(t, clock, l, both...)
 	return legacyUpGateway(t, clock, l, both...), other, ev
+}
+
+// forAUser is next behind a handler that fails a request with no caller's identity, as internal/server's
+// does when it asserts the identity to the upstream (withAssertion).
+func forAUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := resource.IdentityFrom(r.Context()); !ok {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // requestID is a request edit: its JSON-RPC id is id, not postID's 7.
@@ -188,9 +202,7 @@ func TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack(t *testing.T) {
 	sent := len(l.SentFrom(0))
 	answeredAt := clock.Now()
 	refusal := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
-	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != wantCallAgain {
-		t.Fatalf("an answer nobody took: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, wantCallAgain)
-	}
+	wantHint(t, "an answer nobody took", refusal, wantCallAgain)
 	if waited := clock.Now().Sub(answeredAt); waited < PickupWait || !clock.Now().Before(parkedAt.Add(ParkTime)) {
 		t.Errorf("refused %v after the answer, %v after the call parked; want taken back at PickupWait, %v, within the round", waited, clock.Now().Sub(parkedAt), PickupWait)
 	}
@@ -234,9 +246,7 @@ func TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound(t *testin
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, before PickupWait can pass
 	ticking(t, clock)
 	refusal := within(t, func() map[string]any { return <-out })
-	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != wantMayHaveRun {
-		t.Fatalf("an answer with no outcome: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, wantMayHaveRun)
-	}
+	wantHint(t, "an answer with no outcome", refusal, wantMayHaveRun)
 	if refusal["id"] != float64(7) {
 		t.Errorf("answered the request id %v, want its own, 7", refusal["id"])
 	}
@@ -282,7 +292,9 @@ func TestAClientWhoseWaitingReplicaStopsIsNotToldToCallAgain(t *testing.T) {
 func TestAnAnswerTheStoreCannotTakeBackMayHaveRun(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true} // the call never ends after its answer
-	owner, other := replicas(t, clock, l, &brokenRelay{Relay: memory.New(), back: errors.New("store down")})
+	owner, other := replicas(t, clock, l, &steered{Relay: memory.New(), back: func(store.Relay, context.Context, store.RelayRound, time.Time) (bool, error) {
+		return false, errors.New("store down")
+	}})
 	state := park(t, owner, "tid:oid")
 	parkedAt := clock.Now()
 	got := make(chan map[string]any, 1)
@@ -290,9 +302,7 @@ func TestAnAnswerTheStoreCannotTakeBackMayHaveRun(t *testing.T) {
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, before PickupWait can pass
 	ticking(t, clock)
 	out := within(t, func() map[string]any { return <-got })
-	if reason, hint := refusedState(out), stateHint(out); reason != StateExpired || hint != wantMayHaveRun {
-		t.Errorf("reason %q, hint %q, want %s and %q", reason, hint, StateExpired, wantMayHaveRun)
-	}
+	wantHint(t, "an answer the store could not take back", out, wantMayHaveRun)
 	if waited := clock.Now().Sub(parkedAt); waited < 2*ParkTime-time.Second { // the round's expiry is in whole seconds
 		t.Errorf("answered %v after the call parked, want when the rows expire, %v: its result could still come", waited, 2*ParkTime)
 	}
@@ -336,9 +346,7 @@ func TestAnAnswerForACallNoLongerParkedIsRefusedAtOnce(t *testing.T) {
 	refusal := within(t, func() map[string]any {
 		return served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
 	})
-	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != wantCallAgain {
-		t.Errorf("an answer for an ended call: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, wantCallAgain)
-	}
+	wantHint(t, "an answer for an ended call", refusal, wantIfAnswered)
 	if routed, refused := ev.recorded(&ev.routed), ev.takeStateRefused(); !slices.Equal(routed, []string{"l/x"}) || !slices.Equal(refused, []string{"tool expired"}) {
 		t.Errorf("the waiting replica told Routed %q and StateRefused %q, want [l/x] and [tool expired]", routed, refused)
 	}
@@ -418,37 +426,30 @@ func TestARelayedAnswerOfAnotherGatewayResourceIsNotTaken(t *testing.T) {
 	}
 }
 
-// puts is a store relay that records what each PutAnswer returned.
-type puts struct {
-	store.Relay
-	mu   sync.Mutex
-	errs []error
-}
-
-func (p *puts) PutAnswer(ctx context.Context, a store.RelayAnswer, now time.Time) error {
-	err := p.Relay.PutAnswer(ctx, a, now)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.errs = append(p.errs, err)
-	return err
-}
-
 // A round its own replica resumed is spent in the store relay, not only in that replica's table: an
 // answer to it at another replica is refused by the store, and nothing is relayed (invariant 27).
 func TestARoundResumedWhereItIsHeldIsSpentForEveryReplica(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2}
-	relay := &puts{Relay: memory.New()}
+	var mu sync.Mutex
+	var errs []error // what each PutAnswer returned
+	relay := &steered{Relay: memory.New(), put: func(r store.Relay, ctx context.Context, a store.RelayAnswer, now time.Time) error {
+		err := r.PutAnswer(ctx, a, now)
+		mu.Lock()
+		defer mu.Unlock()
+		errs = append(errs, err)
+		return err
+	}}
 	owner, other := replicas(t, clock, l, relay)
 	state := park(t, owner, "tid:oid")
 	inputRequired(t, served(owner, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`)))
 	if reason := refusedState(served(other, "tid:oid", "tools/call", resumeParams(state, "2"), elicits(`{}`))); reason != StateExpired {
 		t.Errorf("round 1 answered again at another replica: reason %q, want %s", reason, StateExpired)
 	}
-	relay.mu.Lock()
-	defer relay.mu.Unlock()
-	if len(relay.errs) != 1 || !errors.Is(relay.errs[0], store.ErrConsumed) {
-		t.Errorf("the other replica's answer was put with %v, want the store to refuse it as spent", relay.errs)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(errs) != 1 || !errors.Is(errs[0], store.ErrConsumed) {
+		t.Errorf("the other replica's answer was put with %v, want the store to refuse it as spent", errs)
 	}
 }
 
@@ -479,47 +480,85 @@ func TestARoundAnsweredAtBothReplicasAtOnceResumesTheCallOnce(t *testing.T) {
 	}
 }
 
-// brokenRelay is a store relay that fails: put, when set, is each PutAnswer's error; outcome, when
-// set, replaces the body of each outcome taken; back, when set, is each TakeBack's error.
-type brokenRelay struct {
+// steered is a store relay whose steps a test orders: each func, when set, is called in place of the
+// method, with the relay it wraps.
+type steered struct {
 	store.Relay
-	put     error
-	back    error
-	outcome func() []byte
-	spend   error // when set, each SpendRound's error
-	spent   bool  // with spend, the round is spent all the same: the store committed, and its answer was lost
+	take    func(store.Relay, context.Context, string, time.Time, int) ([]store.RelayAnswer, error)
+	spend   func(store.Relay, context.Context, store.RelayRound, time.Time, time.Time) error
+	back    func(store.Relay, context.Context, store.RelayRound, time.Time) (bool, error)
+	put     func(store.Relay, context.Context, store.RelayAnswer, time.Time) error
+	giveUp  func(store.Relay, context.Context, store.RelayRound, time.Time) (bool, bool, error)
+	givenUp func(store.Relay, context.Context, string, []store.RelayRound, time.Time) ([]store.RelayRound, error)
+	outcome func(store.Relay, context.Context, store.RelayRound, []byte, time.Time) error
+	read    func(store.Relay, context.Context, store.RelayRound, time.Time) ([]byte, bool, error)
 }
 
-func (b *brokenRelay) SpendRound(ctx context.Context, r store.RelayRound, now, expires time.Time) error {
-	if b.spend != nil {
-		if b.spent {
-			_ = b.Relay.SpendRound(ctx, r, now, expires)
+func (s *steered) TakeAnswers(ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
+	if s.take != nil {
+		return s.take(s.Relay, ctx, owner, now, limit)
+	}
+	return s.Relay.TakeAnswers(ctx, owner, now, limit)
+}
+
+func (s *steered) PutAnswer(ctx context.Context, a store.RelayAnswer, now time.Time) error {
+	if s.put != nil {
+		return s.put(s.Relay, ctx, a, now)
+	}
+	return s.Relay.PutAnswer(ctx, a, now)
+}
+
+func (s *steered) GiveUp(ctx context.Context, r store.RelayRound, now time.Time) (gaveUp, taken bool, err error) {
+	if s.giveUp != nil {
+		return s.giveUp(s.Relay, ctx, r, now)
+	}
+	return s.Relay.GiveUp(ctx, r, now)
+}
+
+func (s *steered) GivenUp(ctx context.Context, owner string, rounds []store.RelayRound, now time.Time) ([]store.RelayRound, error) {
+	if s.givenUp != nil {
+		return s.givenUp(s.Relay, ctx, owner, rounds, now)
+	}
+	return s.Relay.GivenUp(ctx, owner, rounds, now)
+}
+
+func (s *steered) PutOutcome(ctx context.Context, r store.RelayRound, sealed []byte, now time.Time) error {
+	if s.outcome != nil {
+		return s.outcome(s.Relay, ctx, r, sealed, now)
+	}
+	return s.Relay.PutOutcome(ctx, r, sealed, now)
+}
+
+func (s *steered) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Time) ([]byte, bool, error) {
+	if s.read != nil {
+		return s.read(s.Relay, ctx, r, now)
+	}
+	return s.Relay.TakeOutcome(ctx, r, now)
+}
+
+func (s *steered) SpendRound(ctx context.Context, r store.RelayRound, now, expires time.Time) error {
+	if s.spend != nil {
+		return s.spend(s.Relay, ctx, r, now, expires)
+	}
+	return s.Relay.SpendRound(ctx, r, now, expires)
+}
+
+func (s *steered) TakeBack(ctx context.Context, r store.RelayRound, now time.Time) (bool, error) {
+	if s.back != nil {
+		return s.back(s.Relay, ctx, r, now)
+	}
+	return s.Relay.TakeBack(ctx, r, now)
+}
+
+// readAs is read with each outcome taken replaced by body's.
+func readAs(body func() []byte) func(store.Relay, context.Context, store.RelayRound, time.Time) ([]byte, bool, error) {
+	return func(r store.Relay, ctx context.Context, round store.RelayRound, now time.Time) ([]byte, bool, error) {
+		out, ok, err := r.TakeOutcome(ctx, round, now)
+		if ok {
+			out = body()
 		}
-		return b.spend
+		return out, ok, err
 	}
-	return b.Relay.SpendRound(ctx, r, now, expires)
-}
-
-func (b *brokenRelay) PutAnswer(ctx context.Context, a store.RelayAnswer, now time.Time) error {
-	if b.put != nil {
-		return b.put
-	}
-	return b.Relay.PutAnswer(ctx, a, now)
-}
-
-func (b *brokenRelay) TakeBack(ctx context.Context, r store.RelayRound, now time.Time) (bool, error) {
-	if b.back != nil {
-		return false, b.back
-	}
-	return b.Relay.TakeBack(ctx, r, now)
-}
-
-func (b *brokenRelay) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Time) ([]byte, bool, error) {
-	out, ok, err := b.Relay.TakeOutcome(ctx, r, now)
-	if ok && b.outcome != nil {
-		out = b.outcome()
-	}
-	return out, ok, err
 }
 
 // A call answered at another replica than the one holding it, and then answered unavailable, is told
@@ -529,29 +568,33 @@ func (b *brokenRelay) TakeOutcome(ctx context.Context, r store.RelayRound, now t
 func TestACallAnsweredAtAnotherReplicaThatFailsIsReportedAsFailedThere(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		fault func(relay *brokenRelay, other func() *Gateway, c *Config)
+		fault func(relay *steered, other func() *Gateway, c *Config)
 	}{
-		{"its upstream failed it", func(_ *brokenRelay, _ func() *Gateway, c *Config) { c.MaxCallBytes = 1000 }},
-		{"its answer was not put", func(b *brokenRelay, _ func() *Gateway, _ *Config) { b.put = errors.New("the store is down") }},
-		{"its outcome is unreadable", func(b *brokenRelay, other func() *Gateway, _ *Config) {
-			b.outcome = func() []byte { sealed, _ := other().seal([]byte(`{}`), time.Now().Add(time.Hour)); return sealed }
+		{"its upstream failed it", func(_ *steered, _ func() *Gateway, c *Config) { c.MaxCallBytes = 1000 }},
+		{"its answer was not put", func(b *steered, _ func() *Gateway, _ *Config) {
+			b.put = func(store.Relay, context.Context, store.RelayAnswer, time.Time) error {
+				return errors.New("the store is down")
+			}
 		}},
-		{"its outcome does not open", func(b *brokenRelay, _ func() *Gateway, _ *Config) { // sealed with another key, as a damaged row reads
+		{"its outcome is unreadable", func(b *steered, other func() *Gateway, _ *Config) {
+			b.read = readAs(func() []byte { sealed, _ := other().seal([]byte(`{}`), time.Now().Add(time.Hour)); return sealed })
+		}},
+		{"its outcome does not open", func(b *steered, _ func() *Gateway, _ *Config) { // sealed with another key, as a damaged row reads
 			rows, err := token.NewBox(legacyRing(t), token.PurposeRelay, time.Now)
 			if err != nil {
 				t.Fatal(err)
 			}
-			b.outcome = func() []byte {
+			b.read = readAs(func() []byte {
 				sealed, _ := (&Gateway{c: Config{Parks: Parks{Relay: rows}}}).seal([]byte(`{"jsonrpc":"2.0","id":null,"result":{}}`), time.Now().Add(time.Hour))
 				return sealed
-			}
+			})
 		}},
 	} {
 		for _, pk := range parkKinds {
 			t.Run(tc.name+"/"+pk.k.Noun, func(t *testing.T) {
 				clock := fakeclock.New(time.Now())
 				l := &fakelegacy.Upstream{Ask: "elicitation/create", CallPad: 2000}
-				relay := &brokenRelay{Relay: memory.New()}
+				relay := &steered{Relay: memory.New()}
 				var other *Gateway
 				owner, other, ev := replicasEvents(t, clock, l, relay, func(c *Config) { tc.fault(relay, func() *Gateway { return other }, c) })
 				state := inputRequired(t, served(owner, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
@@ -573,10 +616,12 @@ func TestACallWhoseRoundTheStoreFailsToSpendIsUnavailableAndStaysParked(t *testi
 		t.Run(pk.k.Noun, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
 			l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-			relay := &brokenRelay{Relay: memory.New()}
+			relay := &steered{Relay: memory.New()}
 			g, ev := legacyUpGatewayEvents(t, clock, l, withRelay(t, clock, legacyRing(t), relay))
 			state := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
-			relay.spend = errors.New("the store is down")
+			relay.spend = func(store.Relay, context.Context, store.RelayRound, time.Time, time.Time) error {
+				return errors.New("the store is down")
+			}
 			unavailableIn(t, pk, served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), ev)
 			if refused := ev.takeStateRefused(); len(refused) != 0 || len(l.Answered()) != 0 {
 				t.Errorf("told StateRefused %q, and the upstream got %d answers; want neither", refused, len(l.Answered()))
@@ -671,9 +716,7 @@ func TestARoundThatExpiresAsItIsSpentIsRefusedAsExpiredAtEitherReplica(t *testin
 			state := park(t, owner, "tid:oid")
 			clock.Advance(g.c.ParkFor - 2*time.Second)
 			step = 2 * time.Second
-			if reason := refusedState(served(g, "tid:oid", Tools.call, resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired {
-				t.Errorf("refused as %q, want %s", reason, StateExpired)
-			}
+			wantHint(t, "a round that expired as it was spent", served(g, "tid:oid", Tools.call, resumeParams(state, "1"), elicits(`{}`)), wantIfAnswered)
 		})
 	}
 }
@@ -705,10 +748,13 @@ func TestARequestSentDuringACallThatBywardAnswersFailsNoCall(t *testing.T) {
 func TestACallWhoseRoundWasSpentBeforeTheStoreFailedIsNotResumedByARetry(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-	relay := &brokenRelay{Relay: memory.New()}
+	relay := &steered{Relay: memory.New()}
 	g, ev := legacyUpGatewayEvents(t, clock, l, withRelay(t, clock, legacyRing(t), relay))
 	state := park(t, g, "tid:oid")
-	relay.spend, relay.spent = errors.New("the connection broke after the commit"), true
+	relay.spend = func(r store.Relay, ctx context.Context, round store.RelayRound, now, expires time.Time) error {
+		_ = r.SpendRound(ctx, round, now, expires)
+		return errors.New("the connection broke after the commit")
+	}
 	resume := func() map[string]any {
 		return served(g, "tid:oid", Tools.call, resumeParams(state, "1"), elicits(`{}`))
 	}

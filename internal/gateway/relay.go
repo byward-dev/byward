@@ -28,8 +28,8 @@ import (
 // it, the answer is taken back, and the client is told to call again: that replica is gone.
 const PickupWait = 5 * time.Second
 
-// RelayPoll is how often a replica polls the store relay, for answers to the calls it holds and for
-// the outcomes it waits for.
+// RelayPoll is how often a replica polls the store relay, for answers to the calls it holds, for the
+// outcomes it waits for, and for the rounds given up of the calls it resumed.
 const RelayPoll = 250 * time.Millisecond
 
 // relayTimeout bounds each read or write of the store relay. Each runs detached from the request
@@ -56,7 +56,7 @@ var errOtherResource = errors.New("a relayed answer of another gateway resource"
 
 // relayed is the relay's pick-up and the goroutines resuming calls whose answers came through it:
 // they run until ctx ends, with the gateway's lifetime or at Close (stop), and Close waits for them.
-// calls are the calls resumed so and running now, by the round each was resumed for.
+// calls are the calls resumed so and running now, by the round each was resumed for; shut is parkTable's.
 type relayed struct {
 	wg    sync.WaitGroup
 	ctx   context.Context
@@ -187,17 +187,20 @@ var (
 // gets -32602 expired; so does one whose replica does not take the answer within PickupWait or before the
 // request ends, one whose call was gone there (resumeRelayed's own refusal), and one taken whose outcome
 // does not come before relayUntil (P5-10: that replica died after it took it) or before the request
-// ends, as at a shutdown. All but the last put no answer to an upstream, and StateRefused is told; the
-// last may have reached its upstream, so its routing stands (#1184) and its hint is not to call again at
-// once (#1370). One whose answer the store failed to put, whose call failed, or whose outcome does not
-// open here or is no answer, is answered unavailable, as one that may have run unless its answer is known
-// to have reached no upstream.
+// ends, as at a shutdown. All but the last put no answer to an upstream, and StateRefused is told, but
+// for a request that ended: that is no failure (ADR-0036 §15). The last may have reached its upstream, so
+// its routing stands (#1184) and its hint is not to call again at once (#1370). One whose answer the
+// store failed to put and has no outcome for, whose call failed, or whose outcome does not open here or
+// is no answer, is answered unavailable, as one that may have run unless its answer is known to have
+// reached no upstream.
 func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c stateClaims, rule string, result json.RawMessage) {
 	ctx := req.r.Context()
 	if g.c.Routed != nil { // refuseState drops the routing again
 		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
 	}
+	wait := g.awaitOutcome
 	err := g.putRelayed(ctx, c, relayAnswer{Result: result})
+	maybePut := errors.Is(err, errMaybePut)
 	switch {
 	case errors.Is(err, store.ErrConsumed):
 		g.refuseState(w, req, k, StateExpired, hintMayRun)
@@ -207,15 +210,23 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 		return
 	case err != nil:
 		g.c.Log.WarnContext(ctx, "gateway relay: an answer not put", "upstream", c.Upstream, "error", err)
-		if errors.Is(err, errMaybePut) && !g.takenBack(ctx, c) {
-			g.failRan(w, req, k, c.Upstream, FailedUnavailable)
+		if !maybePut {
+			g.fail(w, req, k, c.Upstream, FailedUnavailable)
 			return
 		}
+		wait = g.abandon // it is not waited for, as it may never come
+	}
+	out, err := wait(ctx, c)
+	switch {
+	case maybePut && errors.Is(err, errUnpicked):
 		g.fail(w, req, k, c.Upstream, FailedUnavailable)
 		return
-	}
-	out, err := g.awaitOutcome(ctx, c)
-	switch {
+	case maybePut && errors.Is(err, errNoOutcome):
+		g.failRan(w, req, k, c.Upstream, FailedUnavailable)
+		return
+	case errors.Is(err, errUnpicked) && ctx.Err() != nil: // no failure
+		writeJSON(w, http.StatusOK, stateError(req.id, StateExpired, hintCallAgain))
+		return
 	case errors.Is(err, errUnpicked):
 		g.refuseState(w, req, k, StateExpired, hintCallAgain)
 		return
@@ -226,8 +237,8 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 		g.c.Log.WarnContext(ctx, "gateway relay: an outcome that does not open", "upstream", c.Upstream, "error", err)
 		g.failRan(w, req, k, c.Upstream, FailedUnavailable)
 		return
-	case bytes.Equal(out, stateError(nil, StateExpired, hintCallAgain)): // resumeRelayed's, or an upstream's error that copies it byte for byte
-		g.refuseState(w, req, k, StateExpired, hintCallAgain)
+	case bytes.Equal(out, stateError(nil, StateExpired, hintIfAnswered)): // resumeRelayed's, or an upstream's error that copies it byte for byte
+		g.refuseState(w, req, k, StateExpired, hintIfAnswered)
 		return
 	case bytes.Equal(out, unavailable(nil, k, c.Upstream)): // resumeRelayed's, or an upstream's answer that copies it byte for byte
 		g.fail(w, req, k, c.Upstream, FailedUnavailable)
@@ -270,27 +281,6 @@ func (g *Gateway) putRelayed(ctx context.Context, c stateClaims, a relayAnswer) 
 		return fmt.Errorf("%w: %w", errMaybePut, err)
 	}
 	return err
-}
-
-// giveUp gives up the round c resumes, its answer relayed: nobody waits for its outcome any more, so the
-// replica holding the call cancels it (endGivenUp). taken is false only when that replica had not taken
-// the answer, which then reaches no upstream; ok is false when the round was not given up.
-func (g *Gateway) giveUp(ctx context.Context, c stateClaims) (taken, ok bool) {
-	rctx, cancel := relayCtx(ctx)
-	defer cancel()
-	ok, taken, err := g.c.Relay.GiveUp(rctx, c.round(), g.c.Now())
-	if err != nil { // the call runs until its rows expire
-		g.c.Log.WarnContext(ctx, "gateway relay: a round not given up", "upstream", c.Upstream, "error", err)
-		return true, false
-	}
-	return taken || !ok, ok
-}
-
-// takenBack gives up the round c resumes, whose answer the store may hold, and reports whether the
-// answer is known to reach no upstream.
-func (g *Gateway) takenBack(ctx context.Context, c stateClaims) bool {
-	taken, ok := g.giveUp(ctx, c)
-	return ok && !taken
 }
 
 // relayRefusal ends the call c resumes, held at another replica, whose resume the tool permissions
@@ -353,14 +343,20 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, erro
 	}
 }
 
-// abandon is awaitOutcome's answer once ctx ended: it gives the round up, and takes the outcome when
-// that came first.
+// abandon gives up the round c resumes, its answer relayed: nobody waits for its outcome any more, so the
+// replica holding the call cancels it (endGivenUp, or resumeRelayed when it takes it empty). errUnpicked when that replica had not taken the
+// answer, which then reaches no upstream; the outcome when it is there already, as awaitOutcome gives it;
+// else errNoOutcome.
 func (g *Gateway) abandon(ctx context.Context, c stateClaims) ([]byte, error) {
-	switch taken, ok := g.giveUp(ctx, c); {
-	case ok && !taken:
-		return nil, errUnpicked
-	case ok:
+	uctx, stop := relayCtx(ctx)
+	defer stop()
+	switch gaveUp, taken, err := g.c.Relay.GiveUp(uctx, c.round(), g.c.Now()); {
+	case err != nil: // the call runs until its rows expire
+		g.c.Log.WarnContext(ctx, "gateway relay: a round not given up", "upstream", c.Upstream, "error", err)
+	case gaveUp && taken:
 		return nil, errNoOutcome
+	case gaveUp:
+		return nil, errUnpicked
 	}
 	rctx, cancel := relayCtx(ctx)
 	defer cancel()
@@ -421,7 +417,7 @@ func (g *Gateway) takeAnswers(ctx context.Context, failing *logging.Failing) {
 }
 
 // endGivenUp cancels each call running here for a relayed answer whose round was given up. The store is
-// asked only while such a call runs. A round is a state of its row until it expires, so one given up
+// asked only while such a call runs. A give-up is a state of its round's row until that expires, so one
 // before its call began here is found at the next poll.
 func (g *Gateway) endGivenUp(ctx context.Context, failing *logging.Failing) {
 	for rounds := range slices.Chunk(g.relayed.running(), store.MaxGivenUp) {
@@ -434,11 +430,11 @@ func (g *Gateway) endGivenUp(ctx context.Context, failing *logging.Failing) {
 			}
 			return
 		}
-		failing.Recovered()
 		for _, r := range up {
 			g.relayed.cancel(r)
 		}
 	}
+	failing.Recovered()
 }
 
 // resumeRelayed resumes the call a relayed answer is for, and puts its outcome back. A call no
@@ -451,7 +447,7 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	defer cancel()
 	ended, ok := g.relayed.begin(a.RelayRound, cancel) // before the call is taken: Close ends one parked or begun
 	if !ok {
-		g.putOutcome(ctx, a, stateError(nil, StateExpired, hintCallAgain))
+		g.putOutcome(ctx, a, stateError(nil, StateExpired, hintIfAnswered))
 		return
 	}
 	defer ended()
@@ -466,11 +462,16 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	p := g.parks.take(a.Park, a.Round)
 	switch {
 	case p == nil:
-		g.putOutcome(ctx, a, stateError(nil, StateExpired, hintCallAgain))
+		ended()
+		g.putOutcome(ctx, a, stateError(nil, StateExpired, hintIfAnswered)) // it ended unanswered, or a store that was emptied took the round twice
+		return
+	case len(a.Sealed) == 0: // given up before this replica took it: nobody can answer the call any more
+		p.end()
 		return
 	case err != nil:
 		g.c.Log.WarnContext(ctx, "gateway relay: an answer that does not open", "upstream", p.upstream, "error", err)
 		p.end()
+		ended()
 		g.putOutcome(ctx, a, unavailable(nil, p.k, p.upstream))
 		return
 	case ra.Refused: // its client was answered as for a hidden name at its replica
@@ -483,7 +484,8 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	// upstream (ADR-0007 §4).
 	var out []byte
 	_ = contain(ctx, g.c.Log, p.upstream, func() { out, _ = g.proceed(cctx, p.x.r, p, ra.Result, nil, nil) }) // proceed ends p when it panics
-	ended()                                                                                                   // Close need not wait for the store
+	// Before each outcome is put: Close need not wait for the store.
+	ended()
 	if out == nil {
 		out = unavailableRan(nil, p.k, p.upstream) // which that replica reads as the call's failure (relayAnswer)
 	}
