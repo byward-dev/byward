@@ -309,6 +309,35 @@ func TestAUserWithALiveLegacySessionIsNotProbedAgain(t *testing.T) {
 	}
 }
 
+// Among other users' sessions, one live session of the user's own keeps their "not modern" verdict; an
+// app-only caller with the same subject is another principal, whose verdict it does not keep. A modern
+// verdict expires in its time, session or not.
+func TestOnlyTheUsersOwnSessionKeepsOnlyTheirNotModernVerdict(t *testing.T) {
+	b := newBridge(t, func(c *Config) { c.Pool, c.IdleTimeout = NewPool(64, 64), 100*modernVerdictTTL })
+	e, app := &b.bridge.eras, alice
+	app.PrincipalType = "client"
+	for range 8 {
+		b.initialize(t, "bob")
+	}
+	b.initialize(t, "alice")
+	e.set(alice.user(), false)
+	e.set(app.user(), false)
+	b.clk.Advance(legacyVerdictTTL)
+	for range 20 { // the sessions come in random order
+		if !e.legacy(alice.user()) {
+			t.Fatal("alice's verdict expired while she has a session")
+		}
+	}
+	if e.legacy(app.user()) {
+		t.Error("alice's session kept the verdict of an app with her subject")
+	}
+	e.set(alice.user(), true)
+	b.clk.Advance(modernVerdictTTL)
+	if _, known := e.of(alice.user()); known {
+		t.Error("alice's session kept her modern verdict past its time")
+	}
+}
+
 // A user's modern verdict outlives the process that gave it, so their next process, which may be slow
 // to start, is not asked again; past modernVerdictTTL it is. The process in use is asked once in its life.
 func TestAUsersNextProcessKeepsTheirModernVerdictUntilItExpires(t *testing.T) {

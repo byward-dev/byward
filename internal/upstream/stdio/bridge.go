@@ -97,7 +97,8 @@ func NewBridge(c BridgeConfig) *Bridge {
 	return b
 }
 
-// inSession reports whether user (Identity.user) has a live legacy-era MCP session.
+// inSession reports whether user (Identity.user) has a live legacy-era MCP session. eras calls it with
+// its own lock held, so nothing that holds b.mu may call eras.
 func (b *Bridge) inSession(user string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

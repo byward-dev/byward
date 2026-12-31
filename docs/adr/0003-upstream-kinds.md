@@ -70,11 +70,11 @@ entities.
    identity that servers aren't written for. _Cost:_ with a 2025-11-25-only server, each user of a
    2026-07-28 client, and of any client of a gateway resource, who has no session with it starts one
    process every 10 minutes that is stopped after its answer, and at a process cap it can evict an
-   idle one: another user's, or a session of the same user's on another upstream or from before the
-   first probe. A server that never answers the probe, which the official SDKs do answer, makes each
-   user wait out its 10 seconds each time; a gateway's list, bounded by 10 seconds too, then leaves
-   that upstream out once. Before, one user in 10 minutes met that. A shorter probe would take a
-   slow start for a 2025-11-25 server.
+   idle one: another user's, or a session of the same user's on another upstream or from before that
+   probe. A server that never answers the probe, which the official SDKs do answer, makes each user
+   wait out its 10 seconds each time; a gateway's list, bounded by 10 seconds too, then leaves that
+   upstream out once. Before, one user in 10 minutes met that. A shorter probe would take a slow
+   start for a 2025-11-25 server.
 5. **Guardrails:** per-upstream and per-user caps on live processes with least-recently-used
    eviction of idle ones; idle timeout (default 30 min); stderr always drained and logged; a
    crash fails only the affected session or user.
