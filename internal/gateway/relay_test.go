@@ -284,6 +284,7 @@ func TestAnAnswerTheStoreCannotTakeBackMayHaveRun(t *testing.T) {
 	l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true} // the call never ends after its answer
 	owner, other := replicas(t, clock, l, &brokenRelay{Relay: memory.New(), back: errors.New("store down")})
 	state := park(t, owner, "tid:oid")
+	parkedAt := clock.Now()
 	got := make(chan map[string]any, 1)
 	go func() { got <- served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`)) }()
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, before PickupWait can pass
@@ -291,6 +292,9 @@ func TestAnAnswerTheStoreCannotTakeBackMayHaveRun(t *testing.T) {
 	out := within(t, func() map[string]any { return <-got })
 	if reason, hint := refusedState(out), stateHint(out); reason != StateExpired || hint != hintMayHaveRun {
 		t.Errorf("reason %q, hint %q, want %s and %q", reason, hint, StateExpired, hintMayHaveRun)
+	}
+	if waited := clock.Now().Sub(parkedAt); waited < 2*ParkTime-time.Second { // the round's expiry is in whole seconds
+		t.Errorf("answered %v after the call parked, want when the rows expire, %v: its result could still come", waited, 2*ParkTime)
 	}
 }
 
@@ -329,7 +333,9 @@ func TestAnAnswerForACallNoLongerParkedIsRefusedAtOnce(t *testing.T) {
 	owner, other, ev := replicasEvents(t, clock, l, memory.New())
 	state := park(t, owner, "tid:oid")
 	owner.closeParks() // as at shutdown: the call ends, and its replica still takes answers
-	refusal := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+	refusal := within(t, func() map[string]any {
+		return served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+	})
 	if reason, hint := refusedState(refusal), stateHint(refusal); reason != StateExpired || hint != hintCallAgain {
 		t.Errorf("an answer for an ended call: reason %q, hint %q, want %s and %q", reason, hint, StateExpired, hintCallAgain)
 	}

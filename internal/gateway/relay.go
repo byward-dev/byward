@@ -227,7 +227,7 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, erro
 				g.c.Log.InfoContext(ctx, "gateway relay: the replica holding a parked call did not take its answer", "upstream", c.Upstream)
 				return nil, errUnpicked
 			default:
-				picked = true // taken: its outcome comes, or its rows expire (P5-10)
+				picked = true // taken: its outcome comes, or its rows expire (P5-10); or taken back with the reply lost, and they expire
 			}
 		}
 		select {
