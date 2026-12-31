@@ -23,6 +23,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
+	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -737,9 +738,16 @@ func TestACallDoesNotWaitForADownUpstreamAgain(t *testing.T) {
 	}
 }
 
-// A list its client gave up on is not cached as the upstream failing: the upstream's calls still
-// reach it, where a cached failure would answer them unavailable for CacheFor.
+// A list its client gave up on, or a shutdown ended, is not cached as the upstream failing: the
+// upstream's calls still reach it, where a cached failure would answer them unavailable for CacheFor.
 func TestAListItsClientGaveUpOnLeavesNoUpstreamDown(t *testing.T) {
+	for _, ending := range lifecycle.ContextEndings {
+		t.Run(ending.Ending.String(), func(t *testing.T) { endedList(t, ending) })
+	}
+}
+
+func endedList(t *testing.T, ending lifecycle.Ended) {
+	t.Helper()
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
 	b := &fakeUpstream{name: "b", tools: []string{"y"}}
 	var stall atomic.Bool
@@ -758,7 +766,10 @@ func TestAListItsClientGaveUpOnLeavesNoUpstreamDown(t *testing.T) {
 	setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: slow})
 	post(g, "tools/list", "", time.Time{})
 	stall.Store(true)
-	post(g, "tools/list", "", time.Time{}, givenUpOnce(entered))
+	ctx, end := ending.Start(context.Background())
+	defer end()
+	go func() { <-entered; end() }()
+	post(g, "tools/list", "", time.Time{}, func(r *http.Request) { *r = *r.WithContext(ctx) })
 	stall.Store(false)
 	_, call := post(g, "tools/call", `"name":"b_y"`, time.Time{})
 	if res, _ := call["result"].(map[string]any); res == nil || res["isError"] == true {

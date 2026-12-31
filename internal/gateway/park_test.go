@@ -558,14 +558,17 @@ func TestAParkedCallEndsPastItsParkTimeOrAtClose(t *testing.T) {
 		name    string
 		parkFor time.Duration
 		closes  bool
+		edit    func(*Config)
 	}{
-		{"its park time", 1100 * time.Millisecond, false}, // a state is sealed to the second; its seal expires too
-		{"Close", time.Hour, true},                        // its seal still opens: the call is gone
+		{"its park time", 1100 * time.Millisecond, false, overHTTP}, // a state is sealed to the second; its seal expires too
+		{"Close", time.Hour, true, overHTTP},                        // its seal still opens: the call is gone
+		{"its park time, over stdio", 1100 * time.Millisecond, false, overStdio},
+		{"Close, over stdio", time.Hour, true, overStdio},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
 			l := &fakelegacy.Upstream{Ask: "elicitation/create", Burst: true}
-			g := legacyUpGateway(t, clock, l, withParks(t, clock), func(cfg *Config) { cfg.ParkFor, cfg.Parks.PerCaller = c.parkFor, 1 })
+			g := legacyUpGateway(t, clock, l, withParks(t, clock), func(cfg *Config) { cfg.ParkFor, cfg.Parks.PerCaller = c.parkFor, 1 }, c.edit)
 			t.Cleanup(func() { _ = g.Close(context.Background()) })
 			before := readers()
 			state := park(t, g, "tid:oid")
