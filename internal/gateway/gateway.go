@@ -492,8 +492,9 @@ func (g *Gateway) serveList(w http.ResponseWriter, req request, k *Kind) {
 	writeResult(w, req.id, answer.Encode(map[string]any{"resultType": "complete", k.field: defs, "cacheScope": "private", "ttlMs": ttl}))
 }
 
-// route sends a call of k (tools/call, prompts/get or resources/read) to the one upstream its
-// prefixed name or URI resolves to in the caller's catalogue.
+// route answers a call of k (tools/call, prompts/get or resources/read): the client's answer to a
+// parked call resumes it, and any other goes to the one upstream its prefixed name or URI resolves to
+// in the caller's catalogue.
 func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 	var name string
 	if json.Unmarshal(req.params[k.key()], &name) != nil || name == "" {
@@ -507,6 +508,13 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 		g.resume(w, req, k, name, sealed)
 		return
 	}
+	g.forward(w, req, k, name, nil)
+}
+
+// forward sends req, a call of k by the name the client called, to the upstream that name resolves to
+// in the caller's catalogue. carried, unless nil, is the state the client's retry came with: its
+// upstream's own goes to no other upstream or item than the one that gave it (carryState).
+func (g *Gateway) forward(w http.ResponseWriter, req request, k *Kind, name string, carried *stateClaims) {
 	cat := g.catalogue(req, k, false)
 	e, ok := cat.lookup(name)
 	if !ok { // the only "unknown" path: a hidden name answers as a missing one (§11, §20)
@@ -516,6 +524,10 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 			g.c.Unknown(req.r, k)
 		}
 		writeJSON(w, http.StatusOK, unknown(req.id, k, name))
+		return
+	}
+	if carried != nil && (e.upstream != carried.Upstream || e.original != carried.Original) { // the name is another's now
+		g.refuseState(w, req, k, StateOtherCall)
 		return
 	}
 	if g.c.Routed != nil {
@@ -539,6 +551,11 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 	}
 	if res.asked != nil {
 		g.park(w, req, k, e, name, res.asked, res.ask)
+		return
+	}
+	if res, err = g.carryState(req, k, e, name, res); err != nil {
+		g.c.Log.WarnContext(req.r.Context(), "gateway: an upstream's requestState not carried", "upstream", e.upstream, "error", err)
+		g.fail(w, req, k, e.upstream, FailedUnavailable)
 		return
 	}
 	g.failed(req, k, res.failed)
