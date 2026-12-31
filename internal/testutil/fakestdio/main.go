@@ -800,8 +800,7 @@ func serveMCP() {
 //	env         the environment as the result
 //	holds       how many requests it holds
 //	pauseread   "paused", then nothing is read from stdin until SIGUSR1 (serveMCP has it too)
-//	pingflood   params.n pings, written before it reads anything more, then the result; with
-//	            params.tag "block" it never reads stdin again, and gives no result
+//	pingflood   params.n pings, then it never reads stdin again, and gives no result
 //	burst       params.n notifications/progress for the token, written with no gap, then the result
 //	discovers   how many server/discover requests it has answered
 //	strayresponse  a response with an id nobody sent, then the result
@@ -900,17 +899,13 @@ func serveModern() {
 			pauseReading(func() { result(m.ID, "paused") })
 			continue
 		}
-		if m.Method == "pingflood" { // here, by stdin's only reader, so no answer is read until all are written
+		if m.Method == "pingflood" { // here, by stdin's only reader, so it reads nothing more
 			var f struct{ N int }
 			_ = json.Unmarshal(m.Params, &f)
 			for i := range f.N {
 				write(message{ID: json.RawMessage(strconv.Itoa(i)), Method: "ping"})
 			}
-			if p.Tag == "block" {
-				hang()
-			}
-			result(m.ID, "flooded")
-			continue
+			hang()
 		}
 		if m.Method == "hold" { // registered in stdin order, before any later "release" is read
 			cmu.Lock()

@@ -71,11 +71,12 @@ func (b *bridgeHarness) unread(t *testing.T, send sender) *Process {
 	return p
 }
 
-// serveInTime is serve with a context that ends at guard, so a request nothing else ends fails its
-// test rather than hanging it.
+// serveInTime is serve for a client that leaves at guard, so a request nothing else ends fails its
+// test rather than hanging it. It leaves, without a deadline: byward answers a deadline as it does its own limit.
 func (b *bridgeHarness) serveInTime(user, session, body string, header ...string) *httptest.ResponseRecorder {
-	ctx, cancel := context.WithTimeout(context.Background(), guard)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	defer time.AfterFunc(guard, cancel).Stop()
 	return b.serve(ctx, http.MethodPost, user, session, body, header...)
 }
 
@@ -257,7 +258,7 @@ func TestAProcessThatReadsNoneOfItsAnswersIsStopped(t *testing.T) {
 	got := make(chan string, 1)
 	// More than the pipe holds and may wait together.
 	n := 2*maxAnswers + pipeSize()/len(`{"jsonrpc":"2.0","id":1,"result":{}}`)
-	go func() { got <- send(`5`, "pingflood", fmt.Sprintf(`"tag":"block","n":%d`, n)).Body.String() }()
+	go func() { got <- send(`5`, "pingflood", fmt.Sprintf(`"n":%d`, n)).Body.String() }()
 	eventually(t, "the process to be stopped", func() bool { return b.stops("stdin_unread") == 1 && b.clk.armedAt(DefaultKillGrace) })
 	b.clk.Advance(DefaultKillGrace)
 	if s := <-got; !strings.Contains(s, "upstream process exited") {
@@ -268,14 +269,30 @@ func TestAProcessThatReadsNoneOfItsAnswersIsStopped(t *testing.T) {
 // A process that reads its answers late, not never, keeps running.
 func TestAProcessThatReadsItsAnswersLateKeepsRunning(t *testing.T) {
 	b, send := writeEras[1].start(t, 0)
-	if got := send(`5`, "pingflood", fmt.Sprintf(`"n":%d`, maxAnswers)).Body.String(); !strings.Contains(got, `"flooded"`) {
-		t.Fatalf("got %q, want the process's own answer", got)
+	p := b.unread(t, send)
+	for range maxAnswers {
+		p.pong([]byte(`1`))
 	}
+	resume(p)
 	if got := send(`6`, "echo", `"x":1`).Body.String(); !strings.Contains(got, `"x":1`) {
 		t.Fatalf("echo got %q", got)
 	}
 	if stops := b.log.with("stopping upstream process"); len(stops) != 0 {
 		t.Fatalf("stops %v, want none", stops)
+	}
+}
+
+// Few answers can be large: each holds the id the process chose. What waits is bounded in bytes too.
+func TestAProcessThatReadsNoneOfItsLargeAnswersIsStopped(t *testing.T) {
+	b, send := writeEras[1].start(t, 0)
+	p := b.unread(t, send)
+	p.answer(bytes.Repeat([]byte("m"), maxAnswerBytes))
+	if stops := b.log.with("stopping upstream process"); len(stops) != 0 {
+		t.Fatalf("stops %v after one answer, however large; want none", stops)
+	}
+	p.answer([]byte(`{}`))
+	if n := b.stops("stdin_unread"); n != 1 {
+		t.Fatalf("stops %v, want one, for the unread answers", b.log.with("stopping upstream process"))
 	}
 }
 
@@ -453,7 +470,7 @@ func (b *bridgeHarness) inFlightOn(p *Process) int {
 	return p.held
 }
 
-// pipeSize is what a pipe holds at most: 16 pages by default on Linux, 64 KiB on darwin.
+// pipeSize is at least what a pipe holds: 16 pages by default on Linux, at most 64 KiB on darwin.
 func pipeSize() int { return max(64<<10, 16*os.Getpagesize()) }
 
 // bigParam is a parameter four times what a pipe holds, so its write to a process that does not read
