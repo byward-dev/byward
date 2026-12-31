@@ -162,8 +162,8 @@ func TestACallCountsAsAnsweredBeforeTheUpstreamCanReadTheAnswer(t *testing.T) {
 	b.bridge.mu.Lock()
 	s := b.bridge.sessions[a.s]
 	b.bridge.mu.Unlock()
-	s.p.wmu.Lock() // white-box: nothing can be written to the upstream meanwhile
-	unlock := sync.OnceFunc(s.p.wmu.Unlock)
+	s.p.turn <- struct{}{} // white-box: nothing can be written to the upstream meanwhile
+	unlock := sync.OnceFunc(func() { <-s.p.turn })
 	defer unlock()
 	answered := make(chan *httptest.ResponseRecorder, 1)
 	go func() {

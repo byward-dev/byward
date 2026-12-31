@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -53,6 +54,7 @@ const (
 	stopNotModern          stopReason = "not_modern"
 	stopPartialWrite       stopReason = "partial_write"
 	stopStdinClosed        stopReason = "stdin_closed"
+	stopStdinUnread        stopReason = "stdin_unread"
 	stopMessageTooLarge    stopReason = "message_too_large"
 	stopStdoutClosed       stopReason = "stdout_closed"
 )
@@ -71,7 +73,10 @@ type Process struct {
 	abandon  chan struct{} // closed when the stdout reader must give up delivering
 	done     chan struct{}
 	readers  sync.WaitGroup
-	wmu      sync.Mutex // serialises writes to stdin
+	turn     chan struct{} // holds a token while a message is written to stdin: a wait for it can be given up
+
+	answers       *outbox // to the process's own requests
+	cancellations *outbox // of requests whose client is gone, or that byward gave up
 
 	mu       sync.Mutex
 	idle     Timer
@@ -104,9 +109,16 @@ type processOptions struct {
 func startProcess(cmd *exec.Cmd, stdin, stdout, stderr *os.File, sessionDir string, o processOptions, onExit func()) *Process {
 	p := &Process{
 		pid: cmd.Process.Pid, log: o.log, clock: o.clock, idleFor: o.idleFor, grace: o.grace, maxMsg: o.maxMsg,
-		stdin: stdin, messages: make(chan []byte, 16), abandon: make(chan struct{}), done: make(chan struct{}),
+		stdin: stdin, messages: make(chan []byte, 16), abandon: make(chan struct{}), done: make(chan struct{}), turn: make(chan struct{}, 1),
 		traffic: o.clock.Now(), reaped: o.reaped,
 	}
+	p.answers = &outbox{max: maxAnswers, maxBytes: maxAnswerBytes, full: func() { p.stop(stopStdinUnread) }}
+	dropped := logging.NewLimiter(1, time.Minute, 1, o.clock.Now) // a client can cause these at will
+	p.cancellations = &outbox{max: maxCancellations, full: func() {
+		if ok, suppressed := dropped.Allow(""); ok {
+			o.log.Warn("cancellation not sent: the upstream process does not read its stdin", "reason", "cancellations_full", "suppressed", suppressed)
+		}
+	}}
 	p.mu.Lock() // the timer may fire before the assignment completes; stop reads p.idle under p.mu
 	p.idle = o.clock.AfterFunc(o.idleFor, func() {
 		p.mu.Lock()
@@ -144,11 +156,12 @@ func (p *Process) Err() error {
 	return p.waitErr
 }
 
-// Send writes msg and a newline to the process's stdin. ctx bounds the write; a message whose
-// write ctx's end cuts short breaks framing, so the process is then stopped. A write that fails
-// for another reason means the process's reader is gone: it can take no more messages, so it is
-// stopped after the grace period, unless it exits first, rather than hold its slot until the idle
-// timeout (#562), and a crash is logged as one (#571).
+// Send writes msg and a newline to the process's stdin. ctx bounds the write and the wait for the
+// messages before it, which a process that does not read holds up (#1325); a message whose write
+// ctx's end cuts short breaks framing, so the process is then stopped. A write that fails for another
+// reason means the process's reader is gone: it can take no more messages, so it is stopped after the
+// grace period, unless it exits first, rather than hold its slot until the idle timeout (#562), and a
+// crash is logged as one (#571).
 func (p *Process) Send(ctx context.Context, msg []byte) error {
 	err := p.send(ctx, msg)
 	if err == nil {
@@ -162,8 +175,12 @@ func (p *Process) send(ctx context.Context, msg []byte) error {
 	if len(msg) == 0 || bytes.IndexByte(msg, '\n') >= 0 {
 		return ErrInvalidMessage
 	}
-	p.wmu.Lock()
-	defer p.wmu.Unlock()
+	select {
+	case p.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-p.turn }()
 	if p.isStopping() {
 		return ErrExited
 	}
@@ -310,22 +327,18 @@ func (p *Process) stopLocked(reason stopReason) {
 	}))
 }
 
-// sendDetached sends msg in the background, bounded by writeTimeout. Code that reads the
-// process's output uses it: the upstream may be blocked writing to us, so a write from there
-// could deadlock.
-func (p *Process) sendDetached(msg []byte) { detach(p.Send, msg) }
+// answer sends msg, byward's own answer to a request of the process's, in the background. A process
+// that sends requests and reads none of the answers is stopped once too many wait (maxAnswers).
+func (p *Process) answer(msg []byte) { p.answers.add(p.Send, msg) }
 
-// pong answers the upstream's ping id, as sendDetached sends. Neither the ping (readStdout) nor this
+// cancel sends msg, a cancellation, in the background. Past maxCancellations it is dropped, never the
+// process stopped: a client causes them, and the process may serve that user's other clients, or
+// without authentication anyone's.
+func (p *Process) cancel(msg []byte) { p.cancellations.add(p.Send, msg) }
+
+// pong answers the upstream's ping id, as answer does. Neither the ping (readStdout) nor this
 // answer is traffic: an upstream that sends keep-alives would never idle out (#1272).
-func (p *Process) pong(id json.RawMessage) { detach(p.send, answer.Pong(id)) }
-
-func detach(send func(context.Context, []byte) error, msg []byte) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
-		defer cancel()
-		_ = send(ctx, msg)
-	}()
-}
+func (p *Process) pong(id json.RawMessage) { p.answers.add(p.send, answer.Pong(id)) }
 
 // isPing reports whether env is a ping of the upstream's.
 func isPing(env mcpmessage.Envelope) bool {

@@ -17,7 +17,8 @@ import (
 
 // fillStdin writes to p's stdin until a write would block, so the pipe is full for a write of
 // any size, whatever its capacity: chunks first, then single bytes, straight to the non-blocking
-// fd, each phase ending only on EAGAIN, so no timer can end it early. The process must not be
+// fd, each phase ending only on EAGAIN, so no timer can end it early. It writes empty lines, which a
+// server skips, so what follows them is still framed. The process must not be
 // reading; a pipe that takes far more than any pipe holds means it is, and fails the test rather
 // than filling forever. It returns how many bytes it wrote.
 func fillStdin(t *testing.T, p *Process) int {
@@ -28,7 +29,7 @@ func fillStdin(t *testing.T, p *Process) int {
 	}
 	written, werr := 0, error(nil)
 	err = rc.Write(func(fd uintptr) bool {
-		for _, chunk := range [][]byte{bytes.Repeat([]byte("x"), 4096), []byte("x")} {
+		for _, chunk := range [][]byte{bytes.Repeat([]byte("\n"), 4096), []byte("\n")} {
 			for written <= 16<<20 {
 				n, err := syscall.Write(int(fd), chunk)
 				if n > 0 {

@@ -788,6 +788,8 @@ func serveMCP() {
 //	stray       writes a notification unrelated to any request, then the result
 //	crash       exits with status 3
 //	env         the environment as the result
+//	pingflood   params.n pings, written before it reads anything more, then the result; with
+//	            params.tag "block" it never reads stdin again, and gives no result
 //	burst       params.n notifications/progress for the token, written with no gap, then the result
 //	discovers   how many server/discover requests it has answered
 //	strayresponse  a response with an id nobody sent, then the result
@@ -881,6 +883,18 @@ func serveModern() {
 		if m.Method == "block" { // here, by stdin's only reader, so nothing reads it after the answer
 			result(m.ID, "blocking")
 			hang()
+		}
+		if m.Method == "pingflood" { // here, by stdin's only reader, so no answer is read until all are written
+			var f struct{ N int }
+			_ = json.Unmarshal(m.Params, &f)
+			for i := range f.N {
+				write(message{ID: json.RawMessage(strconv.Itoa(i)), Method: "ping"})
+			}
+			if p.Tag == "block" {
+				hang()
+			}
+			result(m.ID, "flooded")
+			continue
 		}
 		if m.Method == "hold" { // registered in stdin order, before any later "release" is read
 			cmu.Lock()
