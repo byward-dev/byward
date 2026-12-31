@@ -160,22 +160,25 @@ func TestTheStoresCloseHoldsTheExitOnlyUntilTheDeadline(t *testing.T) {
 	never := make(chan struct{})
 	t.Cleanup(func() { close(never) })
 	for name, tc := range map[string]struct {
+		before     time.Duration // what the step before it takes
 		close      func() error
 		atLeast    time.Duration
 		wantLog    string
 		wantClosed bool
 	}{
-		"a slow close is waited for":                      {func() error { time.Sleep(budget / 4); return nil }, budget / 4, "", true},
-		"a failed close is logged":                        {func() error { return errors.New("disk gone") }, 0, "closing the store failed", true},
-		"a close that never ends is left at the deadline": {func() error { <-never; return nil }, budget, "closing the store timed out", false},
+		"a slow close is waited for":                      {0, func() error { time.Sleep(budget / 4); return nil }, budget / 4, "", true},
+		"a failed close is logged":                        {0, func() error { return errors.New("disk gone") }, 0, "closing the store failed", true},
+		"a close that never ends is left at the deadline": {0, func() error { <-never; return nil }, budget, "closing the store timed out", false},
+		"after a slow step it gets only what is left":     {budget * 9 / 10, func() error { <-never; return nil }, budget, "closing the store timed out", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var closed atomic.Bool
 			logs := newTLSLog()
 			p := startRun(t, &Servers{
-				Public:     &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.NotFoundHandler()},
-				Health:     health.New(discard),
-				closeStore: func() error { err := tc.close(); closed.Store(true); return err },
+				Public:        &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.NotFoundHandler()},
+				Health:        health.New(discard),
+				closeUpstream: func(context.Context) error { time.Sleep(tc.before); return nil },
+				closeStore:    func() error { err := tc.close(); closed.Store(true); return err },
 			}, logs)
 			start := time.Now()
 			p.cancel()
