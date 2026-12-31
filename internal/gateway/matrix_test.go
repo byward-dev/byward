@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +16,7 @@ import (
 // A cell is the tests that show it ("TestA, TestB"), or one of:
 //
 //   - "n/a: " and why it cannot happen;
+//   - "shared: " and the column whose code the gateway runs for this one too, with no difference;
 //   - "gap: " and the issue of a cell that is wrong today;
 //   - "later: " and the pull request that adds its test.
 //
@@ -46,11 +49,11 @@ var lifecycleMatrix = []struct {
 			"TestTheBridgeMarksTheAnswersItWritesForASilentOrExitedProcessAsBywards",
 		},
 		"upstream gone": {
-			"TestALegacyUpstreamsAnswersAreBounded, TestA404ReopensTheSessionOnceNeverInALoop",
+			"TestACallBywardAnswersForItsUpstreamIsToldToFailedWithWhy",
 			"TestADeadUpstreamIsLeftOutOfTheListAndItsCallsGetAProxyAnswer",
 			"TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy",
 		},
-		"upstream answers HTTP 400 or 404 with an error": {"n/a: a 404 ends the session, and another status is a failure", "later: #1366", "later: #1366"},
+		"upstream answers HTTP 400 or 404 with an error": {"TestACallALegacyUpstreamAnswersWithAnHTTPErrorIsUnavailable, TestA404ReopensTheSessionOnceNeverInALoop", "later: #1366", "later: #1366"},
 		"token expired or revoked": {
 			"TestACallAtItsUpstreamOutlivesItsCallersToken",
 			"TestACallAtItsUpstreamOutlivesItsCallersToken",
@@ -65,7 +68,8 @@ var lifecycleMatrix = []struct {
 		"client gone, so its park time passes": {"TestAParkedCallEndsPastItsParkTimeOrAtClose", "TestAParkedCallEndsPastItsParkTimeOrAtClose"},
 		"shutdown":                             {"TestAParkedCallEndsPastItsParkTimeOrAtClose", "TestAParkedCallEndsPastItsParkTimeOrAtClose"},
 		"upstream gone":                        {"TestAParkedCallWhoseAnswerTheUpstreamRefusesEnds", "TestACallWhoseProcessExitsWhileItIsParkedIsAuditedAsExited"},
-		"token expired or revoked":             {"TestAParkedCallOutlivesTheTokenThatParkedIt", "TestAParkedCallOutlivesTheTokenThatParkedIt"},
+		"token expired or revoked":             {"TestAParkedCallOutlivesTheTokensOfItsRequests", "TestAParkedCallOutlivesTheTokensOfItsRequests"},
+		"tool permissions withdrawn":           {"TestAResumeIsDecidedAgainByTheToolPermissions, TestAResumeWithdrawnAtAnotherReplicaEndsTheCallWhereItIsHeld", "shared: 2025-11-25"},
 	}},
 	{"a resumed call", []string{"2025-11-25, where it is held", "stdio", "2025-11-25, through another replica"}, map[string][]string{
 		"completes": {
@@ -83,14 +87,20 @@ var lifecycleMatrix = []struct {
 			"TestACallAtALegacyUpstreamEndsWithItsRequest",
 			"gap: #1370, the replica holding the call is not told, and it runs on",
 		},
-		"upstream silent": {
+		"token expired or revoked": {
+			"TestAParkedCallOutlivesTheTokensOfItsRequests",
+			"TestAParkedCallOutlivesTheTokensOfItsRequests",
+			"TestAParkedCallOutlivesTheTokensOfItsRequests",
+		},
+		"upstream silent to its answer": {"later: #1358", "later: #1358", "later: #1358"},
+		"upstream silent after it": {
 			"n/a: its answer has started, which no bound of byward's cuts (docs/how-to/postgres.md)",
 			"n/a: its answer has started, which no bound of byward's cuts (TestAnAnswerThatStartsInTimeIsNotCutByTheRequestTimeout)",
 			"TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound",
 		},
 		"upstream gone": {
 			"TestAResumedCallWhoseUpstreamThenFailsIsUnavailable",
-			"TestAResumedCallWhoseProcessExitedIsToldToFailedAsExited",
+			"TestAResumedCallWhoseProcessExitedIsToldToFailedAsExited, TestACallWhoseProcessExitsWhileItIsParkedIsAuditedAsExited",
 			"TestACallAnsweredAtAnotherReplicaThatFailsIsReportedAsFailedThere",
 		},
 		"the replica holding it gone": {
@@ -99,6 +109,13 @@ var lifecycleMatrix = []struct {
 			"TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack, TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound",
 		},
 	}},
+	// A stdio upstream's session is never sealed (TestAStdioUpstreamsSessionIsNeverSealed), so none of its calls waits like this.
+	{"a call waiting on an elicitation passed on to its 2025-11-25 client", []string{"2025-11-25"}, map[string][]string{
+		"answered":                 {"TestAnElicitationReachesTheClientsStreamAndItsAnswerTheUpstreamAtAnyReplica"},
+		"client gone":              {"TestACallWaitingOnAnElicitationItPassedOnEndsWithItsRequest"},
+		"shutdown":                 {"TestACallWaitingOnAnElicitationItPassedOnEndsWithItsRequest"},
+		"token expired or revoked": {"TestACallWaitingOnAnElicitationItPassedOnOutlivesItsCallersToken"},
+	}},
 	{"a client's own stream", []string{"2025-11-25 GET", "2026-07-28 listen"}, map[string][]string{
 		"client gone":   {"TestAStreamEndsWithItsClientOrAtShutdown", "TestAListenItsClientClosesEndsItsSubscription"},
 		"shutdown":      {"TestAStreamEndsWithItsClientOrAtShutdown", "TestAListenBywardEndsGetsItsCompletionResult"},
@@ -106,7 +123,7 @@ var lifecycleMatrix = []struct {
 		"token revoked": {"TestAStreamEndsOnceItsCallersTokenIsRevoked", "TestAListenBywardEndsGetsItsCompletionResult"},
 	}},
 	{"byward's own stream at an upstream", []string{"2025-11-25 GET", "2026-07-28 listen"}, map[string][]string{ // a stdio upstream has none
-		"nothing needs it any more": {"TestAListenerEndsWithItsSessionOrItsCallersToken", "TestACallerHoldsOneUpstreamListenWhileItsStreamsAreOpen"},
+		"client gone, so nothing needs it": {"TestAListenerEndsWithItsSessionOrItsCallersToken", "TestACallerHoldsOneUpstreamListenWhileItsStreamsAreOpen"},
 		"upstream ends or fails it": {
 			"TestAListenerBacksOffBetweenFailedGets",
 			"TestAnUpstreamListenThatEndsIsOpenedAgain, TestAnUpstreamListenThatFailsOrCompletesIsAskedAgain",
@@ -129,19 +146,25 @@ var lifecycleMatrix = []struct {
 	}},
 	{"a list", []string{"the client's", "a retry in the background"}, map[string][]string{ // the same code for every upstream
 		"client gone":              {"TestAListItsClientGaveUpOnLeavesNoUpstreamDown", "n/a: no client waits for it"},
-		"shutdown":                 {"TestAListItsClientGaveUpOnLeavesNoUpstreamDown", "TestRetriesStop"},
-		"upstream silent or gone":  {"TestEachFailedListLeavesItsUpstreamOutWithItsReason", "TestRetriesStop"},
-		"byward answers":           {"TestOnlyBywardsOwnCapLeavesAnUpstreamOutAsBusy", "TestABusyUpstreamsCallsReachItAfterOneRetry"},
+		"shutdown":                 {"TestAListItsClientGaveUpOnLeavesNoUpstreamDown", "TestARetryAtItsUpstreamIsBounded, TestRetriesStop"},
+		"upstream silent or gone":  {"TestEachFailedListLeavesItsUpstreamOutWithItsReason", "TestARetryAtItsUpstreamIsBounded, TestRetriesStop"},
+		"byward answers":           {"TestOnlyBywardsOwnCapLeavesAnUpstreamOutAsBusy", "TestARetryAtItsUpstreamIsBounded"},
 		"token expired or revoked": {"n/a: it ends within ListTimeout, checked as it began", "TestRetriesStop"},
 	}},
 }
 
-// Every ending of a gateway's work has a cell in the matrix for every kind of upstream or client, and
-// every test a cell names exists, so a renamed or deleted test cannot leave its cell pointing at nothing
-// (#1364).
+// Every kind of work in the matrix says what happens when its client leaves, at shutdown and when its
+// caller's token ends, each row has a cell for every column, and every test a cell names exists, so a
+// renamed or deleted test cannot leave its cell pointing at nothing (#1364). Another ending, or another
+// kind of work, is in the table only once someone adds it.
 func TestTheGatewayLifecycleMatrix(t *testing.T) {
 	defined := definedTests(t, "..")
 	for _, m := range lifecycleMatrix {
+		for _, always := range []string{"client gone", "shutdown", "token"} {
+			if !slices.ContainsFunc(slices.Collect(maps.Keys(m.endings)), func(ending string) bool { return strings.Contains(ending, always) }) {
+				t.Errorf("%s: no row for %q", m.work, always)
+			}
+		}
 		for ending, cells := range m.endings {
 			if len(cells) != len(m.columns) {
 				t.Errorf("%s, %s: %d cells, want one for each of %v", m.work, ending, len(cells), m.columns)
@@ -158,8 +181,9 @@ func TestTheGatewayLifecycleMatrix(t *testing.T) {
 
 var (
 	testFunc  = regexp.MustCompile(`(?m)^func (Test[A-Z0-9_]\w*)\(`)
-	untested  = regexp.MustCompile(`^(n/a: \S|(gap|later): #[0-9]+)`)
+	untested  = regexp.MustCompile(`^(n/a: \S|shared: \S|(gap|later): #[0-9]+)`)
 	testNames = regexp.MustCompile(`^Test\w+(, Test\w+)*$`)
+	testName  = regexp.MustCompile(`\bTest[A-Z0-9_]\w*`)
 )
 
 // definedTests are the names of the tests under root.
@@ -180,13 +204,10 @@ func definedTests(t *testing.T, root string) map[string]bool {
 
 // cellFault is what is wrong with cell, "" when nothing is.
 func cellFault(cell string, defined map[string]bool) string {
-	if untested.MatchString(cell) {
-		return ""
+	if !untested.MatchString(cell) && !testNames.MatchString(cell) {
+		return "want test names, or n/a, shared, gap or later with its reason; got " + `"` + cell + `"`
 	}
-	if !testNames.MatchString(cell) {
-		return "want test names, or n/a, gap or later with its reason; got " + `"` + cell + `"`
-	}
-	for name := range strings.SplitSeq(cell, ", ") {
+	for _, name := range testName.FindAllString(cell, -1) { // in a reason too
 		if !defined[name] {
 			return "no _test.go under internal/ defines " + name
 		}
@@ -198,8 +219,8 @@ func cellFault(cell string, defined map[string]bool) string {
 func TestALifecycleCellNamesATestThatExistsOrSaysWhyNot(t *testing.T) {
 	defined := map[string]bool{"TestA": true, "TestB": true}
 	for cell, ok := range map[string]bool{
-		"TestA": true, "TestA, TestB": true, "n/a: why": true, "gap: #1, why": true, "later: #2": true,
-		"": false, "TestGone": false, "TestA, TestGone": false, "n/a: ": false, "gap: why": false, "later": false, "somewhere": false,
+		"TestA": true, "TestA, TestB": true, "n/a: why": true, "gap: #1, why": true, "later: #2": true, "shared: HTTP": true, "n/a: as TestB shows": true,
+		"": false, "TestGone": false, "TestA, TestGone": false, "n/a: ": false, "gap: why": false, "shared: ": false, "n/a: as TestGone shows": false, "later": false, "somewhere": false,
 	} {
 		if fault := cellFault(cell, defined); (fault == "") != ok {
 			t.Errorf("%q: fault %q, want one: %t", cell, fault, !ok)

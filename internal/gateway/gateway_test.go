@@ -768,8 +768,17 @@ func endedList(t *testing.T, ending lifecycle.Ended) {
 	stall.Store(true)
 	ctx, end := ending.Start(context.Background())
 	defer end()
-	go func() { <-entered; end() }()
-	post(g, "tools/list", "", time.Time{}, func(r *http.Request) { *r = *r.WithContext(ctx) })
+	asked := make(chan struct{})
+	go func() { <-entered; close(asked); end() }()
+	within(t, func() map[string]any {
+		_, out := post(g, "tools/list", "", time.Time{}, func(r *http.Request) { *r = *r.WithContext(ctx) })
+		return out
+	})
+	select {
+	case <-asked:
+	default:
+		t.Fatal("b was not asked for the list that was ended")
+	}
 	stall.Store(false)
 	_, call := post(g, "tools/call", `"name":"b_y"`, time.Time{})
 	if res, _ := call["result"].(map[string]any); res == nil || res["isError"] == true {
