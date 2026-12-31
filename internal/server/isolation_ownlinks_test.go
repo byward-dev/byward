@@ -226,7 +226,7 @@ func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
 		}},
 		{"a certificate SSL_CERT_DIR links to", "the trusted CA certificates, SSL_CERT_DIR", func(t *testing.T, d string, _ *config.Config, h *isolationHost) {
 			certs := t.TempDir()
-			link(t, fileIn(t, d, "x"), filepath.Join(certs, "ca.pem"))
+			link(t, fileIn(t, d, "x"), filepath.Join(certs, ".ca.pem")) // Go reads a dotfile there too
 			env(h, "SSL_CERT_DIR", certs)
 		}},
 		{"a directory inside the one SSL_CERT_DIR names", "the trusted CA certificates, SSL_CERT_DIR", func(t *testing.T, d string, _ *config.Config, h *isolationHost) {
@@ -345,4 +345,94 @@ func TestALinkedCounterFileInAnExtraPathIsRefusedBeforeTheStoreOpens(t *testing.
 	if _, err := os.Readlink(cfg.StoreCounterFile); err != nil {
 		t.Errorf("the counter file is no longer the link: %v", err)
 	}
+}
+
+// The check made before the store opens covers every stdio upstream, whatever upstreams come before it.
+func TestTheStartsIsolationCheckReachesAStdioUpstreamAfterOthers(t *testing.T) {
+	withABI(t, func() (int, error) { return 9, nil })
+	tmp := t.TempDir()
+	editHost(t, func(h *isolationHost) { h.tempDir = tmp })
+	cfg := isolationCfg(t, "auto")
+	sh := cfg.Resources[0]
+	bad := sh
+	bad.Upstream.StdioIsolationPaths = []config.IsolationPath{{Path: cfg.KeysDir}}
+	cfg.Resources = []config.Resource{sh, {}, bad} // {} has an HTTP upstream: no command
+	if err := refusedIsolation(cfg); err == nil || !strings.HasPrefix(err.Error(), "stdio upstream: ") || !strings.Contains(err.Error(), "BYWARD_KEYS_DIR") {
+		t.Errorf("%v, want the last upstream's refusal", err)
+	}
+}
+
+// A default path that is an own file under a second name is reported, as two mounts of one directory are.
+func TestAnOwnFileUnderADefaultPathsSecondNameIsRefusedUnderOn(t *testing.T) {
+	cfg, h, second := isolationCfg(t, "on"), testHost(t, 9), filepath.Join(resolved(t, t.TempDir()), "second")
+	cfg.TLSKeyFile = fileIn(t, t.TempDir(), "tls.key")
+	if err := os.Link(cfg.TLSKeyFile, second); err != nil {
+		t.Fatal(err)
+	}
+	h.resolve = func(p string) (string, error) {
+		if p == "/opt" {
+			return second, nil
+		}
+		return filepath.EvalSymlinks(p)
+	}
+	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.Contains(err.Error(), "BYWARD_TLS_KEY_FILE) is under "+second) {
+		t.Errorf("%v, want a refusal naming the TLS key", err)
+	}
+}
+
+// A directory of keys under a default path is reported once, however its setting spells it: through
+// links, or with a .. in it.
+func TestAKeysDirectoryUnderADefaultPathIsReportedOnceHoweverItIsSpelled(t *testing.T) {
+	keys := secretVolume(t, "k1", "k2")
+	chain := linkTo(t, linkTo(t, keys))
+	for spelled, named := range map[string]string{chain: keys + ", where " + chain + " leads (", keys + "/../" + filepath.Base(keys): keys + " ("} {
+		cfg, h := isolationCfg(t, "auto"), testHost(t, 9)
+		cfg.KeysDir = spelled
+		h.resolve = func(p string) (string, error) {
+			if p == "/opt" {
+				return keys, nil
+			}
+			return filepath.EvalSymlinks(p)
+		}
+		_, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
+		if err != nil || len(findings) != 2 {
+			t.Fatalf("%s: %v, %v, want the pass and one finding", spelled, findings, err)
+		}
+		if !strings.Contains(findings[1].message, "can read "+named) {
+			t.Errorf("%s, want it to name %s", findings[1].message, named)
+		}
+	}
+}
+
+// A link on the way to an own path doesn't make what else is in the link's target byward's own: a :rw
+// directory beside the own path is planned.
+func TestAReadWritePathBesideAnOwnPathReachedThroughALinkIsPlanned(t *testing.T) {
+	cfg, d := isolationCfg(t, "on"), resolved(t, t.TempDir())
+	for _, n := range []string{"keys", "data"} {
+		if err := os.Mkdir(filepath.Join(d, n), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg.KeysDir = filepath.Join(linkTo(t, d), "keys")
+	if err := planned(cfg, testHost(t, 9), filepath.Join(d, "data"), true); err != nil {
+		t.Errorf("%v, want it planned", err)
+	}
+}
+
+// An upstream's CA file from the resources file is named by its own setting there.
+func TestAResourcesCAFileIsNamedByItsSetting(t *testing.T) {
+	dir := t.TempDir()
+	ca := fileAt(t, filepath.Join(dir, "ca.pem"), "x", 0o644)
+	file := fileAt(t, filepath.Join(dir, "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"https://u/mcp","upstream-tls-ca-file":"`+ca+`"}]}`, 0o644)
+	own, err := ownPaths(loadResourcesFile(t, authEnv(t), file), testHost(t, 9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "the upstream's CA certificates, BYWARD_RESOURCES_FILE: resource a: upstream-tls-ca-file"
+	for _, o := range own {
+		if o.path == resolved(t, ca) && o.what == want {
+			return
+		}
+	}
+	t.Errorf("%q is not among %v", want, own)
 }

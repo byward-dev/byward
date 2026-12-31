@@ -723,10 +723,10 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 		{"a relative TMPDIR, the working directory's", tempDirWhat, false, func(t *testing.T, _ *config.Config, h *isolationHost) string {
 			d := t.TempDir()
 			t.Chdir(d)
-			if err := os.Mkdir("tmp", 0o700); err != nil {
+			if err := os.Mkdir("sessions", 0o700); err != nil {
 				t.Fatal(err)
 			}
-			h.tempDir = "tmp"
+			h.tempDir = "sessions" // not tmp: from / it would be /tmp, which holds the test's directories
 			return d
 		}},
 	}
