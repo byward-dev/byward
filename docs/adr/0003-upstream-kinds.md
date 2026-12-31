@@ -63,15 +63,18 @@ entities.
    used only when the stdio server answers a `server/discover` probe. JSON-RPC ids are rewritten
    only to separate that user's concurrent MCP clients.
    _Amended 2026-12-31 (#1323):_ each user's own process is probed, and its answer counts for that
-   user only: "not modern" for 10 minutes, "modern" for the process's life and for the user's later
-   processes for 24 hours. _Why:_ the first user's process decided for everyone, and a process answers
-   what its user can make it answer. Rejected: a probe process of no user, which would need an
-   environment without an identity that servers aren't written for. _Cost:_ with a 2025-11-25-only server,
-   each user of a 2026-07-28 client starts one process every 10 minutes that is stopped after its answer,
-   and at the process cap it can evict another user's idle one. A server that never answers the probe,
-   which the official SDKs do answer, makes each user wait out its 10 seconds each time; a gateway's list,
-   bounded by 10 seconds too, then leaves that upstream out once. Before, one user in 10 minutes met that. A
-   shorter probe would take a slow start for a 2025-11-25 server.
+   user only: "not modern" for 10 minutes, and on while the user has a live 2025-11-25 session on
+   that upstream, "modern" for the process's life and for the user's later processes for 24 hours.
+   _Why:_ the first user's process decided for everyone, and a process answers what its user can
+   make it answer. Rejected: a probe process of no user, which would need an environment without an
+   identity that servers aren't written for. _Cost:_ with a 2025-11-25-only server, each user of a
+   2026-07-28 client, and of any client of a gateway resource, who has no session with it starts one
+   process every 10 minutes that is stopped after its answer, and at a process cap it can evict an
+   idle one: another user's, or a session of the same user's on another upstream or from before the
+   first probe. A server that never answers the probe, which the official SDKs do answer, makes each
+   user wait out its 10 seconds each time; a gateway's list, bounded by 10 seconds too, then leaves
+   that upstream out once. Before, one user in 10 minutes met that. A shorter probe would take a
+   slow start for a 2025-11-25 server.
 5. **Guardrails:** per-upstream and per-user caps on live processes with least-recently-used
    eviction of idle ones; idle timeout (default 30 min); stderr always drained and logged; a
    crash fails only the affected session or user.

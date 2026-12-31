@@ -35,7 +35,7 @@ type bridgeHarness struct {
 }
 
 // newBridge serves the fake upstream in its JSON-RPC mode through a Bridge. The user is taken
-// from userHeader: "alice" or "bob".
+// from userHeader: "alice", "bob", or "app", an app-only caller with alice's subject.
 func newBridge(t *testing.T, edit func(*Config)) *bridgeHarness {
 	t.Helper()
 	h := newHarness(t, func(c *Config) {
@@ -44,7 +44,9 @@ func newBridge(t *testing.T, edit func(*Config)) *bridgeHarness {
 			edit(c)
 		}
 	})
-	users := map[string]Identity{"alice": alice, "bob": bob}
+	app := alice
+	app.PrincipalType = "client"
+	users := map[string]Identity{"alice": alice, "bob": bob, "app": app}
 	b := NewBridge(BridgeConfig{Manager: h.m, Log: slog.New(h.log), Identity: func(r *http.Request) (Identity, bool) {
 		id, ok := users[r.Header.Get(userHeader)]
 		return id, ok

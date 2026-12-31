@@ -91,8 +91,22 @@ func NewBridge(c BridgeConfig) *Bridge {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Bridge{c: c, sessions: map[string]*session{}, users: map[string]*userConn{},
-		eras: eras{clock: c.Manager.cfg.Clock, byUser: map[string]eraVerdict{}}, probeTimeout: defaultProbeTimeout, draining: make(chan struct{})}
+	b := &Bridge{c: c, sessions: map[string]*session{}, users: map[string]*userConn{},
+		probeTimeout: defaultProbeTimeout, draining: make(chan struct{})}
+	b.eras = eras{clock: c.Manager.cfg.Clock, inSession: b.inSession, byUser: map[string]eraVerdict{}}
+	return b
+}
+
+// inSession reports whether user (Identity.user) has a live legacy-era MCP session.
+func (b *Bridge) inSession(user string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, s := range b.sessions {
+		if s.user == user {
+			return true
+		}
+	}
+	return false
 }
 
 // Drain tells open streams that byward is shutting down: each subscriptions/listen ends with its
@@ -272,7 +286,7 @@ func (b *Bridge) start(w http.ResponseWriter, r *http.Request, id Identity) (*se
 		b.startFailed(w, r, id, err)
 		return nil, nil
 	}
-	s := &session{key: key, p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, byToken: map[string]*stream{}, timeout: b.c.RequestTimeout, answerPings: b.c.AnswerPings}
+	s := &session{key: key, user: id.user(), p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, byToken: map[string]*stream{}, timeout: b.c.RequestTimeout, answerPings: b.c.AnswerPings}
 	b.mu.Lock()
 	b.sessions[key] = s
 	b.mu.Unlock()
@@ -361,6 +375,7 @@ func (s *session) recordVersion(result json.RawMessage) {
 // session is one MCP session: its process and the HTTP streams its messages go out on.
 type session struct {
 	key         string
+	user        string // Identity.user
 	p           *Process
 	log         *slog.Logger
 	timeout     time.Duration // the request timeout: how long a request waits for its first answer

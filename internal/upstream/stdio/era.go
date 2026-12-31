@@ -7,7 +7,9 @@ import (
 
 const (
 	// legacyVerdictTTL is how long "this user's process is not modern" is kept, so one not-modern
-	// verdict does not hold for the life of the proxy.
+	// verdict does not hold for the life of the proxy. It is kept on while the user has a live
+	// legacy-era MCP session: the probe's process would count against the user's cap, and could evict
+	// one of those sessions (#1323).
 	legacyVerdictTTL = 10 * time.Minute
 	// modernVerdictTTL is how long "this user's process is modern" outlives the probe that found it,
 	// for the user's later processes: one that is slow to start is not taken for a legacy one. A
@@ -21,9 +23,11 @@ const (
 // eraOf): it also holds the probe that runs and when a verdict was last dropped, and keeps both eras
 // for its EraFor.
 type eras struct {
-	clock  Clock
-	mu     sync.Mutex
-	byUser map[string]eraVerdict // by Identity.user; the expired ones go as one is set
+	clock Clock
+	// inSession reports whether user has a live legacy-era MCP session. It is called with mu held.
+	inSession func(user string) bool
+	mu        sync.Mutex
+	byUser    map[string]eraVerdict // by Identity.user; those that no longer hold go as one is set
 }
 
 type eraVerdict struct {
@@ -31,18 +35,23 @@ type eraVerdict struct {
 	until  time.Time
 }
 
-// of is the fresh verdict kept for user; known is false when there is none.
+// holds reports whether v, kept for user, still counts at now. e.mu is held.
+func (e *eras) holds(user string, v eraVerdict, now time.Time) bool {
+	return now.Before(v.until) || !v.modern && e.inSession(user)
+}
+
+// of is the verdict that holds for user; known is false when there is none.
 func (e *eras) of(user string) (modern, known bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	v, ok := e.byUser[user]
-	if !ok || !e.clock.Now().Before(v.until) {
+	if !ok || !e.holds(user, v, e.clock.Now()) {
 		return false, false
 	}
 	return v.modern, true
 }
 
-// legacy reports a fresh "not modern" verdict for user.
+// legacy reports a "not modern" verdict that holds for user.
 func (e *eras) legacy(user string) bool {
 	modern, known := e.of(user)
 	return known && !modern
@@ -53,7 +62,7 @@ func (e *eras) set(user string, modern bool) {
 	defer e.mu.Unlock()
 	now := e.clock.Now()
 	for u, v := range e.byUser {
-		if !now.Before(v.until) {
+		if !e.holds(u, v, now) {
 			delete(e.byUser, u)
 		}
 	}

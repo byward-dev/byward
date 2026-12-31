@@ -45,7 +45,7 @@
 // notification and answers only on SIGUSR1. Flag -silentdiscover makes serveMCP never answer server/discover,
 // and -invaliddiscover answer it with -32602;
 // flag -exitondiscover, given before -modern, makes serveModern exit with status 3 on reading it,
-// -otherera=<text>, before -modern too, makes the processes of a user whose subject contains text claim
+// -otherera=<text>, before -modern too, makes the processes of a principal whose "<subject> <principal type>" contains text claim
 // the other era than the server's own, and serveMCP refuse everyone else's tools requests before
 // initialize (otherEra);
 // and -holddiscover, also before -modern, answer it only on SIGUSR1 (writing "holding discover" to
@@ -111,7 +111,7 @@ func main() {
 			continue
 		}
 		if v, ok := strings.CutPrefix(a, "-otherera="); ok { // before -modern, as -exitondiscover
-			otherEraSet, otherEra = true, strings.Contains(os.Getenv("BYWARD_SUBJECT"), v)
+			otherEraSet, otherEra = true, strings.Contains(os.Getenv("BYWARD_SUBJECT")+" "+os.Getenv("BYWARD_PRINCIPAL_TYPE"), v)
 			continue
 		}
 		if v, ok := strings.CutPrefix(a, "-init="); ok {
@@ -450,8 +450,8 @@ var silentDiscover bool
 // -32602 "Invalid request parameters", as the Python SDK answers any request before initialize.
 var invalidDiscover bool
 
-// otherEra (flag -otherera=<text>, given before -modern) is whether this process serves a user whose
-// subject contains text: it then answers server/discover as the other era than its server's own,
+// otherEra (flag -otherera=<text>, given before -modern) is whether this process serves a principal whose
+// "<subject> <principal type>" contains text: it then answers server/discover as the other era than its server's own,
 // serveMCP with a DiscoverResult and serveModern with method not found, as a process its user has
 // taken over could (#1323). With the flag (otherEraSet), serveMCP refuses every other user's tools
 // requests before initialize, as the Python SDK does.

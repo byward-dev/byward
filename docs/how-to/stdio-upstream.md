@@ -11,7 +11,8 @@ sign-in as an HTTP upstream. An upstream process only ever acts for one signed-i
   `server/discover` on that user's first 2026-07-28 request. A server that does not answer it as a
   2026-07-28 server is treated as 2025-11-25 only, and clients fall back to that. Prefer a server that
   answers a request it doesn't know with an error, as the official SDKs do: one that stays silent makes
-  each user wait 10 seconds, again every 10 minutes, and leaves its tools out of a gateway's list that time.
+  each user wait 10 seconds, and leaves its tools out of a gateway's list that time. byward asks again after 10
+  minutes, once the user has no 2025-11-25 session with that server.
 
 Linux and macOS only, and one replica: the processes live on the replica that started them, so the
 proxy refuses a stdio upstream together with the PostgreSQL store for several replicas
