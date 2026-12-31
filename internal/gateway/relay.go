@@ -73,11 +73,12 @@ type relayedCall struct {
 	done   chan struct{}
 }
 
-// begin holds the call resumed for r, which cancel ends, until ended is called; false once Close began.
+// begin holds the call resumed for r, which cancel ends, until ended is called; false once Close began, and
+// while a call resumed for r runs, as when a store that was emptied took the round twice.
 func (d *relayed) begin(r store.RelayRound, cancel context.CancelFunc) (ended func(), ok bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.shut {
+	if _, runs := d.calls[r]; d.shut || runs {
 		return nil, false
 	}
 	done := make(chan struct{})

@@ -232,6 +232,73 @@ func TestARequestSentAgainThatTheStoreFailsLeavesTheFirstsCallRunning(t *testing
 	}
 }
 
+// A requestState sent again whose put fails once the call has its outcome, and before the first request
+// took it, leaves that outcome to the first.
+func TestARequestSentAgainThatTheStoreFailsLeavesTheFirstItsResult(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var first atomic.Value // the first request's waiter
+		var answered atomic.Bool
+		relay := &steered{Relay: memory.New()}
+		relay.put = func(r store.Relay, ctx context.Context, a store.RelayAnswer, now time.Time) error {
+			if !first.CompareAndSwap(nil, a.Waiter) {
+				return errors.New("the store is down")
+			}
+			return r.PutAnswer(ctx, a, now)
+		}
+		relay.read = func(r store.Relay, ctx context.Context, round store.RelayRound, waiter string, now time.Time) ([]byte, bool, error) {
+			if waiter == first.Load() && !answered.Load() {
+				return nil, false, nil
+			}
+			return r.TakeOutcome(ctx, round, waiter, now)
+		}
+		g, at := replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create"}, relay, realTime)
+		defer closeSoon(g, at)
+		state := park(t, g, "tid:oid")
+		out := answeredAt(at, context.Background(), state)
+		time.Sleep(2 * time.Second) // the outcome is put
+		noneInUse(t, g)
+		if text := answerText(answerOf(t, answeredAt(at, context.Background(), state))); !strings.Contains(text, "the call may have run") {
+			t.Errorf("the request sent again was answered %s, want that the call may have run", text)
+		}
+		answered.Store(true)
+		if text := answerText(answerOf(t, out)); !strings.Contains(text, `"content":{"n":1}`) {
+			t.Errorf("the first request was answered %s, want the call's result", text)
+		}
+	})
+}
+
+// An answer to a round whose call still runs, as after a crash emptied the store and the client answered
+// again, takes no place of that call's: it still counts as running, so Close and a give-up find it.
+func TestASecondAnswerToARunningRoundLeavesItsCallTracked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var again atomic.Pointer[store.RelayAnswer]
+		var twice atomic.Bool
+		relay := &steered{Relay: memory.New()}
+		relay.take = func(r store.Relay, ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
+			if a := again.Swap(nil); a != nil {
+				twice.Store(true)
+				return []store.RelayAnswer{*a}, nil
+			}
+			as, err := r.TakeAnswers(ctx, owner, now, limit)
+			if len(as) == 1 {
+				again.Store(&as[0])
+			}
+			return as, err
+		}
+		l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
+		g, at := replicas(t, fakeclock.New(time.Now()), l, relay, realTime)
+		defer closeSoon(g, at)
+		out := answeredAt(at, context.Background(), park(t, g, "tid:oid"))
+		time.Sleep(3 * time.Second)
+		if n := len(g.relayed.running()); !twice.Load() || n != 1 || len(l.Answered()) != 1 {
+			t.Errorf("answered twice %t, %d calls tracked, %d answers at the upstream; want the one call tracked", twice.Load(), n, len(l.Answered()))
+		}
+		closeSoon(g)
+		wantCancelled(t, l)
+		answerOf(t, out)
+	})
+}
+
 // An answer taken back by a store that then failed to say so is found withdrawn at the next poll: its
 // client is told to call again then, not once the rows expire.
 func TestAnAnswerTakenBackByAStoreThatFailedToSaySoIsFoundAtTheNextPoll(t *testing.T) {
