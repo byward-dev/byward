@@ -675,7 +675,7 @@ func TestAFullCacheDropsTheDocumentUsedLeastRecently(t *testing.T) {
 
 // Refreshing a document in a full cache drops no other, and the log of failed attempts stays
 // bounded too.
-func TestTheCacheIsBounded(t *testing.T) {
+func TestARefreshInAFullCacheDropsNothingAndTheAttemptLogIsBounded(t *testing.T) {
 	f := &fakeFetch{replies: map[string][]reply{}}
 	ids := docIDs(f, MaxCIMDEntries, "max-age=3600")
 	c := newClock()
@@ -687,9 +687,13 @@ func TestTheCacheIsBounded(t *testing.T) {
 		c.Advance(time.Millisecond)
 	}
 	c.Advance(time.Hour)
+	before := f.calls.Load()
 	// ids[2] is not the one used least recently, so an eviction would drop another.
 	if _, err := r.Client(context.Background(), ids[2]); err != nil || len(r.entries) != MaxCIMDEntries {
 		t.Fatalf("refreshing a cached entry in a full cache: %v, %d entries, want %d", err, len(r.entries), MaxCIMDEntries)
+	}
+	if n := f.calls.Load() - before; n != 1 {
+		t.Fatalf("%d fetches for the refresh, want 1", n)
 	}
 	for i := range 2 * MaxCIMDEntries {
 		_, _ = r.Client(context.Background(), fmt.Sprintf("https://app.example/missing%d.json", i))
