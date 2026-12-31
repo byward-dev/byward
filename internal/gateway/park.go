@@ -134,6 +134,14 @@ func (t *parkTable) take(id string, round int) *parked {
 	return p
 }
 
+// holds reports whether the call id is parked at round now.
+func (t *parkTable) holds(id string, round int) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	p := t.m[id]
+	return p != nil && p.round == round
+}
+
 // close takes every parked call: no call parks after it.
 func (t *parkTable) close() []*parked {
 	t.mu.Lock()
@@ -299,9 +307,13 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 	case errors.Is(err, errRoundExpired):
 		g.refuseState(w, req, k, StateExpired, hintIfAnswered)
 		return
-	case err != nil: // as an answer the store did not take, at another replica (relayAnswer): the call stays parked
+	case err != nil: // as an answer the store did not take, at another replica (relayAnswer): a call still parked stays so
 		g.c.Log.WarnContext(req.r.Context(), "gateway relay: a round not spent", "upstream", c.Upstream, "error", err)
-		g.fail(w, req, k, c.Upstream, FailedUnavailable)
+		if g.parks.holds(c.Park, c.Round) {
+			g.fail(w, req, k, c.Upstream, FailedUnavailable)
+		} else { // the same requestState, sent before, may have resumed it
+			g.failRan(w, req, k, c.Upstream, FailedUnavailable)
+		}
 		return
 	}
 	p := g.parks.take(c.Park, c.Round)

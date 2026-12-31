@@ -394,7 +394,10 @@ decides something):
        it resumed for a relayed answer runs, and cancels the call at the upstream. The mark is a state of
        the row, not a message: a lost notification delays it by one poll, and it names one round, so it
        never ends a later one. A call that asked its client again meanwhile is ended, since nobody has
-       the new `requestState`.
+       the new `requestState`; one whose next question reached the store before the give-up stays parked
+       for that question's 10 minutes, a known gap. Each request that relays an answer waits under an ID of
+       its own, the row's `waiter`, so the same `requestState` sent again never gives up the round, or takes
+       the outcome, of the request before it.
      - **An answer not yet taken is withdrawn,** and reaches no upstream. Before, it was still delivered
        and the call ran to its end with nobody to take its result. The replica holding the call takes the
        round without its answer, at its usual poll, and ends the call: its round is spent, so nobody could

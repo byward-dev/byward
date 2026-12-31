@@ -853,8 +853,8 @@ func (x *exchange) finish(ev event) (response, error) {
 }
 
 // stop ends a parked call that got no answer: past its park time, at shutdown, when its answer
-// could not be sent, when the tool permissions refused its resume, or when nobody got its requestState
-// (resumeRelayed). It is cancelled at the upstream.
+// could not be sent or was given up untaken, when the tool permissions refused its resume, or when nobody
+// got its requestState (resumeRelayed). It is cancelled at the upstream.
 func (x *exchange) stop() {
 	x.close(nil)
 	x.st.cancelLater(x.c, x.ctx, x.s, x.id)

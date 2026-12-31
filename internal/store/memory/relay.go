@@ -26,7 +26,7 @@ const (
 
 // relayRow is one round the relay holds.
 type relayRow struct {
-	a       store.RelayAnswer // Sealed is the answer while answered
+	a       store.RelayAnswer // Sealed is the answer while answered, nil once given up
 	n       int64             // the order answers were put in
 	state   relayState
 	outcome []byte // while relayOutcome
@@ -111,7 +111,7 @@ func (s *Store) TakeAnswers(ctx context.Context, owner string, now time.Time, li
 }
 
 // TakeBack implements store.Relay.
-func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, now time.Time) (bool, error) {
+func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, waiter string, now time.Time) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -121,7 +121,7 @@ func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, now time.Time)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.relay[r]
-	if !ok || row.state != relayAnswered || !row.live(now) {
+	if !ok || row.a.Waiter != waiter || row.state != relayAnswered || !row.live(now) {
 		return false, nil
 	}
 	row.a.Sealed, row.state = nil, relayWithdrawn
@@ -129,7 +129,7 @@ func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, now time.Time)
 }
 
 // GiveUp implements store.Relay.
-func (s *Store) GiveUp(ctx context.Context, r store.RelayRound, now time.Time) (gaveUp, taken bool, err error) {
+func (s *Store) GiveUp(ctx context.Context, r store.RelayRound, waiter string, now time.Time) (gaveUp, taken bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, false, err
 	}
@@ -139,7 +139,7 @@ func (s *Store) GiveUp(ctx context.Context, r store.RelayRound, now time.Time) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.relay[r]
-	if !ok || row.state != relayAnswered && row.state != relayTaken || !row.live(now) {
+	if !ok || row.a.Waiter != waiter || row.state != relayAnswered && row.state != relayTaken || !row.live(now) {
 		return false, false, nil
 	}
 	taken = row.state == relayTaken
@@ -190,7 +190,7 @@ func (s *Store) PutOutcome(ctx context.Context, r store.RelayRound, sealed []byt
 }
 
 // TakeOutcome implements store.Relay.
-func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Time) ([]byte, bool, error) {
+func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, waiter string, now time.Time) ([]byte, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -200,7 +200,7 @@ func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Ti
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.relay[r]
-	if !ok || row.state != relayOutcome || !row.live(now) {
+	if !ok || row.a.Waiter != waiter || row.state != relayOutcome || !row.live(now) {
 		return nil, false, nil
 	}
 	out := row.outcome

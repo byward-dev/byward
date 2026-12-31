@@ -40,7 +40,7 @@ type listener struct {
 	warned  atomic.Bool   // the warning that no notification arrives is given once per store
 
 	mu      sync.Mutex
-	wakers  map[string]map[chan struct{}]struct{} // by replica; as the memory store's (memory/relay.go)
+	wakers  map[string]map[chan struct{}]struct{} // by addressee, a replica or a waiting request; as the memory store's (memory/relay.go)
 	started bool
 	closed  bool
 	stop    context.CancelFunc

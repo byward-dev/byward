@@ -198,8 +198,8 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 	if g.c.Routed != nil { // refuseState drops the routing again
 		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
 	}
-	wait := g.awaitOutcome
-	err := g.putRelayed(ctx, c, relayAnswer{Result: result})
+	wait, waiter := g.awaitOutcome, randomID()
+	err := g.putRelayed(ctx, c, waiter, relayAnswer{Result: result})
 	maybePut := errors.Is(err, errMaybePut)
 	switch {
 	case errors.Is(err, store.ErrConsumed):
@@ -216,7 +216,7 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 		}
 		wait = g.abandon // it is not waited for, as it may never come
 	}
-	out, err := wait(ctx, c)
+	out, err := wait(ctx, c, waiter)
 	switch {
 	case maybePut && errors.Is(err, errUnpicked):
 		g.fail(w, req, k, c.Upstream, FailedUnavailable)
@@ -259,11 +259,11 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, c.Upstream, res).withID(req.id))
 }
 
-// putRelayed puts a, for the round c resumes, in the store relay, addressed to the replica holding
-// the call: it spends the round. ErrConsumed, the store's, for a round spent; errRoundExpired for one
+// putRelayed puts a, for the round c resumes, in the store relay for waiter, addressed to the replica
+// holding the call: it spends the round. ErrConsumed, the store's, for a round spent; errRoundExpired for one
 // expired: the rows outlive the round (relayUntil), but no answer is put after it. errMaybePut when the
 // store failed and may have put it.
-func (g *Gateway) putRelayed(ctx context.Context, c stateClaims, a relayAnswer) error {
+func (g *Gateway) putRelayed(ctx context.Context, c stateClaims, waiter string, a relayAnswer) error {
 	now := g.c.Now()
 	if !now.Before(c.expires()) {
 		return errRoundExpired
@@ -276,7 +276,7 @@ func (g *Gateway) putRelayed(ctx context.Context, c stateClaims, a relayAnswer) 
 	}
 	rctx, cancel := relayCtx(ctx)
 	defer cancel()
-	err = g.c.Relay.PutAnswer(rctx, store.RelayAnswer{RelayRound: c.round(), Owner: c.Replica, Waiter: g.replica, Sealed: sealed, Expires: until}, now)
+	err = g.c.Relay.PutAnswer(rctx, store.RelayAnswer{RelayRound: c.round(), Owner: c.Replica, Waiter: waiter, Sealed: sealed, Expires: until}, now)
 	if err != nil && !errors.Is(err, store.ErrConsumed) && !errors.Is(err, store.ErrInvalid) {
 		return fmt.Errorf("%w: %w", errMaybePut, err)
 	}
@@ -286,26 +286,27 @@ func (g *Gateway) putRelayed(ctx context.Context, c stateClaims, a relayAnswer) 
 // relayRefusal ends the call c resumes, held at another replica, whose resume the tool permissions
 // refused: a refusal put in its place spends the round, and that replica cancels the call.
 func (g *Gateway) relayRefusal(ctx context.Context, c stateClaims) {
-	if err := g.putRelayed(ctx, c, relayAnswer{Refused: true}); err != nil && !errors.Is(err, store.ErrConsumed) && !errors.Is(err, errRoundExpired) {
+	if err := g.putRelayed(ctx, c, randomID(), relayAnswer{Refused: true}); err != nil && !errors.Is(err, store.ErrConsumed) && !errors.Is(err, errRoundExpired) {
 		g.c.Log.WarnContext(ctx, "gateway relay: a refusal not put", "upstream", c.Upstream, "error", err)
 	}
 }
 
-// awaitOutcome waits for the outcome of the round c resumes, its answer relayed, and is its body;
+// awaitOutcome waits for the outcome of the round c resumes, its answer relayed for waiter, and is its body;
 // errUnpicked, errNoOutcome (its rows expired, relayUntil, or ctx ended), or open's error for an
 // outcome that does not open: its row was damaged, for the replica that sealed it used the key of the
 // requestState this one opened. When ctx ends, as its client leaves or this replica shuts down, the round
 // is given up, unless its outcome is there already, which is then returned.
-func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, error) {
+func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims, waiter string) ([]byte, error) {
 	wctx, stop := context.WithCancel(ctx)
 	defer stop()
-	wake := g.c.Relay.Wakeups(wctx, g.replica)
+	wake := g.c.Relay.Wakeups(wctx, waiter)
 	tick := time.NewTicker(g.c.RelayPoll)
 	defer tick.Stop()
 	pickupBy, picked := g.c.Now().Add(g.c.PickupWait), false
+	unsure := false // a take-back failed, and may have been done
 	for {
 		rctx, cancel := relayCtx(ctx)
-		raw, ok, err := g.c.Relay.TakeOutcome(rctx, c.round(), g.c.Now())
+		raw, ok, err := g.c.Relay.TakeOutcome(rctx, c.round(), waiter, g.c.Now())
 		cancel()
 		if err != nil {
 			g.c.Log.WarnContext(ctx, "gateway relay: an outcome not read", "upstream", c.Upstream, "error", err)
@@ -319,21 +320,27 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, erro
 		}
 		if !picked && !now.Before(pickupBy) {
 			rctx, cancel := relayCtx(ctx)
-			back, err := g.c.Relay.TakeBack(rctx, c.round(), now)
+			back, err := g.c.Relay.TakeBack(rctx, c.round(), waiter, now)
+			if err == nil && !back && unsure { // withdrawn, then, by the one that failed: only this request withdraws it
+				var up []store.RelayRound
+				up, err = g.c.Relay.GivenUp(rctx, c.Replica, []store.RelayRound{c.round()}, now)
+				back = len(up) != 0
+			}
 			cancel()
 			switch {
 			case err != nil:
+				unsure = true
 				g.c.Log.WarnContext(ctx, "gateway relay: an answer not taken back", "upstream", c.Upstream, "error", err)
 			case back:
 				g.c.Log.InfoContext(ctx, "gateway relay: the replica holding a parked call did not take its answer", "upstream", c.Upstream)
 				return nil, errUnpicked
 			default:
-				picked = true // taken: its outcome comes, or its rows expire (P5-10); or taken back with the reply lost, and they expire
+				picked = true // taken: its outcome comes, or its rows expire (P5-10)
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return g.abandon(ctx, c)
+			return g.abandon(ctx, c, waiter)
 		case _, open := <-wake:
 			if !open {
 				wake = nil
@@ -343,14 +350,15 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, erro
 	}
 }
 
-// abandon gives up the round c resumes, its answer relayed: nobody waits for its outcome any more, so the
+// abandon gives up the round c resumes, its answer relayed for waiter: that request no longer waits for
+// its outcome, and no other can have it, so the
 // replica holding the call cancels it (endGivenUp, or resumeRelayed when it takes it empty). errUnpicked when that replica had not taken the
 // answer, which then reaches no upstream; the outcome when it is there already, as awaitOutcome gives it;
 // else errNoOutcome.
-func (g *Gateway) abandon(ctx context.Context, c stateClaims) ([]byte, error) {
+func (g *Gateway) abandon(ctx context.Context, c stateClaims, waiter string) ([]byte, error) {
 	uctx, stop := relayCtx(ctx)
 	defer stop()
-	switch gaveUp, taken, err := g.c.Relay.GiveUp(uctx, c.round(), g.c.Now()); {
+	switch gaveUp, taken, err := g.c.Relay.GiveUp(uctx, c.round(), waiter, g.c.Now()); {
 	case err != nil: // the call runs until its rows expire
 		g.c.Log.WarnContext(ctx, "gateway relay: a round not given up", "upstream", c.Upstream, "error", err)
 	case gaveUp && taken:
@@ -360,7 +368,7 @@ func (g *Gateway) abandon(ctx context.Context, c stateClaims) ([]byte, error) {
 	}
 	rctx, cancel := relayCtx(ctx)
 	defer cancel()
-	raw, ok, err := g.c.Relay.TakeOutcome(rctx, c.round(), g.c.Now())
+	raw, ok, err := g.c.Relay.TakeOutcome(rctx, c.round(), waiter, g.c.Now())
 	if err != nil {
 		g.c.Log.WarnContext(ctx, "gateway relay: an outcome not read", "upstream", c.Upstream, "error", err)
 	}
@@ -497,7 +505,7 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 }
 
 // putOutcome puts body, the outcome of a's round, back for the replica waiting for it; false when the
-// store refused it, as none waits any more: the round was given up, or expired.
+// store refused it, so that none can get it: the round was given up or expired, or the table was emptied.
 func (g *Gateway) putOutcome(ctx context.Context, a store.RelayAnswer, body []byte) bool {
 	sealed, err := g.seal(body, a.Expires)
 	if err == nil {

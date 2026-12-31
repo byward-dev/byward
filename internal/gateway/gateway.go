@@ -145,7 +145,7 @@ type Config struct {
 	Refused func(r *http.Request, k *Kind, upstream, name string)
 	// StateRefused is told of a call of kind k whose requestState of byward's resumed nothing, and
 	// why (a State* reason): the call reached no upstream, and is audited as request_state_<reason>
-	// (#1184).
+	// (#1184). Not of one whose request ended before its relayed answer was taken: that is no failure.
 	StateRefused func(r *http.Request, k *Kind, reason string)
 	// Failed is told of a call of kind k answered that its upstream is unavailable, and why (a Failed*
 	// reason, #1252), or answered by byward in its upstream's place (an answer.Failed* reason, #1261):

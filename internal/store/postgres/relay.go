@@ -22,12 +22,12 @@ import (
 // from store_writes (ADR-0007 §9). Each method is one statement at READ COMMITTED: a round's row
 // lock orders the racing ones, and a statement that waited for it checks its row again
 // (postgresql.org/docs/current/transaction-iso.html, Read Committed), so a take and a take-back of
-// one answer have one winner, as a give-up and an outcome have. An answer, a give-up and an outcome NOTIFY their addressee's replica ID in the
+// one answer have one winner, as a give-up and an outcome have. An answer, a give-up and an outcome NOTIFY their addressee's ID (a replica's, or a waiting request's) in the
 // same statement, so after the row commits (notify.go).
 
 var _ store.Relay = (*Store)(nil)
 
-// relayChannel is the NOTIFY channel; its payload is the addressee's replica ID, nothing else.
+// relayChannel is the NOTIFY channel; its payload is the addressee's ID, nothing else.
 const relayChannel = "byward_relay"
 
 // spendSQL holds a round, or replaces one expired at $8: a round that has not expired is spent
@@ -76,7 +76,7 @@ func (s *Store) PutAnswer(ctx context.Context, a store.RelayAnswer, now time.Tim
 }
 
 // TakeAnswers implements store.Relay. SKIP LOCKED leaves an answer another take or a take-back holds
-// to that one.
+// to that one, and one a give-up holds to the next take.
 func (s *Store) TakeAnswers(ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
 	if limit <= 0 {
 		return nil, store.ErrInvalid
@@ -112,12 +112,12 @@ func (s *Store) TakeAnswers(ctx context.Context, owner string, now time.Time, li
 }
 
 // TakeBack implements store.Relay.
-func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, now time.Time) (bool, error) {
+func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, waiter string, now time.Time) (bool, error) {
 	if err := r.Check(); err != nil {
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE gateway_relay SET state = 'withdrawn', answer = NULL
-		WHERE park = $1 AND round = $2 AND state = 'answered' AND expires_at > $3`, r.Park, r.Round, ts(now))
+		WHERE park = $1 AND round = $2 AND waiter = $4 AND state = 'answered' AND expires_at > $3`, r.Park, r.Round, ts(now), waiter)
 	if err != nil {
 		return false, fmt.Errorf("postgres store: take back a relay answer: %w", err)
 	}
@@ -125,16 +125,16 @@ func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, now time.Time)
 }
 
 // GiveUp implements store.Relay.
-func (s *Store) GiveUp(ctx context.Context, r store.RelayRound, now time.Time) (gaveUp, taken bool, err error) {
+func (s *Store) GiveUp(ctx context.Context, r store.RelayRound, waiter string, now time.Time) (gaveUp, taken bool, err error) {
 	if err := r.Check(); err != nil {
 		return false, false, err
 	}
 	err = s.pool.QueryRow(ctx, `WITH up AS (UPDATE gateway_relay r SET state = CASE o.state WHEN 'taken' THEN 'withdrawn' ELSE o.state END, answer = NULL
 			FROM (SELECT park, round, state FROM gateway_relay
-				WHERE park = $1 AND round = $2 AND state IN ('answered', 'taken') AND expires_at > $3 FOR UPDATE) o
+				WHERE park = $1 AND round = $2 AND waiter = $4 AND state IN ('answered', 'taken') AND expires_at > $3 FOR UPDATE) o
 			WHERE r.park = o.park AND r.round = o.round
 			RETURNING r.owner, o.state = 'taken' AS taken)
-		SELECT up.taken FROM up, pg_notify('`+relayChannel+`', up.owner)`, r.Park, r.Round, ts(now)).Scan(&taken)
+		SELECT up.taken FROM up, pg_notify('`+relayChannel+`', up.owner)`, r.Park, r.Round, ts(now), waiter).Scan(&taken)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, false, nil
 	}
@@ -184,16 +184,16 @@ func (s *Store) PutOutcome(ctx context.Context, r store.RelayRound, sealed []byt
 }
 
 // TakeOutcome implements store.Relay.
-func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Time) ([]byte, bool, error) {
+func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, waiter string, now time.Time) ([]byte, bool, error) {
 	if err := r.Check(); err != nil {
 		return nil, false, err
 	}
 	var out []byte
 	err := s.pool.QueryRow(ctx, `UPDATE gateway_relay r SET state = 'done', outcome = NULL
 		FROM (SELECT park, round, outcome FROM gateway_relay
-			WHERE park = $1 AND round = $2 AND state = 'outcome' AND expires_at > $3 FOR UPDATE) o
+			WHERE park = $1 AND round = $2 AND waiter = $4 AND state = 'outcome' AND expires_at > $3 FOR UPDATE) o
 		WHERE r.park = o.park AND r.round = o.round
-		RETURNING o.outcome`, r.Park, r.Round, ts(now)).Scan(&out)
+		RETURNING o.outcome`, r.Park, r.Round, ts(now), waiter).Scan(&out)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}

@@ -241,11 +241,10 @@ func TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound(t *testin
 	owner, other, ev := replicasEvents(t, clock, l, memory.New())
 	state := park(t, owner, "tid:oid")
 	parkedAt := clock.Now()
-	out := make(chan map[string]any, 1)
-	go func() { out <- served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`)) }()
+	out := answeredAt(other, context.Background(), state)
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, before PickupWait can pass
 	ticking(t, clock)
-	refusal := within(t, func() map[string]any { return <-out })
+	refusal := answerOf(t, out)
 	wantHint(t, "an answer with no outcome", refusal, wantMayHaveRun)
 	if refusal["id"] != float64(7) {
 		t.Errorf("answered the request id %v, want its own, 7", refusal["id"])
@@ -292,16 +291,15 @@ func TestAClientWhoseWaitingReplicaStopsIsNotToldToCallAgain(t *testing.T) {
 func TestAnAnswerTheStoreCannotTakeBackMayHaveRun(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true} // the call never ends after its answer
-	owner, other := replicas(t, clock, l, &steered{Relay: memory.New(), back: func(store.Relay, context.Context, store.RelayRound, time.Time) (bool, error) {
+	owner, other := replicas(t, clock, l, &steered{Relay: memory.New(), back: func(store.Relay, context.Context, store.RelayRound, string, time.Time) (bool, error) {
 		return false, errors.New("store down")
 	}})
 	state := park(t, owner, "tid:oid")
 	parkedAt := clock.Now()
-	got := make(chan map[string]any, 1)
-	go func() { got <- served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`)) }()
+	got := answeredAt(other, context.Background(), state)
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, before PickupWait can pass
 	ticking(t, clock)
-	out := within(t, func() map[string]any { return <-got })
+	out := answerOf(t, got)
 	wantHint(t, "an answer the store could not take back", out, wantMayHaveRun)
 	if waited := clock.Now().Sub(parkedAt); waited < 2*ParkTime-time.Second { // the round's expiry is in whole seconds
 		t.Errorf("answered %v after the call parked, want when the rows expire, %v: its result could still come", waited, 2*ParkTime)
@@ -408,10 +406,10 @@ func TestARelayedAnswerOfAnotherGatewayResourceIsNotTaken(t *testing.T) {
 		if err := owner.c.Parks.Box.OpenJSON(strings.TrimPrefix(state, statePrefix), &c); err != nil {
 			t.Fatal(err)
 		}
-		if err := put.putRelayed(t.Context(), c, relayAnswer{Result: json.RawMessage(`{"action":"accept","content":{"n":1}}`)}); err != nil {
+		if err := put.putRelayed(t.Context(), c, "w", relayAnswer{Result: json.RawMessage(`{"action":"accept","content":{"n":1}}`)}); err != nil {
 			t.Fatal(err)
 		}
-		out, err := put.awaitOutcome(t.Context(), c)
+		out, err := put.awaitOutcome(t.Context(), c, "w")
 		if want := unavailable(nil, Tools, "l"); err != nil || string(out) != string(want) {
 			t.Errorf("the row of resource %q answered %s (%v), want the call unavailable: %s", put.c.Resource, out, err, want)
 		}
@@ -489,12 +487,12 @@ type steered struct {
 	store.Relay
 	take    func(store.Relay, context.Context, string, time.Time, int) ([]store.RelayAnswer, error)
 	spend   func(store.Relay, context.Context, store.RelayRound, time.Time, time.Time) error
-	back    func(store.Relay, context.Context, store.RelayRound, time.Time) (bool, error)
+	back    func(store.Relay, context.Context, store.RelayRound, string, time.Time) (bool, error)
 	put     func(store.Relay, context.Context, store.RelayAnswer, time.Time) error
-	giveUp  func(store.Relay, context.Context, store.RelayRound, time.Time) (bool, bool, error)
+	giveUp  func(store.Relay, context.Context, store.RelayRound, string, time.Time) (bool, bool, error)
 	givenUp func(store.Relay, context.Context, string, []store.RelayRound, time.Time) ([]store.RelayRound, error)
 	outcome func(store.Relay, context.Context, store.RelayRound, []byte, time.Time) error
-	read    func(store.Relay, context.Context, store.RelayRound, time.Time) ([]byte, bool, error)
+	read    func(store.Relay, context.Context, store.RelayRound, string, time.Time) ([]byte, bool, error)
 }
 
 func (s *steered) TakeAnswers(ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
@@ -511,11 +509,11 @@ func (s *steered) PutAnswer(ctx context.Context, a store.RelayAnswer, now time.T
 	return s.Relay.PutAnswer(ctx, a, now)
 }
 
-func (s *steered) GiveUp(ctx context.Context, r store.RelayRound, now time.Time) (gaveUp, taken bool, err error) {
+func (s *steered) GiveUp(ctx context.Context, r store.RelayRound, waiter string, now time.Time) (gaveUp, taken bool, err error) {
 	if s.giveUp != nil {
-		return s.giveUp(s.Relay, ctx, r, now)
+		return s.giveUp(s.Relay, ctx, r, waiter, now)
 	}
-	return s.Relay.GiveUp(ctx, r, now)
+	return s.Relay.GiveUp(ctx, r, waiter, now)
 }
 
 func (s *steered) GivenUp(ctx context.Context, owner string, rounds []store.RelayRound, now time.Time) ([]store.RelayRound, error) {
@@ -532,11 +530,11 @@ func (s *steered) PutOutcome(ctx context.Context, r store.RelayRound, sealed []b
 	return s.Relay.PutOutcome(ctx, r, sealed, now)
 }
 
-func (s *steered) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Time) ([]byte, bool, error) {
+func (s *steered) TakeOutcome(ctx context.Context, r store.RelayRound, waiter string, now time.Time) ([]byte, bool, error) {
 	if s.read != nil {
-		return s.read(s.Relay, ctx, r, now)
+		return s.read(s.Relay, ctx, r, waiter, now)
 	}
-	return s.Relay.TakeOutcome(ctx, r, now)
+	return s.Relay.TakeOutcome(ctx, r, waiter, now)
 }
 
 func (s *steered) SpendRound(ctx context.Context, r store.RelayRound, now, expires time.Time) error {
@@ -546,17 +544,17 @@ func (s *steered) SpendRound(ctx context.Context, r store.RelayRound, now, expir
 	return s.Relay.SpendRound(ctx, r, now, expires)
 }
 
-func (s *steered) TakeBack(ctx context.Context, r store.RelayRound, now time.Time) (bool, error) {
+func (s *steered) TakeBack(ctx context.Context, r store.RelayRound, waiter string, now time.Time) (bool, error) {
 	if s.back != nil {
-		return s.back(s.Relay, ctx, r, now)
+		return s.back(s.Relay, ctx, r, waiter, now)
 	}
-	return s.Relay.TakeBack(ctx, r, now)
+	return s.Relay.TakeBack(ctx, r, waiter, now)
 }
 
 // readAs is read with each outcome taken replaced by body's.
-func readAs(body func() []byte) func(store.Relay, context.Context, store.RelayRound, time.Time) ([]byte, bool, error) {
-	return func(r store.Relay, ctx context.Context, round store.RelayRound, now time.Time) ([]byte, bool, error) {
-		out, ok, err := r.TakeOutcome(ctx, round, now)
+func readAs(body func() []byte) func(store.Relay, context.Context, store.RelayRound, string, time.Time) ([]byte, bool, error) {
+	return func(r store.Relay, ctx context.Context, round store.RelayRound, waiter string, now time.Time) ([]byte, bool, error) {
+		out, ok, err := r.TakeOutcome(ctx, round, waiter, now)
 		if ok {
 			out = body()
 		}
