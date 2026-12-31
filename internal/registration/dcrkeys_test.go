@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
@@ -196,22 +197,30 @@ func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 	clock := newClock()
 	c := &dcrKeySets{now: clock.Now}
 	const uri = "https://keys.example/jwks"
-	a1, a2 := c.get("a", uri), c.get("a", uri)
-	if a1 != a2 || a1 == c.get("a", "https://keys.example/other") || a1 == c.get("b", uri) {
+	get := func(id, uri string) *idp.KeySet {
+		t.Helper()
+		s, err := c.get(id, uri)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	a1, a2 := get("a", uri), get("a", uri)
+	if a1 != a2 || a1 == get("a", "https://keys.example/other") || a1 == get("b", uri) {
 		t.Fatal("want one key set per client and jwks_uri")
 	}
 	c = &dcrKeySets{now: clock.Now}
-	first := c.get("0", uri)
+	first := get("0", uri)
 	for i := 1; i < MaxDCRKeySets; i++ {
 		clock.Advance(time.Millisecond)
-		c.get(fmt.Sprint(i), uri)
+		get(fmt.Sprint(i), uri)
 	}
 	clock.Advance(time.Millisecond)
-	if c.get("0", uri) != first { // in use again: now the most recently used
+	if get("0", uri) != first { // in use again: now the most recently used
 		t.Fatal("a kept key set was rebuilt")
 	}
 	clock.Advance(time.Millisecond)
-	c.get("one more", uri)
+	get("one more", uri)
 	if len(c.sets) != MaxDCRKeySets {
 		t.Fatalf("%d key sets, want MaxDCRKeySets (%d)", len(c.sets), MaxDCRKeySets)
 	}
@@ -221,15 +230,78 @@ func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 	if _, ok := c.sets["0\x00"+uri]; !ok {
 		t.Fatal("the oldest key set, used since, was dropped instead of the least recently used")
 	}
-	second := c.sets["2\x00"+uri].keys
 	clock.Advance(time.Millisecond)
-	c.get("and another", uri)
-	if c.get("2", uri) == second {
-		t.Fatal("a dropped key set came back")
+	get("and another", uri)
+	if s, err := c.get("2", uri); !errors.Is(err, idp.ErrKeysUnavailable) || !keysTransient(err) {
+		t.Fatalf("a key set dropped within a minute of its fetch: %v, %v; want it unavailable for now", s, err)
 	}
 	clock.Advance(DCRKeysTTL)
-	c.get("after", uri)
+	get("after", uri)
 	if len(c.sets) != 1 {
 		t.Fatalf("%d key sets after every other one expired, want only the new one", len(c.sets))
+	}
+}
+
+// The record of dropped key sets is bounded: a full one forgets those a minute old, then the oldest.
+func TestTheRecordOfDroppedKeySetsIsBounded(t *testing.T) {
+	c := &dcrKeySets{dropped: map[string]time.Time{}}
+	at := newClock().Now()
+	for i := range maxDroppedKeySets {
+		c.remember(fmt.Sprint(i), at.Add(time.Duration(i)*time.Microsecond), at)
+	}
+	later := at.Add(time.Second)
+	c.remember("one more", later, later)
+	_, oldest := c.dropped["0"]
+	_, next := c.dropped["1"]
+	if len(c.dropped) != maxDroppedKeySets || oldest || !next {
+		t.Fatalf("%d dropped key sets, the oldest kept %v, the next %v; want %d without the oldest", len(c.dropped), oldest, next, maxDroppedKeySets)
+	}
+	later = later.Add(DCRKeysTTL)
+	c.remember("after", later, later)
+	if len(c.dropped) != 1 {
+		t.Fatalf("%d dropped key sets once every other was a minute old, want only the new one", len(c.dropped))
+	}
+}
+
+// More registered clients than the cache holds, asked in turn, have each jwks_uri fetched once a
+// minute, as docs/reference/outbound-connections.md says, not at every request (#1308). A site each,
+// so the budget per site is not what holds.
+func TestCyclingThroughRegisteredClientsFetchesEachKeySetOnceAMinute(t *testing.T) {
+	e := newAuthEnv(t)
+	var fetches unavailable
+	clock := newClock()
+	r := e.dcrRegistry(NewFetchLimits(clock.Now).Client(&http.Client{Transport: &fetches}), clock.Now)
+	ids := make([]string, MaxDCRKeySets+1)
+	for i := range ids {
+		reg, err := r.Register(context.Background(), fmt.Appendf(nil, `{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://k%d.example/jwks"}`, i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = reg.ClientID
+	}
+	form := e.assertion(t, e.cert, "PS256", nil) // the keys are asked for before its claims are read
+	cycle := func() {
+		t.Helper()
+		for _, id := range ids {
+			cl, err := r.Client(context.Background(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			form.Set("client_id", id)
+			if _, err := cl.Authenticate(context.Background(), form, http.Header{}, audience, clock.Now()); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("while its key host fails: %v, want ErrUnavailable", err)
+			}
+			clock.Advance(time.Millisecond)
+		}
+	}
+	cycle()
+	cycle()
+	if n := int(fetches.Load()); n != len(ids) {
+		t.Fatalf("%d fetches for %d clients asked twice within a minute, want one each", n, len(ids))
+	}
+	clock.Advance(DCRKeysTTL)
+	cycle()
+	if n := int(fetches.Load()); n != 2*len(ids) {
+		t.Fatalf("%d fetches after another minute, want %d", n, 2*len(ids))
 	}
 }

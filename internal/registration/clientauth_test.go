@@ -389,6 +389,7 @@ func TestOnlyRetryableKeyFetchFailuresAreTemporary(t *testing.T) {
 		"truncated body":        {keys(io.ErrUnexpectedEOF), true},
 		"caller's deadline":     {keys(context.DeadlineExceeded), true},
 		"caller went away":      {keys(context.Canceled), true},
+		"not sent, for a limit": {keys(&url.Error{Op: "Get", URL: "https://k.example", Err: idp.ErrNotSent}), true},
 		"not JSON":              {keys(idp.JSONError(&json.SyntaxError{Offset: 1})), false},
 		"larger than the limit": {keys(errors.New("response body larger than 65536 bytes")), false},
 	} {

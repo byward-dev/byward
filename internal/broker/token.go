@@ -552,12 +552,13 @@ func detached(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), DetachedTimeout)
 }
 
-// useRecorder is a client whose registration slides with use (a DCR client).
+// useRecorder is a client whose registration slides with use (a DCR client), or whose cached document
+// is kept for it (a CIMD client).
 type useRecorder interface {
 	RecordUse(ctx context.Context, now time.Time) error
 }
 
-// recordUse renews a DCR client's registration after a code redemption or a refresh; a failure is
+// recordUse tells the client of a code redemption or a refresh (useRecorder); a failure is
 // logged, never a reason to fail the token request.
 func (b *Broker) recordUse(ctx context.Context, client registration.Client, now time.Time) {
 	ctx, cancel := detached(ctx) // the client did authenticate: its registration slides whatever the request's end (#693)

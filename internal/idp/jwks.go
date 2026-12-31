@@ -31,6 +31,11 @@ const (
 // (ADR-0011 §1); an unknown kid with a healthy JWKS is not wrapped.
 var ErrKeysUnavailable = errors.New("idp: JWKS unavailable")
 
+// ErrNotSent is wrapped by the error of a Fetcher's client that did not send the request, for a limit
+// of its own (registration.FetchLimits). A KeySet does not count it as a fetch, so its next lookup
+// tries again instead of waiting for MinJWKSRefresh.
+var ErrNotSent = errors.New("idp: request not sent")
+
 // ErrUnknownKey is wrapped by KeySet.Key when the JWKS, as last fetched, has no key for the kid, or
 // has several and the token names none. A later fetch may bring the key, even when this call has just
 // fetched: the IdP may sign with a new key before every server of its JWKS lists it, and the JWKS is
@@ -167,7 +172,9 @@ func (k *KeySet) found(key *jose.JSONWebKey, kid string) (*jose.JSONWebKey, erro
 func (k *KeySet) refetch(parent context.Context, done chan struct{}) {
 	set, url, err := k.safeLoad(parent)
 	k.mu.Lock()
-	k.tried, k.lastErr = k.now(), err
+	if k.lastErr = err; !errors.Is(err, ErrNotSent) {
+		k.tried = k.now()
+	}
 	log, reason := k.log, ""
 	if err == nil {
 		k.keys, k.loaded, k.due = set, k.tried, k.tried.Add(JWKSReloadAge)

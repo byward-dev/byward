@@ -56,13 +56,20 @@ app.example.com returning to auth.example.com is not flagged).
 - **Caching**:
   - a document is cached for its `Cache-Control` lifetime, kept between 1 minute and 24 hours. A `no-store` document is still reused for 1 minute;
   - errors and invalid documents are never cached;
-  - if a refetch fails for a network reason, a timeout, a 5xx, 408 or 429, the last valid copy keeps working for up to 24 hours after it was fetched. Any other 4xx or an invalid document ends it at once;
-  - each URL is fetched at most once at a time, and a failing URL at most every 10 seconds.
+  - if a refetch fails for a network reason, a timeout, a 5xx, 403, 408 or 429, the last valid copy keeps working for up to 24 hours after it was fetched. Any other 4xx or an invalid document ends it at once;
+  - each URL is fetched at most once at a time, and a failing URL at most every 10 seconds;
+  - documents the proxy doesn't hold are fetched at most 60 times a minute from one [site](../reference/outbound-connections.md#what-counts-as-a-site);
+  - at most 1,000 documents are held. When a new one needs room, those of apps nobody signed in with go first, then the one used least recently.
 
 If an app's document is refused for good (for example, it no longer matches, is invalid or gone)
 when it refreshes, redeems one of its own codes or sends one of its own tokens to `/revoke`, the
 grant behind that token or code is revoked, so restoring the document does not bring it back; a
 temporary fetch failure never revokes anything.
+
+**To withdraw an app**, its publisher serves 404 or 410 at the document's URL. A 403 counts as a
+temporary failure, because it is also what a site answers a sender it blocks: the app's grants stop
+refreshing at most 24 hours after the last successful fetch, but they aren't revoked, and work again
+if the document comes back.
 
 A refused app sees "This app is not registered with the proxy". If its document can't be fetched
 for now, the app sees "Try again in a minute", or HTTP 503 with `Retry-After: 60` at `/token` and `/revoke`. The proxy never redirects
@@ -70,7 +77,7 @@ back to the app in either case. Each refusal is logged as a warning, "client met
 the keys at a `jwks_uri`, was unacceptable, and `/token` and `/revoke` answer 401 `invalid_client`.
 A temporary failure is logged as "client metadata unavailable" and answered with 503 and
 `Retry-After: 60`: network trouble, a timeout, a 5xx, 408 or 429 while fetching the document or the
-keys. `byward_cimd_fetches_total` counts fetches by outcome
+keys, a 403 for the document, or a fetch the proxy held back for its own limits. `byward_cimd_fetches_total` counts fetches by outcome
 ([observability](../reference/observability.md)).
 
 ## App notes

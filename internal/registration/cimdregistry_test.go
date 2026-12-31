@@ -81,6 +81,7 @@ func transient() reply {
 	return reply{err: &ssrfguard.StatusError{Code: http.StatusServiceUnavailable}}
 }
 func gone() reply       { return reply{err: &ssrfguard.StatusError{Code: http.StatusNotFound}} }
+func forbidden() reply  { return reply{err: &ssrfguard.StatusError{Code: http.StatusForbidden}} }
 func invalidDoc() reply { return reply{body: []byte(`{"client_id":"https://other.example/x"}`)} }
 func newReg(f *fakeFetch, c *fakeclock.Clock, trusted, allowed []string) *CIMDRegistry {
 	return NewCIMDRegistry(CIMDConfig{Fetch: f, TrustedHosts: trusted, AllowedHosts: allowed, JTI: NewStoreJTICache(memory.New()), Now: c.Now})
@@ -131,6 +132,12 @@ func TestCIMDCacheFollowsTheDocumentAndTheDraft(t *testing.T) {
 			{0, 1, nil}, {time.Minute, 2, nil}, {time.Second, 2, nil}}},
 		"a 429 keeps the cached copy": {[]reply{ok("max-age=60"), {err: &ssrfguard.StatusError{Code: http.StatusTooManyRequests}}}, []step{
 			{0, 1, nil}, {time.Minute, 2, nil}}},
+		"a 403 keeps the cached copy for a day": {[]reply{ok("max-age=60"), forbidden()}, []step{
+			{0, 1, nil}, {time.Minute, 2, nil}, {MaxCIMDStale - time.Minute, 3, ErrUnavailable}}},
+		"a 403 without a copy is unavailable, not an unknown client": {[]reply{forbidden(), ok("")}, []step{
+			{0, 1, ErrUnavailable}, {MinCIMDRetry, 2, nil}}},
+		"a 410 drops the cached copy": {[]reply{ok("max-age=60"), {err: &ssrfguard.StatusError{Code: http.StatusGone}}}, []step{
+			{0, 1, nil}, {time.Minute, 2, ErrUnknownClient}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeFetch{replies: map[string][]reply{cimdID: tc.replies}}
@@ -444,18 +451,18 @@ func TestWaitersGetTheFetchOutcomeOrGiveUp(t *testing.T) {
 	}
 }
 
-// No more than MaxCIMDInFlight fetches run at once; the next one is busy (unavailable) at once.
+// No more than MaxFetchesInFlight fetches run at once; the next one is busy (unavailable) at once.
 func TestFetchesInFlightAreCapped(t *testing.T) {
 	f := &fakeFetch{replies: map[string][]reply{}, gate: make(chan struct{})}
-	ids := docIDsAt(f, MaxCIMDInFlight+1, "", "https://h%d.example/c.json") // one per host: the global cap, not the host's
+	ids := docIDsAt(f, MaxFetchesInFlight+1, "", "https://h%d.example/c.json") // one per host: the global cap, not the host's
 	r, outcomes := newObservedReg(f, newClock())
 	var wg sync.WaitGroup
-	for _, id := range ids[:MaxCIMDInFlight] {
+	for _, id := range ids[:MaxFetchesInFlight] {
 		wg.Add(1)
 		go func() { defer wg.Done(); _, _ = r.Client(context.Background(), id) }()
 	}
-	waitForFetches(t, f, MaxCIMDInFlight)
-	_, err := r.Client(context.Background(), ids[MaxCIMDInFlight])
+	waitForFetches(t, f, MaxFetchesInFlight)
+	_, err := r.Client(context.Background(), ids[MaxFetchesInFlight])
 	close(f.gate)
 	wg.Wait()
 	if !errors.Is(err, ErrUnavailable) || f.calls.Load() != 16 || !slices.Contains(outcomes(), FetchBusy) { // the documented cap
@@ -463,22 +470,22 @@ func TestFetchesInFlightAreCapped(t *testing.T) {
 	}
 }
 
-// One slow host holds at most MaxCIMDInFlightPerHost fetch slots: its further lookups are busy
+// One slow host holds at most MaxFetchesInFlightPerSite fetch slots: its further lookups are busy
 // without a fetch, and another host's client still resolves (#1173). Before the cap, one host's
-// distinct URLs could hold all MaxCIMDInFlight slots.
+// distinct URLs could hold all MaxFetchesInFlight slots.
 func TestOneSlowHostHoldsAtMostItsShareOfTheFetchSlots(t *testing.T) {
 	const slow = "https://slow.example/"
 	f := &fakeFetch{replies: map[string][]reply{}, gate: make(chan struct{}), gated: slow}
-	ids := docIDsAt(f, MaxCIMDInFlight, "", slow+"c%d.json")
+	ids := docIDsAt(f, MaxFetchesInFlight, "", slow+"c%d.json")
 	other := docIDsAt(f, 1, "", "https://other.example/c%d.json")[0]
 	r, outcomes := newObservedReg(f, newClock())
 	var wg sync.WaitGroup
-	for _, id := range ids[:MaxCIMDInFlightPerHost] {
+	for _, id := range ids[:MaxFetchesInFlightPerSite] {
 		wg.Add(1)
 		go func() { defer wg.Done(); _, _ = r.Client(context.Background(), id) }()
 	}
-	waitForFetches(t, f, MaxCIMDInFlightPerHost)
-	for _, id := range ids[MaxCIMDInFlightPerHost:] {
+	waitForFetches(t, f, MaxFetchesInFlightPerSite)
+	for _, id := range ids[MaxFetchesInFlightPerSite:] {
 		if _, err := r.Client(context.Background(), id); !errors.Is(err, ErrUnavailable) {
 			t.Errorf("%s: err = %v, want busy (ErrUnavailable)", id, err)
 		}
@@ -522,7 +529,7 @@ func TestTheFetchCapIsSharedBySubdomainsOfOneSite(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeFetch{replies: map[string][]reply{}, gate: make(chan struct{})}
-			ids := docIDsAt(f, MaxCIMDInFlightPerHost, "", tc.busy)
+			ids := docIDsAt(f, MaxFetchesInFlightPerSite, "", tc.busy)
 			other := tc.other
 			f.replies[other] = []reply{{body: doc(map[string]any{"client_id": other})}}
 			r := newReg(f, newClock(), nil, nil)
@@ -531,14 +538,14 @@ func TestTheFetchCapIsSharedBySubdomainsOfOneSite(t *testing.T) {
 				wg.Add(1)
 				go func() { defer wg.Done(); _, _ = r.Client(context.Background(), id) }()
 			}
-			waitForFetches(t, f, MaxCIMDInFlightPerHost)
+			waitForFetches(t, f, MaxFetchesInFlightPerSite)
 			done := make(chan error, 1)
 			go func() { _, err := r.Client(context.Background(), other); done <- err }()
 			var err error
 			if tc.shared {
 				err = <-done // busy at once, with no fetch
 			} else {
-				waitForFetches(t, f, MaxCIMDInFlightPerHost+1) // its own cap: it fetches
+				waitForFetches(t, f, MaxFetchesInFlightPerSite+1) // its own cap: it fetches
 			}
 			calls := f.calls.Load()
 			close(f.gate)
@@ -546,7 +553,7 @@ func TestTheFetchCapIsSharedBySubdomainsOfOneSite(t *testing.T) {
 			if !tc.shared {
 				err = <-done
 			}
-			if tc.shared != errors.Is(err, ErrUnavailable) || tc.shared != (calls == MaxCIMDInFlightPerHost) {
+			if tc.shared != errors.Is(err, ErrUnavailable) || tc.shared != (calls == MaxFetchesInFlightPerSite) {
 				t.Fatalf("%s: err %v after %d fetches; want shared cap %v", other, err, calls, tc.shared)
 			}
 		})
@@ -557,15 +564,15 @@ func TestTheFetchCapIsSharedBySubdomainsOfOneSite(t *testing.T) {
 // lookup fetches at once instead of being rate-limited for MinCIMDRetry (#1173).
 func TestABusyLookupDoesNotLockTheURLOut(t *testing.T) {
 	f := &fakeFetch{replies: map[string][]reply{}, gate: make(chan struct{})}
-	ids := docIDs(f, MaxCIMDInFlightPerHost+1, "")
+	ids := docIDs(f, MaxFetchesInFlightPerSite+1, "")
 	r := newReg(f, newClock(), nil, nil) // the clock never moves: any recorded attempt would gate the retry
 	var wg sync.WaitGroup
-	for _, id := range ids[:MaxCIMDInFlightPerHost] {
+	for _, id := range ids[:MaxFetchesInFlightPerSite] {
 		wg.Add(1)
 		go func() { defer wg.Done(); _, _ = r.Client(context.Background(), id) }()
 	}
-	waitForFetches(t, f, MaxCIMDInFlightPerHost)
-	late := ids[MaxCIMDInFlightPerHost]
+	waitForFetches(t, f, MaxFetchesInFlightPerSite)
+	late := ids[MaxFetchesInFlightPerSite]
 	if _, err := r.Client(context.Background(), late); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err = %v, want busy", err)
 	}
@@ -575,8 +582,8 @@ func TestABusyLookupDoesNotLockTheURLOut(t *testing.T) {
 	if cl, err := r.Client(context.Background(), late); err != nil || cl.ID() != late {
 		t.Fatalf("after the slots freed: %v, %v; want the client fetched, not rate-limited", cl, err)
 	}
-	if n := f.calls.Load(); n != MaxCIMDInFlightPerHost+1 {
-		t.Fatalf("%d fetches, want %d: the busy lookup fetches nothing, the retry once", n, MaxCIMDInFlightPerHost+1)
+	if n := f.calls.Load(); n != MaxFetchesInFlightPerSite+1 {
+		t.Fatalf("%d fetches, want %d: the busy lookup fetches nothing, the retry once", n, MaxFetchesInFlightPerSite+1)
 	}
 }
 
@@ -638,8 +645,8 @@ func TestAFullCacheDropsTheDocumentUsedLeastRecently(t *testing.T) {
 	}{{"used while fresh", 30 * time.Second}, {"used while stale", 2 * time.Minute}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeFetch{replies: map[string][]reply{}}
-			ids := docIDs(f, MaxCIMDEntries+1, "max-age=86400")
-			f.replies[ids[0]][0].cache = "max-age=60" // the first in, and the first to expire
+			ids := docIDsAt(f, MaxCIMDEntries+1, "max-age=86400", "https://c%d.example/c.json") // a site each: no budget is in play
+			f.replies[ids[0]][0].cache = "max-age=60"                                           // the first in, and the first to expire
 			c := newClock()
 			r := newReg(f, c, nil, nil)
 			for _, id := range ids[:MaxCIMDEntries] {
@@ -673,11 +680,108 @@ func TestAFullCacheDropsTheDocumentUsedLeastRecently(t *testing.T) {
 	}
 }
 
+// A full cache drops the documents of clients nobody signed in with first, however recently they
+// were looked up, and a client keeps its mark when its document is fetched again (#1308).
+func TestAFullCacheKeepsTheClientsSomeoneSignedInWith(t *testing.T) {
+	f := &fakeFetch{replies: map[string][]reply{}}
+	ids := docIDsAt(f, 2*MaxCIMDEntries, "max-age=60", "https://c%d.example/c.json")
+	c := newClock()
+	r := newReg(f, c, nil, nil)
+	lookup := func(id string) Client {
+		t.Helper()
+		cl, err := r.Client(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Advance(time.Millisecond)
+		return cl
+	}
+	u, ok := lookup(ids[0]).(interface { // as the broker asks for it
+		RecordUse(context.Context, time.Time) error
+	})
+	if !ok {
+		t.Fatal("a CIMD client does not record its use")
+	}
+	if err := u.RecordUse(context.Background(), c.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c.Advance(time.Minute)
+	lookup(ids[0]) // fetched again
+	if n := f.calls.Load(); n != 2 {
+		t.Fatalf("%d fetches, want the document fetched again", n)
+	}
+	for _, id := range ids[1:] { // twice as many as fit, each used later than ids[0]
+		lookup(id)
+	}
+	held := func(id string) bool {
+		_, err := r.Client(WithoutFetch(context.Background()), id)
+		return err == nil
+	}
+	if !held(ids[0]) {
+		t.Error("the client someone signed in with was dropped for clients nobody did")
+	}
+	if last := ids[len(ids)-1]; !held(last) || held(ids[1]) || len(r.entries) != MaxCIMDEntries {
+		t.Errorf("newest held %v, oldest held %v, %d entries; want the newest %d", held(last), held(ids[1]), len(r.entries), MaxCIMDEntries)
+	}
+}
+
+// When every held client was signed in with, the one used least recently makes room.
+func TestAFullCacheOfSignedInClientsDropsTheOneUsedLeastRecently(t *testing.T) {
+	c := newClock()
+	r := newReg(&fakeFetch{}, c, nil, nil)
+	for i := range 3 {
+		r.entries[fmt.Sprint(i)] = &cimdEntry{used: c.Now().Add(-time.Duration(i) * time.Second), signedIn: true}
+	}
+	r.evictOne()
+	if _, kept := r.entries["2"]; kept || len(r.entries) != 2 {
+		t.Fatalf("held %v, want the client used least recently, 2, dropped", r.entries)
+	}
+}
+
+// A site gets MaxFetchesPerSite fetches a minute for documents that are not held, with no attempt
+// recorded for the lookups past it. A document that is held is still fetched again, and other sites
+// have their own budget (#1308).
+func TestMadeUpURLsOnASiteAreLimitedAMinute(t *testing.T) {
+	f := &fakeFetch{replies: map[string][]reply{}}
+	own, other := docIDsAt(f, 1, "max-age=60", "https://www.app.example/real%d.json")[0], docIDsAt(f, 1, "", "https://other.example/c%d.json")[0]
+	c := newClock()
+	r, outcomes := newObservedReg(f, c)
+	if _, err := r.Client(context.Background(), own); err != nil {
+		t.Fatal(err)
+	}
+	c.Advance(time.Minute)
+	before := f.calls.Load()
+	for i := range 90 {
+		_, _ = r.Client(context.Background(), fmt.Sprintf("https://app.example/x/%d", i))
+	}
+	if n := f.calls.Load() - before; n != 60 { // the number outbound-connections.md gives
+		t.Fatalf("%d fetches from one site in a minute, want 60", n)
+	}
+	if n := len(slices.DeleteFunc(outcomes(), func(o string) bool { return o != FetchRateLimited })); n != 30 {
+		t.Errorf("%d rate_limited outcomes, want 30", n)
+	}
+	if _, err := r.Client(context.Background(), "https://app.example/x/89"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a lookup past the budget: %v, want ErrUnavailable", err)
+	}
+	before = f.calls.Load()
+	if _, err := r.Client(context.Background(), own); err != nil || f.calls.Load() != before+1 {
+		t.Errorf("the site's own client: %v after %d fetches, want its document fetched again", err, f.calls.Load()-before)
+	}
+	if _, err := r.Client(context.Background(), other); err != nil {
+		t.Errorf("another site's client: %v", err)
+	}
+	c.Advance(time.Second) // one more fetch is earned, for a URL that was refused a second ago
+	before = f.calls.Load()
+	if _, err := r.Client(context.Background(), "https://app.example/x/89"); f.calls.Load() != before+1 {
+		t.Errorf("a second later: %v with no fetch; want the refused lookup not to have locked its URL out", err)
+	}
+}
+
 // Refreshing a document in a full cache drops no other, and the log of failed attempts stays
 // bounded too.
 func TestARefreshInAFullCacheDropsNothingAndTheAttemptLogIsBounded(t *testing.T) {
 	f := &fakeFetch{replies: map[string][]reply{}}
-	ids := docIDs(f, MaxCIMDEntries, "max-age=3600")
+	ids := docIDsAt(f, MaxCIMDEntries, "max-age=3600", "https://c%d.example/c.json")
 	c := newClock()
 	r := newReg(f, c, nil, nil)
 	for _, id := range ids {
@@ -696,7 +800,7 @@ func TestARefreshInAFullCacheDropsNothingAndTheAttemptLogIsBounded(t *testing.T)
 		t.Fatalf("%d fetches for the refresh, want 1", n)
 	}
 	for i := range 2 * MaxCIMDEntries {
-		_, _ = r.Client(context.Background(), fmt.Sprintf("https://app.example/missing%d.json", i))
+		_, _ = r.Client(context.Background(), fmt.Sprintf("https://missing%d.example/c.json", i))
 		c.Advance(MinCIMDRetry / 100)
 	}
 	if len(r.attempts) > MaxCIMDEntries+1 {
@@ -753,21 +857,21 @@ func TestTheSharedFetchOutlivesTheRequestThatStartedIt(t *testing.T) {
 // When every fetch slot is busy, a client with a copy inside the stale window keeps working.
 func TestABusyRefetchServesTheLastValidCopy(t *testing.T) {
 	f := &fakeFetch{replies: map[string][]reply{}}
-	ids := docIDsAt(f, MaxCIMDInFlight+1, "max-age=60", "https://h%d.example/c.json")
+	ids := docIDsAt(f, MaxFetchesInFlight+1, "max-age=60", "https://h%d.example/c.json")
 	c := newClock()
 	r, outcomes := newObservedReg(f, c)
-	last := ids[MaxCIMDInFlight]
+	last := ids[MaxFetchesInFlight]
 	if _, err := r.Client(context.Background(), last); err != nil {
 		t.Fatal(err)
 	}
 	c.Advance(time.Minute) // expired, inside the stale window
 	f.gate = make(chan struct{})
 	var wg sync.WaitGroup
-	for _, id := range ids[:MaxCIMDInFlight] {
+	for _, id := range ids[:MaxFetchesInFlight] {
 		wg.Add(1)
 		go func() { defer wg.Done(); _, _ = r.Client(context.Background(), id) }()
 	}
-	waitForFetches(t, f, MaxCIMDInFlight+1)
+	waitForFetches(t, f, MaxFetchesInFlight+1)
 	cl, err := r.Client(context.Background(), last)
 	close(f.gate)
 	wg.Wait()
@@ -817,7 +921,7 @@ func TestPruningKeepsAttemptsInsideTheRetryGap(t *testing.T) {
 	f := &fakeFetch{replies: map[string][]reply{}}
 	c := newClock()
 	r := newReg(f, c, nil, nil)
-	url := func(i int) string { return fmt.Sprintf("https://app.example/missing%d.json", i) }
+	url := func(i int) string { return fmt.Sprintf("https://missing%d.example/c.json", i) }
 	for i := range MaxCIMDEntries + 2 { // the last insertions prune
 		_, _ = r.Client(context.Background(), url(i))
 		c.Advance(MinCIMDRetry / (2 * MaxCIMDEntries))

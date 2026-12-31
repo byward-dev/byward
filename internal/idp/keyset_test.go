@@ -324,6 +324,35 @@ func TestKeySetLookupUsesOnlySigningKeys(t *testing.T) {
 	}
 }
 
+// limitedTransport does not send a request while refusing is set.
+type limitedTransport struct{ refusing atomic.Bool }
+
+func (l *limitedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if l.refusing.Load() {
+		return nil, ErrNotSent
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// A fetch that a limit of the client held back is no fetch: the lookup is unavailable, and the next
+// one tries again at once instead of a MinJWKSRefresh later (#1308).
+func TestKeySetRetriesAtOnceAfterARequestThatWasNotSent(t *testing.T) {
+	f := fakeidp.New(t, fakeidp.Generic)
+	js := newJWKSServer(t, f)
+	limited := &limitedTransport{}
+	limited.refusing.Store(true)
+	fetcher := noBackoff()
+	fetcher.Client = &http.Client{Transport: limited}
+	ks := NewKeySet(fetcher, js.srv.URL, testClock().Now)
+	if _, err := ks.Key(context.Background(), "k"); !errors.Is(err, ErrKeysUnavailable) || !errors.Is(err, ErrNotSent) {
+		t.Fatalf("err = %v, want unavailable, not sent", err)
+	}
+	limited.refusing.Store(false)
+	if _, err := ks.Key(context.Background(), "k"); !errors.Is(err, ErrUnknownKey) || js.hits.Load() != 1 {
+		t.Fatalf("the next lookup: %v after %d fetches, want the key set fetched, without that key", err, js.hits.Load())
+	}
+}
+
 type panickingTransport struct{}
 
 func (panickingTransport) RoundTrip(*http.Request) (*http.Response, error) { panic("boom") }

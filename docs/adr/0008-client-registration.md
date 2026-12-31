@@ -1,6 +1,6 @@
 # ADR-0008: Client registration — static, CIMD and DCR, strictly validated
 
-- Status: Accepted; amended 2026-11-14 (#338), 2026-12-13 (#804, §1, §5), 2026-12-14 (#997, §6) and 2026-12-30 (#1302, §3); amended by ADR-0032 (§4, §8–9)
+- Status: Accepted; amended 2026-11-14 (#338), 2026-12-13 (#804, §1, §5), 2026-12-14 (#997, §6), 2026-12-30 (#1302, §3) and 2027-01-01 (#1308, §4); amended by ADR-0032 (§4, §8–9)
 - Date: 2026-11-05
 - Issue: #7 (F6)
 
@@ -62,6 +62,14 @@ domain; nobody offers operator-trusted hosts.
    `jwks_uri` and `logo_uri` — https only, no redirects, 5 KB, 5 s; cache per HTTP headers clamped
    to 60 s–24 h; errors never cached, fetches rate-limited per URL; optional host allowlist, off by
    default. Any failure returns `invalid_client` and never redirects to the client. _Amended by ADR-0032._
+   _Amended 2027-01-01 (#1308):_ anyone can have byward fetch a URL they choose, so fetches are also
+   limited per site, a registrable domain or an IP address: 60 a minute for documents not held, and,
+   counted apart, 60 a minute for the `jwks_uri` keys of all clients, with at most 2 in flight from a
+   site and 16 in all for each of the two. A full document cache drops the clients nobody signed in
+   with first. A 403 for a document is a temporary failure, like a 5xx: a site answers it to a sender
+   it blocks, and a stranger's flood must not end the grants of that site's own clients. The CIMD draft
+   (-03, §6.1) names no status codes. A client withdraws with 404 or 410. A 403 for a `jwks_uri` stays
+   definite: it refuses the one request and ends no grant.
 5. **Static clients** from operator config: `none`, `private_key_jwt`, or `client_secret_basic`/
    `post` (static only; secrets via `*_FILE`, constant-time comparison).
    _Amended 2026-12-13 (#804):_ a static client with a secret accepts it by either method,
