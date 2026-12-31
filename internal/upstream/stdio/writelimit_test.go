@@ -158,7 +158,7 @@ func TestAMessageWithoutATimedAnswerIsStillWrittenInTime(t *testing.T) {
 	}{
 		{"legacy notification", `{"jsonrpc":"2.0","method":"notifications/x"}`, legacy, http.StatusBadGateway, "upstream"},
 		{"legacy answer", `{"jsonrpc":"2.0","id":"srv-9","result":{}}`, legacy, http.StatusBadGateway, "upstream"},
-		{"modern notification", `{"jsonrpc":"2.0","method":"notifications/x"}`, modern, http.StatusBadGateway, "upstream"},
+		{"modern notification", `{"jsonrpc":"2.0","method":"notifications/x","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`, modern, http.StatusBadGateway, "upstream"},
 		{"modern subscription", listenBody, modern, http.StatusOK, `"upstreamTimeout":true`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
