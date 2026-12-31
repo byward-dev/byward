@@ -1149,7 +1149,7 @@ func legacyRequest(ctx context.Context, s *legacySession, method string, body []
 	if err != nil {
 		return nil, err
 	}
-	u := s.url // copied, never parsed again: that would cut its query at a "#" (#1321)
+	u := s.url // copied, never parsed again: that would cut its query at a "#" (#1321), as conn.request does
 	sub.URL, sub.Host, sub.RemoteAddr = &u, s.host, s.remote
 	if body != nil {
 		sub.Header.Set("Content-Type", "application/json")

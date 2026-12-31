@@ -1678,7 +1678,12 @@ func TestASessionsOwnRequestsKeepTheOpenersQueryAndAddress(t *testing.T) {
 			sid := legacyPost(g, "tid:oid", "", initializeBody, later).Header().Get("Mcp-Session-Id")
 			replica := New(g.c)
 			legacyPost(replica, "tid:oid", sid, `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`, opener) // adopts it
-			legacyPost(replica, "tid:oid", sid, `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"l_x","arguments":{}}}`, later)
+			<-askedCall(replica, "tid:oid", sid, later)
+			l.Lock()
+			defer l.Unlock()
+			if len(l.Inits) != 1 {
+				t.Errorf("%d sessions opened, want the one the replica adopts", len(l.Inits))
+			}
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1699,13 +1704,13 @@ func TestASessionsOwnRequestsKeepTheOpenersQueryAndAddress(t *testing.T) {
 
 // A "#" in a call's query, which an HTTP/2 client can send, does not cut the query a 2026-07-28 upstream gets, as it
 // does not at a direct resource (#1321).
-func TestACallKeepsItsQueryPastANumberSign(t *testing.T) {
+func TestACallKeepsItsWholeQueryAndItsClientsAddress(t *testing.T) {
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
 	g, _ := newGateway(t, time.Now, a, &fakeUpstream{name: "b", tools: []string{"y"}})
-	postAs(g, "user", "u1", "tools/call", `"name":"a_x"`, time.Time{}, func(r *http.Request) { r.URL.RawQuery = "a=1#b&c=2" })
+	postAs(g, "user", "u1", "tools/call", `"name":"a_x"`, time.Time{}, sentFrom("a=1#b&c=2", "192.0.2.1:1000"))
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if got := a.got[len(a.got)-1].URL; got.RawQuery != "a=1#b&c=2" || got.Fragment != "" {
-		t.Errorf("the upstream got the query %q and the fragment %q, want the query whole", got.RawQuery, got.Fragment)
+	if got := a.got[len(a.got)-1]; got.URL.RawQuery != "a=1#b&c=2" || got.URL.Fragment != "" || got.RemoteAddr != "192.0.2.1:1000" {
+		t.Errorf("the upstream got the query %q, the fragment %q and the address %s, want the client's query whole and its address", got.URL.RawQuery, got.URL.Fragment, got.RemoteAddr)
 	}
 }
