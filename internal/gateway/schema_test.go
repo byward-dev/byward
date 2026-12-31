@@ -179,7 +179,7 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		{Site: "initialize: Invalid params: the client's info and capabilities are too large", Revision: legacy, Method: "initialize", Want: "too large",
 			Send: opening(initializeDeclaring(`{"experimental":{"x":{"y":"` + strings.Repeat("n", maxSessionState) + `"}}}`))},
 		{Site: "legacy: Method not found", Revision: legacy, Method: "server/discover", Want: "Method not found", Send: at20251125("server/discover", "")},
-		{Site: "legacyAnswer: The tool asked for input this client cannot give through the gateway; use a client that speaks MCP", Revision: legacy, Method: "tools/call", Want: "asked for input", Send: inSession(asking, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"a_x"}}`)},
+		{Site: "legacyCannot: The", Revision: legacy, Method: "tools/call", Want: "asked for input", Send: inSession(asking, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"a_x"}}`)},
 		{Site: "Write: Internal error", Revision: legacy, Method: "tools/call", Want: "Internal error", Send: func(t *testing.T) string {
 			w := &lockedRecorder{header: http.Header{}}
 			cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`7`), every: time.Hour}
