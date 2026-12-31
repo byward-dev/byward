@@ -121,7 +121,7 @@ var ReplicaLocal = map[string]replica.Local{
 		Across: "each replica stops its own processes"},
 	"Bridge.sessions": {Holds: "the legacy-era sessions, each a process of its own (ADR-0003 §3)", Across: replica.OneReplica},
 	"Bridge.users":    {Holds: "the modern-era connections to each user's process", Across: replica.OneReplica},
-	"Bridge.cap":      {Holds: "whether the upstream speaks the modern era, as its probe found", Across: "each replica probes its own processes"},
+	"Bridge.eras":     {Holds: "whether each user's processes speak the modern era, as their own probe found", Across: "each replica probes its own processes"},
 	"Bridge.next":     {Holds: "the proxy's request ids and tokens toward the processes", Across: "unique on one replica, and used toward its own processes only"},
 	"Bridge.draining": {Holds: "whether Drain began", Across: "each replica drains its own streams"},
 }

@@ -727,7 +727,7 @@ func modernRequestMatrix() map[lifecycle.Cell]lifecycle.Case {
 					t.Fatalf("the first modern request to a legacy upstream: status %d, want 400", res.StatusCode)
 				}
 				eventually(t, "the legacy process to stop", func() bool { return r.held() == held{} })
-				if !r.bridge.cap.legacy() {
+				if !r.bridge.eras.legacy(alice.user()) {
 					t.Fatal("the legacy verdict was not kept: the cell would not reach modernPost's cached verdict")
 				}
 				r.log.setAside()

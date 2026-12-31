@@ -59,7 +59,7 @@ func sdkServer(t *testing.T, g http.Handler) *httptest.Server {
 // gateway writes and reads are the SDK's. Each is spoken to as 2026-07-28, in no session (ADR-0036
 // §3).
 func TestTheGoSDKClientListsAndReachesEveryKindThroughTheGateway(t *testing.T) {
-	g := New(Config{Upstreams: []Upstream{{Name: "a", Handler: sdkUpstream(t, "a", "x")}, {Name: "b", Handler: sdkUpstream(t, "b", "y")}},
+	g := New(Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: sdkUpstream(t, "a", "x")}, {Name: "b", URL: "https://b.example/mcp", Handler: sdkUpstream(t, "b", "y")}},
 		ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
 	srv := sdkServer(t, g)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

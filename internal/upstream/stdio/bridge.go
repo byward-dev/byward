@@ -77,7 +77,7 @@ type Bridge struct {
 	mu       sync.Mutex
 	sessions map[string]*session  // legacy era, by session ID
 	users    map[string]*userConn // modern era, by user
-	cap      capability           // whether the upstream speaks the modern era
+	eras     eras                 // whether each user's processes speak the modern era
 	next     atomic.Uint64        // proxy ids and tokens, unique across every userConn
 
 	probeTimeout time.Duration // bounds the server/discover probe; tests shorten it
@@ -92,7 +92,7 @@ func NewBridge(c BridgeConfig) *Bridge {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
 	return &Bridge{c: c, sessions: map[string]*session{}, users: map[string]*userConn{},
-		cap: capability{clock: c.Manager.cfg.Clock}, probeTimeout: defaultProbeTimeout, draining: make(chan struct{})}
+		eras: eras{clock: c.Manager.cfg.Clock, byUser: map[string]eraVerdict{}}, probeTimeout: defaultProbeTimeout, draining: make(chan struct{})}
 }
 
 // Drain tells open streams that byward is shutting down: each subscriptions/listen ends with its

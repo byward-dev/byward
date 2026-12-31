@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183) and 2026-12-28 (#1255); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183), 2026-12-28 (#1255) and 2026-12-31 (#1323); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -62,6 +62,12 @@ entities.
 4. **Modern-era traffic (2026-07-28): one upstream process per user** (keyed by the IdP subject),
    used only when the stdio server answers a `server/discover` probe. JSON-RPC ids are rewritten
    only to separate that user's concurrent MCP clients.
+   _Amended 2026-12-31 (#1323):_ each user's own process is probed, and its answer counts for that
+   user only: "not modern" for 10 minutes, "modern" for the process's life and for the user's later
+   processes for 24 hours. _Why:_ the first user's process decided for everyone, and a process answers
+   what its user can make it answer. Rejected: a probe process of no user, which would need an
+   environment without an identity that servers aren't written for. _Cost:_ with a 2025-11-25-only server,
+   each user of a 2026-07-28 client starts one process every 10 minutes that is stopped after its answer.
 5. **Guardrails:** per-upstream and per-user caps on live processes with least-recently-used
    eviction of idle ones; idle timeout (default 30 min); stderr always drained and logged; a
    crash fails only the affected session or user.

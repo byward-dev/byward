@@ -195,6 +195,9 @@ decides something):
        such a request costs the upstream a refused `initialize` and then the request, every time, and a
        `DELETE` between them when the refusal, answered 200, carried a session ID; one caller's
        concurrent requests open their session one at a time, so each waits for the refusals before it.
+       _Amended 2026-12-31 (#1323):_ a stdio upstream's verdict, its drops and its running probe are each
+       caller's own. An HTTP upstream's stay every caller's. _Why:_ an HTTP upstream is one server, but a
+       stdio process serves one user (ADR-0003), who may decide what it answers.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
        hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the

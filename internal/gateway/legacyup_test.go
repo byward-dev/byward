@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -236,6 +237,96 @@ func TestAVerdictIsKeptForEraForThenAskedAgain(t *testing.T) {
 	if _, _, probes := l.Record(); probes != 2 {
 		t.Errorf("%d probes once EraFor ran out, want 2", probes)
 	}
+}
+
+// onlyStdioL is onlyL with l a stdio upstream, which has no URL (§14).
+func onlyStdioL(c *Config) { onlyL(c); c.Upstreams[0].URL = "" }
+
+// A stdio upstream's era is each caller's own (#1323): a process serves one user, who may decide what it
+// answers. Whichever way the first caller's processes answer, another caller's are asked for
+// themselves and spoken to in their own era; each caller's verdict is kept for EraFor. An HTTP
+// upstream is one server, asked once for every caller.
+func TestAStdioUpstreamsEraIsEachCallersOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		stdio     bool
+		legacy    string // the caller whose process speaks 2025-11-25; the other's speaks 2026-07-28
+		wantProbe map[string]int
+	}{
+		{"stdio, the first caller's process is 2025-11-25", true, "tid:alice", map[string]int{"tid:alice": 1, "tid:bob": 1}},
+		{"stdio, the first caller's process is 2026-07-28", true, "tid:bob", map[string]int{"tid:alice": 1, "tid:bob": 1}},
+		{"HTTP, one server", false, "", map[string]int{"tid:alice": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old, up := &fakelegacy.Upstream{}, &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+			var mu sync.Mutex
+			probes, inits := map[string]int{}, map[string]int{}
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				id, _ := resource.IdentityFrom(r.Context())
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				mu.Lock()
+				if bytes.Contains(body, []byte(`"server/discover"`)) {
+					probes[id.Subject]++
+				}
+				if bytes.Contains(body, []byte(`"initialize"`)) {
+					inits[id.Subject]++
+				}
+				mu.Unlock()
+				if id.Subject == tc.legacy {
+					old.ServeHTTP(w, r)
+					return
+				}
+				up.ServeHTTP(w, r)
+			})
+			edit := onlyL
+			if tc.stdio {
+				edit = onlyStdioL
+			}
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), h, edit)
+			for _, caller := range []string{"tid:alice", "tid:bob", "tid:alice", "tid:bob"} {
+				if _, out := postAs(g, resource.PrincipalUser, caller, "tools/call", `"name":"l_x"`, time.Time{}); strings.Contains(answerText(out), `"error"`) {
+					t.Errorf("%s's call: %s", caller, answerText(out))
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !maps.Equal(probes, tc.wantProbe) {
+				t.Errorf("probes by caller %v, want %v", probes, tc.wantProbe)
+			}
+			for caller, n := range inits {
+				if caller != tc.legacy {
+					t.Errorf("%s's 2026-07-28 process was sent %d initializes, want none", caller, n)
+				}
+			}
+		})
+	}
+}
+
+// The era of a caller who has stopped coming is dropped as a new caller's is asked, and not before
+// its time is up.
+func TestAGoneCallersStdioEraIsDropped(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	g := legacyUpGateway(t, clock, &fakelegacy.Upstream{}, onlyStdioL, func(c *Config) { c.EraFor = 5 * time.Minute })
+	held := func(caller string, want ...string) {
+		t.Helper()
+		postAs(g, resource.PrincipalUser, caller, "tools/list", "", time.Time{})
+		st := g.states["l"]
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		var got []string
+		for c := range st.stdioEras {
+			got = append(got, c[strings.IndexByte(c, 0)+1:])
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("eras held for %q, want %q", got, want)
+		}
+	}
+	held("alice", "alice")
+	clock.Advance(5*time.Minute - time.Second)
+	held("bob", "alice", "bob")
+	clock.Advance(time.Second)
+	held("carol", "bob", "carol")
 }
 
 // onlyL is a legacyUpGateway edit: l is its one upstream.

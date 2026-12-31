@@ -77,10 +77,8 @@ type upstreamState struct {
 	lifetime             context.Context
 	revoked              func(resource.Identity) bool
 	mu                   sync.Mutex
-	verdict              era
-	verdictAt            time.Time
-	droppedAt            time.Time                                    // the last drop of a 2025-11-25 verdict that counted
-	probing              *eraProbe                                    // the probe running, which the requests that find no verdict meanwhile wait for
+	eraState                                                          // an HTTP upstream's, shared by its callers; see eraOf
+	stdioEras            map[string]*eraState                         // a stdio upstream's, by caller (callerOf)
 	sessions             map[string]*legacySession                    // by caller (callerOf), and whether it declared elicitation (legacySession.key), or adoptKey for an adopted one
 	urlHash              string                                       // hashURL of the upstream's URL, which binds its sealed sessions
 	elicit               bool                                         // parks are on (Parks): a client that answers elicitation gets a session that declares it
@@ -96,6 +94,35 @@ type upstreamState struct {
 	listens   map[string]*upstreamListen
 	detach    func(context.Context) context.Context
 	keepAlive time.Duration
+}
+
+// eraState is what the gateway has learned of an upstream's era.
+type eraState struct {
+	verdict   era
+	verdictAt time.Time
+	droppedAt time.Time // the last drop of a 2025-11-25 verdict that counted
+	probing   *eraProbe // the probe running, which the requests that find no verdict meanwhile wait for
+}
+
+// eraOf is the era state req's caller shares: every caller's for an HTTP upstream, which is one
+// server, and the caller's own for a stdio one, whose processes each serve one user and so never
+// decide for another (#1323). A new caller's entry clears those that hold nothing any more. st.mu is held.
+func (st *upstreamState) eraOf(req request) *eraState {
+	if !st.c.u.stdio() {
+		return &st.eraState
+	}
+	if e := st.stdioEras[req.caller]; e != nil {
+		return e
+	}
+	now := st.now()
+	for caller, e := range st.stdioEras {
+		if e.probing == nil && now.Sub(e.verdictAt) >= st.eraFor && now.Sub(e.droppedAt) >= eraDropFloor {
+			delete(st.stdioEras, caller)
+		}
+	}
+	e := &eraState{}
+	st.stdioEras[req.caller] = e
+	return e
 }
 
 // legacySession is one caller's session with a 2025-11-25 upstream.
@@ -136,7 +163,7 @@ type eraProbe struct {
 // errNoProbeAnswer is a probe's error until it ends: one that panicked never set another.
 var errNoProbeAnswer = errors.New("its era is unknown: the probe ended without an answer")
 
-// isLegacy reports whether the upstream speaks LegacyVersion, probing it when no verdict is kept.
+// isLegacy reports whether the upstream speaks LegacyVersion, probing it when no verdict is kept (eraOf).
 // A probe that gets no answer, an HTTP 5xx or an answer that says nothing of the era gives no
 // verdict, and is an error: the request finds the upstream unavailable, and the next one probes
 // again (§3 as amended: a verdict from an upstream that was down is never kept). One probe runs at
@@ -146,7 +173,8 @@ var errNoProbeAnswer = errors.New("its era is unknown: the probe ended without a
 // exchange), so each probes on its own, as every request did before #1205.
 func (st *upstreamState) isLegacy(c conn, req request) (bool, error) {
 	st.mu.Lock()
-	v, at, p := st.verdict, st.verdictAt, st.probing
+	e := st.eraOf(req)
+	v, at, p := e.verdict, e.verdictAt, e.probing
 	if v != eraUnknown && st.now().Sub(at) < st.eraFor {
 		st.mu.Unlock()
 		return v == eraLegacy, nil
@@ -161,26 +189,26 @@ func (st *upstreamState) isLegacy(c conn, req request) (bool, error) {
 		if p.err == nil {
 			return p.v == eraLegacy, nil
 		}
-		p = &eraProbe{done: make(chan struct{}), err: errNoProbeAnswer} // on its own: never st.probing
+		p = &eraProbe{done: make(chan struct{}), err: errNoProbeAnswer} // on its own: never e.probing
 	} else {
 		p = &eraProbe{done: make(chan struct{}), err: errNoProbeAnswer}
-		st.probing = p
+		e.probing = p
 		st.mu.Unlock()
 	}
-	st.runProbe(c, req, p)
+	st.runProbe(c, req, e, p)
 	return p.v == eraLegacy, p.err
 }
 
-// runProbe probes for p, stores its verdict, and ends p, even when the probe panics: the requests
+// runProbe probes for p, stores its verdict in e, and ends p, even when the probe panics: the requests
 // waiting for p then probe on their own.
-func (st *upstreamState) runProbe(c conn, req request, p *eraProbe) {
+func (st *upstreamState) runProbe(c conn, req request, e *eraState, p *eraProbe) {
 	defer func() {
 		st.mu.Lock()
 		if p.err == nil {
-			st.verdict, st.verdictAt = p.v, st.now()
+			e.verdict, e.verdictAt = p.v, st.now()
 		}
-		if st.probing == p {
-			st.probing = nil
+		if e.probing == p {
+			e.probing = nil
 		}
 		st.mu.Unlock()
 		close(p.done)
@@ -531,7 +559,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	}
 	if w.status != http.StatusOK {
 		if refusedOutsideSession(w.status) {
-			st.dropLegacyVerdict()
+			st.dropLegacyVerdict(req)
 			return fmt.Errorf("%w: HTTP %d", errAnsweredAsVersion, w.status)
 		}
 		return fmt.Errorf("it answered initialize with HTTP %d", w.status)
@@ -541,7 +569,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	if err == nil && res.Error != nil {
 		switch errorCode(res.Error) {
 		case mcpmessage.CodeMethodNotFound, mcpmessage.CodeInvalidParams: // a method or params it does not take
-			st.dropLegacyVerdict()
+			st.dropLegacyVerdict(req)
 			err = fmt.Errorf("%w: a JSON-RPC error %d", errAnsweredAsVersion, errorCode(res.Error))
 		default:
 			err = errors.New("it answered initialize with an error")
@@ -557,7 +585,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 		}
 		err = fmt.Errorf("it answered initialize with %s, not %s", version, LegacyVersion)
 		if r.ProtocolVersion == Version {
-			st.dropLegacyVerdict()
+			st.dropLegacyVerdict(req)
 			err = fmt.Errorf("%w: version %s", errAnsweredAsVersion, Version)
 		}
 	}
@@ -593,10 +621,11 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 // the verdict is dropped at once the first time, then at most once per eraDropFloor: an upstream
 // that refuses every initialize is so probed once per floor, and no caller fails a request because
 // another caller's probe found a verdict its own initialize contradicts.
-func (st *upstreamState) dropLegacyVerdict() {
+func (st *upstreamState) dropLegacyVerdict(req request) {
 	st.mu.Lock()
-	if now := st.now(); st.verdict == eraLegacy && now.Sub(st.droppedAt) >= eraDropFloor {
-		st.verdict, st.droppedAt = eraUnknown, now
+	e := st.eraOf(req)
+	if now := st.now(); e.verdict == eraLegacy && now.Sub(e.droppedAt) >= eraDropFloor {
+		e.verdict, e.droppedAt = eraUnknown, now
 	}
 	st.mu.Unlock()
 }

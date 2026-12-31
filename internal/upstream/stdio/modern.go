@@ -31,9 +31,6 @@ const (
 	modernVersion = "2026-07-28"
 	// defaultProbeTimeout bounds the server/discover probe; a legacy server may never answer it.
 	defaultProbeTimeout = 10 * time.Second
-	// legacyVerdictTTL is how long "this upstream is not modern" is kept, so one not-modern verdict
-	// does not hold for the life of the proxy.
-	legacyVerdictTTL = 10 * time.Minute
 	// probeID is the id of the proxy's own server/discover.
 	probeID = `"byw-probe"`
 )
@@ -105,36 +102,6 @@ func (m requestMeta) checkRequest(msg []byte) error {
 	return nil
 }
 
-// capability is what the proxy has learned about the upstream's era.
-type capability struct {
-	clock       Clock
-	mu          sync.Mutex
-	modern      bool
-	legacyUntil time.Time
-}
-
-func (c *capability) isModern() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.modern
-}
-
-// legacy reports a fresh "not modern" verdict.
-func (c *capability) legacy() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return !c.modern && c.clock.Now().Before(c.legacyUntil)
-}
-
-func (c *capability) set(modern bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.modern = modern
-	if !modern {
-		c.legacyUntil = c.clock.Now().Add(legacyVerdictTTL)
-	}
-}
-
 // userConn is a user's modern-era upstream process and the requests in flight on it.
 type userConn struct {
 	p       *Process
@@ -172,7 +139,7 @@ type modernRequest struct {
 
 // modernPost serves one session-less modern-era POST; meta is the message's, already read.
 func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity, msg []byte, env mcpmessage.Envelope, meta requestMeta) {
-	if b.cap.legacy() {
+	if b.eras.legacy(id.user()) {
 		legacyFallback(w, r)
 		return
 	}
@@ -210,7 +177,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 	}
 	defer release()
 	c := b.connFor(key, p, id)
-	modern, err := b.speaksModern(r.Context(), c)
+	modern, err := b.speaksModern(r.Context(), c, id.user())
 	if err != nil { // the probe never reached a verdict: a failure of the process, as for any Send
 		upstreamFailed(w, r, c.log, relayFailed, err)
 		return
@@ -268,38 +235,33 @@ func (b *Bridge) connFor(key string, p *Process, id Identity) *userConn {
 	return c
 }
 
-// speaksModern decides the upstream's era: known modern, or probed on this process. A process
+// speaksModern decides the era of c, user's process, once: modern when an earlier process of the same
+// user was (eras), else as its own probe finds. The verdict is kept for that user alone (#1323). A process
 // that answers the probe as no modern server, or does not answer it in time, is stopped, and that
 // verdict is kept for legacyVerdictTTL. A probe that could not be sent, or whose process ended
 // before answering, says nothing about the era (#568): it returns the error and sets no verdict,
-// so the next process's probe decides. On such an error it stops nothing itself: a process that
+// so the user's next process's probe decides. On such an error it stops nothing itself: a process that
 // cannot take the probe can take no request either; until it ends, each request on it fails as
-// the probe did, unless another process's probe has decided the era meanwhile.
-func (b *Bridge) speaksModern(ctx context.Context, c *userConn) (bool, error) {
-	if b.cap.isModern() {
-		return true, nil
-	}
-	modern, err := c.probed(ctx, b.probeTimeout)
-	if err != nil {
-		return false, err
-	}
-	if !modern {
-		b.cap.set(false)
-		c.p.stop(stopNotModern)
-		return false, nil
-	}
-	b.cap.set(true)
-	return true, nil
-}
-
-// probed asks the process server/discover, once; a DiscoverResult means it speaks the modern era,
-// any other answer or none in time that it does not, and an error is no verdict (discover).
-func (c *userConn) probed(ctx context.Context, timeout time.Duration) (bool, error) {
-	c.probeOnce.Do(func() { c.modern, c.probeErr = c.discover(ctx, timeout) })
+// the probe did.
+func (b *Bridge) speaksModern(ctx context.Context, c *userConn, user string) (bool, error) {
+	c.probeOnce.Do(func() {
+		if modern, known := b.eras.of(user); known && modern {
+			c.modern = true
+			return
+		}
+		if c.modern, c.probeErr = c.discover(ctx, b.probeTimeout); c.probeErr != nil {
+			return
+		}
+		b.eras.set(user, c.modern)
+		if !c.modern {
+			c.p.stop(stopNotModern)
+		}
+	})
 	return c.modern, c.probeErr
 }
 
-// discover sends the probe and awaits it for at most timeout (awaitProbe). A probe that could not be
+// discover asks the process server/discover: a DiscoverResult means it speaks the modern era, any other
+// answer or none within timeout that it does not (awaitProbe). A probe that could not be
 // sent, a write the timeout cuts short included, is an error: no verdict.
 func (c *userConn) discover(ctx context.Context, timeout time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
