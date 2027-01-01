@@ -44,8 +44,8 @@ const (
 	deniedPrefix = "denied_"
 )
 
-// MaxLen bounds a token before anything of it is parsed: anyone can send one, and no rate limit comes
-// first (#1344). It is a proxy token's limit too (token.MaxLen). Entra documents no longest token; this
+// MaxLen bounds a token before it is parsed; only its format is checked first. Anyone can send one, and no rate
+// limit comes first (#1344). It is a proxy token's limit too (token.MaxLen). Entra documents no longest token; this
 // one holds some 90 app roles of the longest value Entra takes, 120 characters, and byward needs one.
 const MaxLen = 16 << 10
 
