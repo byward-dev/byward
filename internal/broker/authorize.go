@@ -112,6 +112,8 @@ type login struct {
 	// Resource is the URL of the resource the login is for (ADR-0035); empty for the default one,
 	// so the flat settings' cookie is as it was.
 	Resource string `json:"rs,omitempty"`
+	// expires is when the cookie the login came from stops opening, which the box says; zero before the callback.
+	expires time.Time
 }
 
 func (b *Broker) cookieName(idpState string) string {
@@ -587,17 +589,24 @@ func (b *Broker) openLogin(r *http.Request) (l login, c *http.Cookie, badLogin s
 	if err != nil {
 		return login{}, nil, "This sign-in has expired or was started in another browser."
 	}
-	if b.cfg.LoginBox.OpenJSON(c.Value, &l) != nil || l.IdPState != st {
+	plain, expires, err := b.cfg.LoginBox.OpenUntil(c.Value)
+	if err != nil || json.Unmarshal(plain, &l) != nil || l.IdPState != st {
 		return login{}, c, "This sign-in has expired."
 	}
+	l.expires = expires
 	return l, c, ""
 }
 
 // spendLogin records l as used, so the server refuses it a second time (store.ErrConsumed) for as
-// long as its sealed cookie could still open.
+// long as its sealed cookie could still open: also when a replica whose clock is fast sealed it, and so gave
+// it an expiry later than LoginLifetime from now (#1317).
 func (b *Broker) spendLogin(r *http.Request, l login) error {
 	now := b.cfg.Now()
-	return b.cfg.Store.SpendLogin(r.Context(), sha256.Sum256([]byte(l.IdPState)), now, now.Add(LoginLifetime))
+	until := now.Add(LoginLifetime)
+	if l.expires.After(until) {
+		until = l.expires
+	}
+	return b.cfg.Store.SpendLogin(r.Context(), sha256.Sum256([]byte(l.IdPState)), now, until)
 }
 
 // expireLogin deletes a login cookie, so the login it holds cannot be used again.

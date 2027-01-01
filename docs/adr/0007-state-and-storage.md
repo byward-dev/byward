@@ -210,7 +210,12 @@ that a clock was wrong.
    `at`, and a spent record's expiry, which keeps the time it had left on the writer's clock. A revocation's cut-off
    (`before`) stays the writer's: moving it would revoke sign-ins the command did not mean.
 5. **PostgreSQL: a heartbeat carries the database's time,** so a replica days behind no longer loses it and
-   starts epoch after epoch.
+   starts epoch after epoch. The price: when a restore loses a replica's heartbeat and the restored database's clock is
+   3.5 days or more ahead of it, that replica takes the row for a collected one and only warns
+   (`store_heartbeat_expired`). Judging by the earlier of the two clocks was rejected: a replica days
+   behind whose row really was collected would then start an epoch and sign everyone out.
+6. **A used sign-in is recorded until its cookie's own expiry,** in every store, or for the sign-in's lifetime from its use
+   when that is later. A replica with a fast clock seals a cookie that opens for longer, and the record used to end before it.
 
 **Considered.** Refusing to start, or failing `/readyz`: rejected, the database's clock may be the wrong one, and then every
 replica would stop at once. Only the margin: rejected, it does nothing against a clock that is hours off. A metric: not

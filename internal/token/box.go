@@ -67,28 +67,34 @@ func (b *Box) Seal(plain []byte, expiresAt time.Time) (string, error) {
 // the ring. Every failure looks the same to the caller's client; the error tells expiry
 // (ErrBoxExpired) apart for audit.
 func (b *Box) Open(s string) ([]byte, error) {
+	plain, _, err := b.OpenUntil(s)
+	return plain, err
+}
+
+// OpenUntil opens s as Open does, and also returns when the box expires: from that moment on it no longer opens.
+func (b *Box) OpenUntil(s string) ([]byte, time.Time, error) {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(s)
 	if err != nil || len(raw) < 2 || raw[0] != boxVersion {
-		return nil, errOpen
+		return nil, time.Time{}, errOpen
 	}
 	n := int(raw[1])
 	if n == 0 || len(raw) < 2+n+8 {
-		return nil, errOpen
+		return nil, time.Time{}, errOpen
 	}
 	kid := string(raw[2 : 2+n])
 	exp := int64(binary.BigEndian.Uint64(raw[2+n : 2+n+8])) //nolint:gosec // G115: sealed as associated data
 	k, err := b.ring.lookup(kid)
 	if err != nil {
-		return nil, errOpen
+		return nil, time.Time{}, errOpen
 	}
 	plain, err := k.open(b.purpose, raw[2+n+8:], b.ad(kid, exp))
 	if err != nil {
-		return nil, errOpen
+		return nil, time.Time{}, errOpen
 	}
 	if exp <= b.now().Unix() {
-		return nil, ErrBoxExpired
+		return nil, time.Time{}, ErrBoxExpired
 	}
-	return plain, nil
+	return plain, time.Unix(exp, 0), nil
 }
 
 // SealJSON seals the JSON encoding of v until expiresAt.

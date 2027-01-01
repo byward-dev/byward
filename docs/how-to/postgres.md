@@ -171,7 +171,7 @@ byward never refuses to start or to serve for it, and `/readyz` stays ready: the
 | The host's of `revoke-user` or `revoke-all`, slow | Sign-ins made in the last moments before the command can survive it, up to the difference: repeat it once the clocks agree. The revocation is kept as long as any other |
 | The same host's, fast | Everyone the command covers is refused a new sign-in until the other clocks reach its time; after `revoke-all`, that is everyone |
 | The database's, slow | Expired rows are deleted that much later, so the store grows meanwhile. Nothing is lost |
-| The database's, fast | The replicas warn. Nothing is deleted early. A proxy that restarts soon after a `revoke-user` or `revoke-all` can audit it again |
+| The database's, fast | The replicas warn. Nothing is deleted early. After a restore onto a database whose clock is 3.5 days or more ahead, a replica can log only `store_heartbeat_expired` and not find the restore: run `byward store new-epoch --yes` after every restore. A proxy that restarts soon after a `revoke-user` or `revoke-all` can audit it again |
 
 ## Backup and restore
 

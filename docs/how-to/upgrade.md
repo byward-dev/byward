@@ -238,6 +238,7 @@ Nothing stops, but look at these:
   [PostgreSQL](postgres.md#backup-and-restore).
 - **A new warning about clocks,** with PostgreSQL: `store_clock_difference`, when a host's clock and the database's differ
   by more than 15 s, at most once an hour. Synchronize them ([clocks](postgres.md#clocks), #1317).
+  Until the last v0.10 replica is upgraded, it still deletes expired rows by its own clock alone.
 - **`session_rejected` and `upstream_request_refused`** have an app-only caller's `user_key` as `<tid>:<oid>`, as
   every other record does. It was `client:<tid>:<oid>`. Change a query or alert that matches the `client:` prefix.
   Records written before the upgrade keep the old form (#1338).

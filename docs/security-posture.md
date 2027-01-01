@@ -367,7 +367,7 @@ returns to a denied host: every sign-in stage refuses it, whichever of its redir
     would send the user to the IdP before consent is known. Later, if a real client needs it.
   - **A login is single use on the server too (#150).** The sealed login cookie holds the sign-in
     in progress; every callback that opens it records a hash of its IdP state in the store
-    (`spent_logins`, kept for the login lifetime, 10 minutes) before calling the IdP, and refuses
+    (`spent_logins`, kept for the login lifetime, 10 minutes, or until the cookie expires if that is later) before calling the IdP, and refuses
     a second use with "This sign-in has expired." So a kept copy of the cookie cannot finish a
     sign-in twice, including after a rate-limited silent callback that answered
     `temporarily_unavailable`. If the store cannot record the login, the callback stops: a page,
