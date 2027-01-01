@@ -41,7 +41,7 @@ func (g *Gateway) combine(caller, upstream string, k *Kind) {
 	g.lists.expire(caller, upstream, k)
 	c := g.combined
 	c.mu.Lock()
-	if c.closing.Err() != nil { // no new rounds: told here, in the upstream's listener, which Close waits for
+	if c.closing.Err() != nil { // no new rounds (as upstreamState.later, once shut): told here, in the upstream's listener, which Close waits for
 		c.mu.Unlock()
 		g.tell(caller, upstream, k)
 		return
@@ -81,18 +81,24 @@ func (c *combined) take(upstream string) []callerList {
 }
 
 // round tells the changes to upstream's lists ls: first every caller's streams on this replica, then
-// the store, one write at a time. After a write that timed out it gives up the others, so a store
-// that does not answer holds up the next round for one publishTimeout, not one per caller.
+// the store, one write at a time. Once it has spent publishTimeout on writes that failed, it gives up
+// the others, so a store that does not answer holds up the next round for less than twice that, however
+// many callers wait and whatever shorter time the store itself gives up after.
 func (g *Gateway) round(upstream string, ls []callerList) {
 	for _, l := range ls {
 		g.toStreams(l.caller, upstream, l.kind)
 	}
+	var lost time.Duration
 	for i, l := range ls {
+		began := time.Now()
 		if g.publish(l.caller, upstream, l.kind) {
 			continue
 		}
+		if lost += time.Since(began); lost < publishTimeout {
+			continue
+		}
 		if left := len(ls) - i - 1; left > 0 {
-			g.c.Log.Warn("more list changes were given up: the store did not answer", "upstream", upstream, "count", left)
+			g.c.Log.Warn("more list changes were not published to the other replicas: the store does not answer", "upstream", upstream, "suppressed", left)
 		}
 		return
 	}

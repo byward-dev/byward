@@ -53,9 +53,9 @@ func (g *Gateway) tell(caller, upstream string, k *Kind) {
 	g.publish(caller, upstream, k)
 }
 
-// publish publishes the change to the store, when there is one. It reports false when the store did
-// not answer within publishTimeout.
-func (g *Gateway) publish(caller, upstream string, k *Kind) (answered bool) {
+// publish publishes the change to the store, when there is one, and reports false when the store did
+// not take it.
+func (g *Gateway) publish(caller, upstream string, k *Kind) (taken bool) {
 	if g.c.Events == nil {
 		return true
 	}
@@ -64,7 +64,7 @@ func (g *Gateway) publish(caller, upstream string, k *Kind) (answered bool) {
 	e := store.Event{Resource: g.c.Resource, Caller: caller, Upstream: upstream, Kind: k.field, Replica: g.c.Replica, At: g.c.Now()}
 	if _, err := g.c.Events.PublishEvent(ctx, e); err != nil {
 		g.c.Log.Warn("a list change was not published to the other replicas", "upstream", upstream, "method", k.list, "error", err)
-		return ctx.Err() == nil
+		return false
 	}
 	return true
 }
