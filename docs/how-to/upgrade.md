@@ -158,6 +158,95 @@ unconfirmed (#1311). Nothing stops working, but look at these:
   byward has no page for, the user now sees a failed sign-in, and the log has an `IdP sign-in failed` line.
   Until now byward reported that the user declined.
 
+## v0.11: a direct resource's `GET` streams end with their token
+
+Nothing to do, but users and clients can notice (#1331). A 2025-11-25 client's open `GET` stream now ends when byward
+starts to refuse its token, 30 seconds after the expiry. The client opens another about a second later, with a
+new token. Gateway resources did this before.
+
+- **Some clients start a new sign-in by themselves once their grant has ended.** A grant ends 30 days after the
+  sign-in, or after 14 unused days, by default. The client's reconnect then can't renew its token:
+
+  | Client | What it does when its stream ends |
+  |---|---|
+  | TypeScript SDK (v1.32.3, v2.6.0) | starts two sign-ins, then stops listening until the application connects again |
+  | Python SDK v1.30.0 | starts one sign-in |
+  | Python SDK v2.4.1 | waits for the application's next call, which signs in |
+
+  An application built on one of these can open a browser window although its user did nothing. Before, a direct
+  resource's client asked at its next call. With a gateway resource, clients did this before too.
+- **An HTTP upstream's notification sent between the two streams can be lost,** unless the upstream keeps events and the client
+  asks for them with `Last-Event-ID`. The TypeScript SDK v1.32.3 drops that header when it renews its token.
+- **Go SDK clients keep their session.** byward starts each of these streams with a new event ID, so the Go SDK
+  no longer counts its end as a failure. That also ends the session loss at gateway resources after about 6 hours, and
+  a client setting such as a higher `MaxRetries` is no longer needed for it.
+
+## v0.11: a stdio server that stops reading, and a call it had a part of
+
+For a stdio upstream only. No setting has to change.
+
+- **A server that does not read byward's answers is stopped.** One that sends more than about 1024
+  requests, pings included, without reading the answers is stopped with the reason `stdin_unread`. If you see
+  it in the log, the server has to read its stdin while it sends
+  ([what clients see](stdio-upstream.md#5-what-clients-see)).
+- **`BYWARD_STDIO_REQUEST_TIMEOUT` now includes the wait for the server to read a request.** Raise it if a
+  server that is busy for long before it reads now gets timeouts.
+- **A 2025-11-25 client gets `502` instead of `404` for a message that was cut off** because the server exited or
+  closed its stdin. The server may have acted on it, so check before sending it again. The session is over all the
+  same: the client's next request gets `404`, and the client then starts a new session, as before.
+
+## v0.11: answers that no longer say "try again later"
+
+For gateway mode. Nothing stops, and no setting has to change. A resumed tool call, prompt or resource that may have
+reached its upstream is no longer answered with the advice to call again, since that could run a tool twice. Change
+a script, a prompt or a log search that matches the old text:
+
+| Answer to a resumed call | Until v0.10 | From v0.11, when the call may have run |
+|---|---|---|
+| Its upstream fails | `The upstream X is temporarily unavailable; try again later.` | `The upstream X is temporarily unavailable; the call may have run: check before calling again.` |
+| A spent `requestState` | `call the tool again without requestState` | `the call may have run, or may still be running: check before calling the tool again` |
+| An expired or unreadable `requestState` | `call the tool again without requestState` | `if you already answered it, the call may have run: check first; otherwise call the tool again without requestState` |
+
+The code `-32602`, `data.reason` and the audit's `reason` are unchanged.
+
+## v0.11: alerts and log searches to check
+
+Nothing stops, but look at these:
+
+- **`session_rejected` and `upstream_request_refused`** have an app-only caller's `user_key` as `<tid>:<oid>`, as
+  every other record does. It was `client:<tid>:<oid>`. Change a query or alert that matches the `client:` prefix.
+  Records written before the upgrade keep the old form (#1338).
+- **`client_evicted`** is a new audit event, and `byward_dcr_registrations_evicted_total` a new metric: an unused
+  registration deleted at the cap of 10,000 to make room for a new one (#1343).
+- **`app_token_rejected`** and `byward_app_tokens_total` have the new reason `too_long`: an app-only token over
+  16 KiB (#1344).
+- **Alerts and log searches for a failed trace export:** the text of these `tracing error` lines is new. It has the
+  collector's scheme and host, and the cause, such as an HTTP status, a gRPC code or a timeout (#1321). What the
+  collector itself answered is no longer in byward's log: look in the collector's.
+- **Checks that run `byward doctor`:** it now fails when the OpenID discovery document at the public URL names a
+  `jwks_uri` at another scheme, host or port (#1321). byward always names its own, so something else answers at that
+  address.
+- **With a list in `BYWARD_AUDIT_MCP_METHODS`, `mcp_request_handled`** now goes by the method in the request's body, at a
+  gateway resource and a direct stdio upstream. A 2025-11-25 client's requests count there, and a header that falsely
+  names a listed method adds no record (#1307).
+- **A call refused before its body is read** has no record there under such a list, for example one that is too large or
+  over the limit on requests at once. It never ran. With `all`, its record, and that of a `GET` or `DELETE`, has no
+  `mcp_method` or `mcp_name` (#1307).
+- **A redacted `user_key` or `client_id`** reads `[REDACTED] sha256:1a2b3c4d`, with a fingerprint of its own. A rule or
+  search that matches exactly `[REDACTED]` must match its start instead (#1307).
+- **`downstream_token_refused`** has the reason `unavailable`, no longer `failed`, when byward's own time limit cut the
+  exchange short (#1307).
+- **`tool_hidden`, `tool_name_long`, `prompt_hidden` and `resource_hidden`** stop after the first 1000 names of each
+  upstream on each replica, and one more. In v0.10 the limit was for the whole gateway resource (#1307).
+- **A client whose document host answers 403** no longer loses its grants at once. byward uses the document it holds for
+  up to 24 hours after its last fetch; after that the grants stop refreshing, but aren't revoked. To withdraw a client,
+  serve 404 or 410 at its document's URL (#1308).
+- **`byward_cimd_fetches_total`** counts a 403 as `unavailable` instead of `refused`, and `rate_limited` also counts
+  lookups past a site's limit (#1308).
+- **With several replicas, while v0.10 and v0.11 run together,** a v0.10 replica that gets a call's outcome from a v0.11
+  one gives its client the right answer, but records byward's own refusal as a success. No result is lost, and it ends
+  when the last v0.10 replica stops (#1307).
+
 ## v0.10: what applies to you
 
 Back up the store in any case: v0.10 migrates its schema.
@@ -595,10 +684,12 @@ from ([observability](../reference/observability.md)):
 - **`grant_revoked` with reason `grant_cap`,** and `byward_grants_evicted_total`, now also count sign-ins nobody
   redeemed, ended by their cap of 20 (#1179).
 - **`client_registered` with reason `full`,** and `byward_dcr_registrations_total` with outcome `full`, now appear only when all
-  10,000 registrations have been used. At the cap, a new registration replaces the oldest unused one, and nothing
-  records that yet (#1302, #1343).
+  10,000 registrations have been used. At the cap, a new registration replaces the oldest unused one, and nothing in v0.10
+  records that (#1302). From v0.11, the event `client_evicted` and the metric `byward_dcr_registrations_evicted_total`
+  do, and the example rule `BywardRegistrationsFull` alerts on it (#1343).
 - **`tool_hidden`, `tool_name_long`, `prompt_hidden` and `resource_hidden`** stop after the first 1000
-  names of a gateway resource on each replica, and one more (#1169).
+  names of a gateway resource on each replica, and one more (#1169). From v0.11, each of its
+  upstreams has its own 1000 (#1307).
 - **`app_token_rejected`** and `byward_app_tokens_total` have the new reason `too_old`: an app-only token issued
   29 hours ago or more that has not expired (#1295).
 - **`stdio upstream processes are isolated with Landlock (ABI N)`**, the start line, goes on to name
