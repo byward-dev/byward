@@ -223,6 +223,37 @@ func TestAMessageWhoseClientLeavesBeforeItIsWrittenIsNeverSent(t *testing.T) {
 	}
 }
 
+// A 404 tells a client, and a gateway, to send the message again in a new session: a process that exits with a
+// part of it may have run it, so only a message of which nothing was written gets one (#1403).
+func TestAMessageTheProcessHadAPartOfWhenItExitedIsNotAnsweredAsAnEndedSession(t *testing.T) {
+	for _, c := range []struct {
+		name, params string
+		ready        func(*testing.T, *bridgeHarness, sender)
+		cut          func(*testing.T, *Process)
+		status       int
+	}{
+		{"a part written", bigParam(), func(t *testing.T, _ *bridgeHarness, send sender) { pause(t, send) }, waitUntilStdinIsNotWritable, http.StatusBadGateway},
+		{"nothing written", "", func(t *testing.T, b *bridgeHarness, send sender) { b.unread(t, send) }, func(t *testing.T, p *Process) {
+			eventually(t, "the request to wait for room in the pipe", func() bool { return len(p.turn) == 1 })
+		}, http.StatusNotFound},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b, send := writeEras[0].start(t, time.Hour)
+			p := b.process(t)
+			c.ready(t, b, send)
+			got := make(chan *httptest.ResponseRecorder, 1)
+			go func() { got <- send(`5`, "echo", c.params) }()
+			c.cut(t, p)
+			if err := syscall.Kill(p.pid, syscall.SIGKILL); err != nil {
+				t.Fatal(err)
+			}
+			if w := <-got; w.Code != c.status {
+				t.Fatalf("answered %d %q, want %d", w.Code, w.Body, c.status)
+			}
+		})
+	}
+}
+
 // leave sends a request whose client leaves once when returns. It returns once the bridge has let the client go.
 func (b *bridgeHarness) leave(t *testing.T, era writeEra, method, params string, when func()) {
 	t.Helper()

@@ -28,6 +28,9 @@ var (
 	// After a write that failed for a reason other than its context, Send stops the process after
 	// the grace period, unless it exits first.
 	ErrExited = errors.New("stdio: upstream process exited")
+	// errPartlySent comes with an ErrExited of Send's when a part of the message was written, or all of it
+	// but its newline: the process may have acted on it (#1403).
+	errPartlySent = errors.New("stdio: a part of the message was written")
 	// ErrInvalidMessage is returned by Send for an empty message or one with an embedded newline,
 	// which would break newline-delimited framing.
 	ErrInvalidMessage = errors.New("stdio: message is empty or contains a newline")
@@ -224,6 +227,9 @@ func (p *Process) sendOr(ctx context.Context, msg []byte, r rest) error {
 	p.writeFailed(n, err)
 	if ctxErr != nil {
 		return ctxErr
+	}
+	if n > 0 {
+		return fmt.Errorf("%w: %w: %v", ErrExited, errPartlySent, err)
 	}
 	return fmt.Errorf("%w: %v", ErrExited, err)
 }

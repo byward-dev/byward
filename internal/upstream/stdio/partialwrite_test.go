@@ -144,13 +144,13 @@ func startSendWithItsNewlineWaiting(t *testing.T) (*harness, *Process, <-chan er
 	return h, p, sent
 }
 
-// wantSendErrExited waits for the Send on sent and fails unless it returned ErrExited.
+// wantSendErrExited waits for the Send on sent and fails unless it returned ErrExited, and said that the message was out.
 func wantSendErrExited(t *testing.T, sent <-chan error) {
 	t.Helper()
 	select {
 	case err := <-sent:
-		if !errors.Is(err, ErrExited) {
-			t.Fatalf("Send whose newline found the reader gone = %v, want ErrExited", err)
+		if !errors.Is(err, ErrExited) || !errors.Is(err, errPartlySent) {
+			t.Fatalf("Send whose newline found the reader gone = %v, want ErrExited and errPartlySent", err)
 		}
 	case <-time.After(guard):
 		t.Fatal("Send never returned")

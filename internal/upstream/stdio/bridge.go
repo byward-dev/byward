@@ -680,12 +680,13 @@ func (s *session) listen(w http.ResponseWriter, r *http.Request, end *resource.T
 
 // sendFailed answers a request whose message could not be sent: a request that ended is answered
 // by how it ended, with nothing logged (shutdown.AnswerIfEnded); else 404 if the process has exited
-// or can take no more messages (ErrExited), and 502 otherwise.
+// or can take no more messages (ErrExited), and 502 otherwise. A message the process has a part of gets
+// 502 too: after a 404 a client, or a gateway, sends it again, and it could run twice (#1403).
 func (s *session) sendFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if shutdown.AnswerIfEnded(w, r) { // first: a process stopping as the request ends is not why it ended (#552)
 		return
 	}
-	if errors.Is(err, ErrExited) {
+	if errors.Is(err, ErrExited) && !errors.Is(err, errPartlySent) {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
