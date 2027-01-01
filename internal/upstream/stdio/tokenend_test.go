@@ -28,8 +28,14 @@ func (b *bridgeHarness) endsWithToken(t *testing.T, every time.Duration) (revoke
 func (b *bridgeHarness) endsOnce(t *testing.T, every time.Duration, revoked func() bool) {
 	t.Helper()
 	b.bridge.c.TokenEnd = &resource.TokenEnd{Now: time.Now, Every: every, Revoked: func(id resource.Identity) bool { return id.Subject == "alice" && revoked() }}
+	b.serveAlice(t, func() time.Time { return time.Time{} })
+}
+
+// serveAlice serves b with every request alice's, whose token expires at expires(), asked at each request.
+func (b *bridgeHarness) serveAlice(t *testing.T, expires func() time.Time) {
+	t.Helper()
 	b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b.bridge.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice"})))
+		b.bridge.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice", ExpiresAt: expires()})))
 	}))
 	t.Cleanup(b.srv.Close)
 }
@@ -76,10 +82,7 @@ func TestOnlyAPrimedGETStreamEndsAtItsTokensExpiry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := newBridge(t, nil)
 			b.bridge.c.TokenEnd = &resource.TokenEnd{Now: time.Now, Every: often, OutlivesExpiry: true}
-			b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				b.bridge.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice", ExpiresAt: time.Now().Add(200 * time.Millisecond)})))
-			}))
-			t.Cleanup(b.srv.Close)
+			b.serveAlice(t, func() time.Time { return time.Now().Add(200 * time.Millisecond) })
 			s := b.initialize(t, "alice")
 			stream := b.listen(t, context.Background(), s, "MCP-Protocol-Version", version)
 			if version != "" {
@@ -102,10 +105,7 @@ func TestOnlyAPrimedGETStreamEndsAtItsTokensExpiry(t *testing.T) {
 func TestAQuietGETStreamIsPrimedAtOnceAndEndsWhenItsTokenIsRevoked(t *testing.T) {
 	b := newBridge(t, nil)
 	revoke := b.endsWithToken(t, often)
-	stream := b.listen(t, context.Background(), b.initialize(t, "alice"), "MCP-Protocol-Version", "2025-11-25")
-	if got, ok := stream.next(); !ok || got != "" {
-		t.Fatalf("first event %q, %v; want a priming event", got, ok)
-	}
+	stream := b.listenPrimed(t, b.initialize(t, "alice"))
 	revoke()
 	if got := stream.all(); len(got) != 0 || stream.err != nil {
 		t.Fatalf("after the revocation the stream got %q, error %v; want a clean end", got, stream.err)
@@ -118,18 +118,14 @@ func (b *bridgeHarness) agingToken(t *testing.T) (set func(expired, revoked bool
 	t.Helper()
 	var expired, revoked atomic.Bool
 	expiry := time.Now().Add(never)
-	b.endsOnce(t, never, revoked.Load)
-	b.bridge.c.TokenEnd.OutlivesExpiry = true
-	b.bridge.c.TokenEnd.Now = func() time.Time {
+	now := func() time.Time {
 		if expired.Load() {
 			return expiry
 		}
 		return expiry.Add(-never)
 	}
-	b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b.bridge.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice", ExpiresAt: expiry})))
-	}))
-	t.Cleanup(b.srv.Close)
+	b.bridge.c.TokenEnd = &resource.TokenEnd{Now: now, Every: never, OutlivesExpiry: true, Revoked: func(resource.Identity) bool { return revoked.Load() }}
+	b.serveAlice(t, func() time.Time { return expiry })
 	return func(e, r bool) { expired.Store(e); revoked.Store(r) }
 }
 
@@ -186,7 +182,8 @@ func TestANotificationAtAGETStreamsRevocationIsDropped(t *testing.T) {
 
 // Notifications a stream gives back go ahead of the queued ones, and the oldest are dropped past the limit.
 func TestNotificationsGivenBackKeepTheQueuesOrderAndLimit(t *testing.T) {
-	// White-box: a GET stream that ends with its buffer and the queue both full.
+	// White-box: a GET stream that ends with its buffer full, and a queue with room for some of it.
+	const room = 10
 	h := newHarness(t, nil)
 	s := &session{log: slog.New(h.log), byID: map[string]*stream{}}
 	notify := func(i int) string { return `{"jsonrpc":"2.0","method":"n","params":{"i":` + itoa(i) + `}}` }
@@ -196,12 +193,12 @@ func TestNotificationsGivenBackKeepTheQueuesOrderAndLimit(t *testing.T) {
 	st := newStream(nil)
 	s.setListen(st)
 	s.mu.Lock()
-	for i := range maxQueued {
+	for i := range maxQueued - room {
 		s.queue = append(s.queue, []byte(notify(1+streamBuffer+i)))
 	}
 	s.mu.Unlock()
 	s.clearListen(st, []byte(notify(0)), "token_ended", true)
-	const over = 1 + streamBuffer
+	const over = 1 + streamBuffer - room // the oldest of those given back
 	if len(s.queue) != maxQueued {
 		t.Fatalf("%d notifications wait, want %d", len(s.queue), maxQueued)
 	}
