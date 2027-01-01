@@ -693,7 +693,7 @@ func TestAPanicInOneListChangesWriteKeepsTheOthers(t *testing.T) {
 }
 
 // A recovery's write that fails, also in a panic, leaves none of the other callers out. While byward serves,
-// theirs are written too; once Close began, they are counted. Their streams here are told either way.
+// theirs are tried too; once Close began, they are counted. Their streams here are told either way.
 func TestARecoveryWriteThatFailsLeavesNoOtherCallerOut(t *testing.T) {
 	for _, c := range []struct {
 		name            string
@@ -776,14 +776,8 @@ func TestAStoreThatAnswersTakesEveryChangeToldWhileClosing(t *testing.T) {
 // A queued write that panics is a failed one: once Close began, it ends the others, which are counted.
 func TestAWriteThatPanicsWhileClosingEndsTheOthers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g, _, logs := scriptedGateway(t, answerTo{0, true})
-		events, writes := memstore.New(), 0
-		events.AfterCall("PublishEvent", func(context.Context) {
-			if writes++; writes > 1 {
-				panic("publish")
-			}
-		})
-		g.c.Events = events
+		g, events, logs := scriptedGateway(t, answerTo{0, true}, answerTo{0, false})
+		events.panics = true
 		for _, who := range []string{"dave", "alice", "bob", "carol"} { // dave's is a round of its own, which the others wait for
 			g.states["a"].heard("user\x00"+who, Tools)
 			synctest.Wait()
@@ -791,8 +785,8 @@ func TestAWriteThatPanicsWhileClosingEndsTheOthers(t *testing.T) {
 		if err := g.Close(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if writes != 2 {
-			t.Errorf("%d writes, want dave's and one more", writes)
+		if len(events.tried) != 2 {
+			t.Errorf("%d writes, want dave's and one more", len(events.tried))
 		}
 		checkUnpublished(t, logs, 1, "a 2") // the one that panicked has the line
 	})
@@ -801,7 +795,7 @@ func TestAWriteThatPanicsWhileClosingEndsTheOthers(t *testing.T) {
 // A round that hands its change on after another write gave up, while closing, writes nothing more.
 func TestARoundsChangeIsNotWrittenOnceCloseGaveUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g, events, _ := scriptedGateway(t, answerTo{0, false})
+		g, events, logs := scriptedGateway(t, answerTo{0, false})
 		g.stopCombining()
 		g.states["b"].heard("user\x00alice", Tools) // a listener's, whose write fails
 		g.write("a", callerList{"user\x00bob", Tools})
@@ -809,6 +803,8 @@ func TestARoundsChangeIsNotWrittenOnceCloseGaveUp(t *testing.T) {
 		if len(events.tried) != 1 {
 			t.Errorf("%d writes, want alice's only", len(events.tried))
 		}
+		g.logDropped()
+		checkUnpublished(t, logs, 1, "a 1") // bob's is counted
 	})
 }
 
