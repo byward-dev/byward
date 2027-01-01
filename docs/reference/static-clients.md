@@ -84,6 +84,8 @@ way, and a hex secret reads the same either way.
 one must be usable for signing, and RSA keys need at least 2048 bits. The client signs its assertion
 with the matching private key; the proxy checks `aud` (the token endpoint, or the issuer as its sole
 value, as RFC 10070 asks), a short `exp` and a single-use `jti` (ADR-0008 §6).
+With more than one signing key, the assertion must name its key in the `kid` header. To change the key, see
+[rotating a client's key](../how-to/cimd.md#rotating-a-clients-key).
 
 ## Redirect URI policy (ADR-0009)
 

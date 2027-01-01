@@ -80,6 +80,46 @@ A temporary failure is logged as "client metadata unavailable" and answered with
 keys, a 403 for the document, or a fetch the proxy held back for its own limits. `byward_cimd_fetches_total` counts fetches by outcome
 ([observability](../reference/observability.md)).
 
+## Rotating a client's key
+
+This is for a client that signs in with `private_key_jwt`, whether it has a metadata document, registered itself
+([DCR](dcr.md)) or is a [static client](../reference/static-clients.md).
+
+**While a client's key set holds more than one signing key, its assertions must name theirs in the `kid` header.**
+Without a `kid`, byward accepts an assertion only when the set holds exactly one signing key. OpenID Connect Core 1.0
+[§10.1](https://openid.net/specs/openid-connect-core-1_0.html#Signing) has the same rule.
+
+**With a `kid`,** a client changes its key without an outage:
+
+1. Add the new key to the key set, with a `kid` of its own. Leave the old key in.
+2. Make sure byward can see it:
+
+   | Where the keys are | When byward sees the new key |
+   |---|---|
+   | At a `jwks_uri` | At the first assertion with the new `kid`, but it requests the set at most once a minute. So the first assertions can be refused for up to a minute |
+   | `jwks` in a metadata document | Once the document's cache time has passed (1 minute to 24 hours, as above) |
+   | `jwks` or `jwks_file` of a static client | After a restart |
+   | `jwks` in a dynamic registration | Never: a registration can't be changed. The client registers again, and its users sign in again |
+
+3. Sign with the new key and its `kid`.
+4. Wait 5 minutes, until the last assertion signed with the old key has expired, and remove the old key. At a `jwks_uri`,
+   byward may accept it for up to another hour, or for longer while it can't load the set.
+
+**Without a `kid`,** a client with a `jwks_uri` can't avoid a gap. The set may hold only one key, so the new key has to
+replace the old one, and byward refuses it until it loads the set again. That takes up to a minute for a registered client.
+For a client with a metadata document it takes as long as the document may be cached, an hour at most. It takes longer
+while byward can't load the set.
+
+**The MCP SDKs' own helpers send no `kid`,** and have no option for one, in the versions that were the latest on
+2027-01-02. In each, the client can sign its own assertion instead:
+
+| SDK | The helper | Where to plug in your own |
+|---|---|---|
+| TypeScript, `@modelcontextprotocol/sdk` 1.32.3 and `@modelcontextprotocol/client` 2.6.0 | `createPrivateKeyJwtAuth`, also when its key is a JWK with a `kid` | the provider's `addClientAuthentication` |
+| Python, `mcp` 2.4.1 | the assertion helper in `client_credentials.py` | `assertion_provider` |
+
+Only the first was run against byward: refused with two keys in the set, accepted with one. The others were read, not run.
+
 ## App notes
 
 **VS Code** may ask you to sign in twice when you add the server. If the server stays at
