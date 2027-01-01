@@ -165,7 +165,7 @@ func TestAResumeEndedAsTheStoreFailsIsNoFailure(t *testing.T) {
 			r := &config.Resource{Name: "g", Gateway: []config.Upstream{{Name: "b"}}}
 			g := gatewayHandler(t.Context(), r, []http.Handler{&fakelegacy.Upstream{Tool: "y", Ask: "elicitation/create"}}, nil, seals, listChanges{}, logging.New(&logs, "json"), o)
 			t.Cleanup(func() { _ = g.Close(context.Background()) })
-			h := auditRequests(o.Audit, "", func(string) bool { return true }, g)
+			h := auditRequests(o.Audit, "", func(string) bool { return true }, true, g)
 			state := parkedState(t, answerMap(t, parkingCall(t.Context(), h, "")))
 			parkingCall(ctx, h, `,"requestState":"`+state+`","inputResponses":{"elicitation":{"action":"accept","content":{}}}`)
 			recs := auditRecords(t, logs.String(), audit.MCPRequestHandled)

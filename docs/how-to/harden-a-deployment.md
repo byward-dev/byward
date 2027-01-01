@@ -315,7 +315,8 @@ to anyone who reaches the port, stdio upstream processes on the same host includ
       set retention accordingly. Email and name are never logged as such, unless an OIDC IdP's
       `BYWARD_OIDC_SUBJECT_CLAIM` makes one of them the user key. Every MCP request is recorded as
       `mcp_request_handled`, with its user; its `mcp_name` can name a person in a resource URI.
-      `BYWARD_AUDIT_MCP_METHODS` narrows it to the methods you need, such as `tools/call`.
+      `BYWARD_AUDIT_MCP_METHODS` narrows it to the methods you need, such as `tools/call`;
+      with a direct HTTP upstream, a client can evade that list by its `Mcp-Method` header, so keep `all` there.
 - [ ] No token, secret, authorization code or PKCE verifier is logged.
       - Attribute keys are allowlisted.
       - Bearer- and JWT-shaped values are redacted, and so is every kind of secret config refuses in a

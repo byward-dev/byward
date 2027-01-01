@@ -351,6 +351,54 @@ func TestAMismatchedHeaderIsRefusedAndAuditedByTheBody(t *testing.T) {
 	}
 }
 
+// A method list of BYWARD_AUDIT_MCP_METHODS goes by the body's method at a gateway resource, in both eras
+// (#1307): a client that leaves out Mcp-Method, as every 2025-11-25 one does, or claims another method
+// there evades no list, and one that claims a listed method adds no record.
+func TestAMethodListGoesByTheBodyAtAGatewayResource(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, env: []string{"BYWARD_AUDIT_MCP_METHODS=tools/call"}})
+	access, _ := e.tokenFor(gatewayResource)
+	sid := legacySession(t, e.public, gatewayResource, access)
+	meta := `"_meta":{"io.modelcontextprotocol/protocolVersion":"` + gateway.Version + `","io.modelcontextprotocol/clientCapabilities":{}}`
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a_x",` + meta + `}}`
+	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{` + meta + `}}`
+	for _, tc := range []struct {
+		name, claimed, body string
+		legacy              bool
+		records             int
+	}{
+		{"a 2025-11-25 call with no Mcp-Method", "", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a_x"}}`, true, 1},
+		{"a 2025-11-25 list that claims to be a call", "tools/call", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, true, 0},
+		{"a 2026-07-28 call with no Mcp-Method", "", call, false, 1},
+		{"a 2026-07-28 call that claims to be a list", "tools/list", call, false, 1},
+		{"a 2026-07-28 list that claims to be a call", "tools/call", list, false, 0},
+		{"no JSON that claims to be a call", "tools/call", `not json`, false, 0},
+		{"a batch that claims to be a call", "tools/call", "[" + call + "]", false, 0},
+		{"a method given twice that claims to be a call", "tools/call", `{"jsonrpc":"2.0","id":1,"method":"tools/list","method":"ping"}`, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(auditRecords(t, e.logs.String(), audit.MCPRequestHandled))
+			h := mcpHeader(access)
+			h.Set("MCP-Protocol-Version", gateway.Version)
+			if tc.legacy {
+				h.Set("MCP-Protocol-Version", gateway.LegacyVersion)
+				h.Set("Mcp-Session-Id", sid)
+			}
+			if tc.claimed != "" {
+				h.Set("Mcp-Method", tc.claimed)
+				h.Set("Mcp-Name", "a_wipe")
+			}
+			w := e.rpcWith(gatewayResource, h, tc.body)
+			records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)[before:]
+			if len(records) != tc.records {
+				t.Fatalf("records %v, want %d; answered %d %s", records, tc.records, w.Code, w.Body)
+			}
+			if tc.records == 1 && (records[0]["mcp_method"] != "tools/call" || records[0]["mcp_name"] != "a_x") {
+				t.Errorf("record %v, want the call of a_x", records[0])
+			}
+		})
+	}
+}
+
 // Sub-requests that end together each go through their own upstream's relay, and the client's
 // requests stay apart: run with -race (ADR-0036 §17).
 func TestConcurrentGatewayRequestsEndTogether(t *testing.T) {
@@ -515,6 +563,40 @@ func TestAFirstCallIsAuditedWithItsOwnAssertion(t *testing.T) {
 	jti := verified(t, set, raw, e.ups[resourceA].URL+"/mcp")["jti"]
 	records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
 	if len(records) != 1 || records[0]["assertion_id"] != jti || records[0]["upstream"] != "a" || records[0]["mcp_tool"] != "x" {
+		t.Errorf("records %v, want the call's with assertion_id %v", records, jti)
+	}
+}
+
+// A call whose answer holds resource links has the gateway list the caller's resources to prefix them
+// (ADR-0036 §6 as amended): those lists' assertions are not the call's, and its record keeps its own (#1307).
+func TestACallAnsweredWithLinksIsAuditedWithItsOwnAssertion(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	set := jwks(t, e.public, "mcp.example.com")
+	plain := gatewayUpstream(e.down[resourceA], "x")
+	var callAssertion atomic.Value
+	e.ups[resourceA].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(body, []byte(`"tools/call"`)) {
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			plain.ServeHTTP(w, r)
+			return
+		}
+		callAssertion.Store(strings.TrimPrefix(r.Header.Get("X-Byward-Identity"), "Bearer "))
+		var req struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.Unmarshal(body, &req)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"resultType":"complete","content":[{"type":"resource_link","uri":"file:///x","name":"x"}]}}`, req.ID)
+	})
+	access, _ := e.tokenFor(gatewayResource)
+	w := e.modern(access, "tools/call", "a_x")
+	if !strings.Contains(w.Body.String(), `"uri":"a+file:///x"`) { // else no list was asked for, and the test proves nothing
+		t.Fatalf("the link is not prefixed: %s", w.Body)
+	}
+	jti := verified(t, set, callAssertion.Load().(string), e.ups[resourceA].URL+"/mcp")["jti"]
+	records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+	if len(records) != 1 || records[0]["assertion_id"] != jti {
 		t.Errorf("records %v, want the call's with assertion_id %v", records, jti)
 	}
 }

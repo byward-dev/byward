@@ -34,6 +34,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	proxyanswer "github.com/byward-dev/byward/internal/upstream/answer"
 	"github.com/byward-dev/byward/internal/upstream/relay"
+	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
 
 const oboPublic = "https://mcp.example.com"
@@ -593,6 +594,46 @@ func TestARequestThatEndsWhileItsDownstreamTokenIsBeingObtainedIsNotARefusal(t *
 				})
 			}
 		}
+	}
+}
+
+// A downstream token that byward's own deadline cut short, such as a gateway resource's for a list, was
+// refused by nobody (#1307): the answer, the log and a stdio process's answer say unavailable, which a
+// user can retry, not failed.
+func TestADownstreamTokenThatMissesItsDeadlineIsUnavailable(t *testing.T) {
+	wait := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	for name, slow := range map[string]struct{ grant, idp bool }{"while its grant is read": {grant: true}, "while the IdP is asked": {idp: true}} {
+		t.Run(name, func(t *testing.T) {
+			logs := &logsink.Buffer{}
+			d := &downstreamTokens{
+				cache: downstream.New(func(ctx context.Context, _, _ string, _ downstream.Request) (downstream.Token, error) {
+					if !slow.idp {
+						t.Error("the IdP was asked")
+					}
+					return downstream.Token{}, wait(ctx)
+				}, downstream.Request{Scopes: []string{graphUserRead}}, 0, time.Now),
+				header: "X-Byward-Downstream-Token", resource: "the API",
+				idpToken: func(ctx context.Context, _ string) (string, time.Time, error) {
+					if slow.grant {
+						return "", time.Time{}, wait(ctx)
+					}
+					return "idp-token", time.Now().Add(time.Hour), nil
+				},
+				now: time.Now,
+				log: logging.New(logs, "json"),
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			w := httptest.NewRecorder()
+			d.serve(w, httptest.NewRequestWithContext(ctx, "POST", "/mcp", strings.NewReader(oboToolsCall)), resource.Identity{Subject: "u", GrantID: "g"}, true,
+				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("relayed without its downstream token") }))
+			if !strings.Contains(w.Body.String(), "temporarily unavailable") || !strings.Contains(logs.String(), `"reason":"unavailable"`) {
+				t.Errorf("answered %s and logged %s; want unavailable", w.Body, logs)
+			}
+			if got := d.forProcess(ctx, stdio.Identity{Subject: "u", Grant: "g"}); got.Error != downstream.Unavailable {
+				t.Errorf("a stdio process got %q, want %q", got.Error, downstream.Unavailable)
+			}
+		})
 	}
 }
 

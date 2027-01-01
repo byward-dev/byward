@@ -12,6 +12,7 @@ package logging
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"log/slog"
@@ -25,6 +26,22 @@ import (
 
 // Redacted replaces a value that must never be logged.
 const redacted = "[REDACTED]"
+
+// identifiers are the keys whose redacted value keeps a fingerprint (redactedAs): who acted, which an
+// operator must be able to match across records, whatever its shape (#1307).
+var identifiers = map[string]bool{"client_id": true, "user_key": true}
+
+// redactedAs is what a log shows for value, hidden under key: redacted, and for an identifier the first 8
+// hex digits of its SHA-256 as well. They tell two identifiers apart and let an operator who knows one
+// find its records. 32 bits of a hash don't give a token back; they could confirm a guess at a short
+// password, which neither key is meant to hold.
+func redactedAs(key, value string) string {
+	if !identifiers[key] {
+		return redacted
+	}
+	sum := sha256.Sum256([]byte(value))
+	return redacted + " sha256:" + hex.EncodeToString(sum[:4])
+}
 
 // panicked replaces the text of an error or Stringer whose method panicked (#239), unless the
 // value is a nil pointer, which is <nil> as fmt prints it.
@@ -147,7 +164,7 @@ func replace(groups []string, a slog.Attr) slog.Attr {
 	switch a.Value.Kind() {
 	case slog.KindString:
 		if HiddenAs(a.Key, a.Value.String()) {
-			return slog.String(a.Key, redacted)
+			return slog.String(a.Key, redactedAs(a.Key, a.Value.String()))
 		}
 	case slog.KindAny, slog.KindLogValuer:
 		// Structured values (header maps, requests) could carry credentials: only errors and
@@ -162,7 +179,7 @@ func replace(groups []string, a slog.Attr) slog.Attr {
 			return slog.Attr{}
 		}
 		if HiddenAs(a.Key, s) {
-			s = redacted
+			s = redactedAs(a.Key, s)
 		}
 		return slog.String(a.Key, s)
 	}

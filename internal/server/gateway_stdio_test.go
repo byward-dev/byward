@@ -53,6 +53,19 @@ func (e *severalEnv) gatewayEnviron(access, up string) map[string]string {
 	return env
 }
 
+// A call to a gateway resource's stdio upstream is audited by the name its client sent, prefix and all
+// (ADR-0036 §15): the bridge, which reads the routed call's body too, tells a direct upstream's record only
+// (#1307).
+func TestACallToAGatewaysStdioUpstreamIsAuditedByItsPrefixedName(t *testing.T) {
+	e := severalServerWith(t, severalOptions{stdio: true, gateway: true})
+	access, _ := e.tokenFor(gatewayResource)
+	e.gatewayProbe(access, "a", "env", "")
+	records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+	if len(records) != 1 || records[0]["mcp_method"] != "tools/call" || records[0]["mcp_name"] != "a_env" || records[0]["mcp_tool"] != "env" {
+		t.Errorf("records %v, want one tools/call naming a_env, routed as env", records)
+	}
+}
+
 // Invariant 24 in a gateway resource (ADR-0036 §14): a stdio upstream's process reaches only its own
 // upstream's secrets and downstream token, though both upstreams serve one resource and one user.
 // Each upstream's process has its own environment file's values only, and its own token socket,

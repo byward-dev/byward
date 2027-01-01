@@ -19,7 +19,8 @@
   `requestState` is audited as a failure); amended 2026-12-29 (#1252, #1261: §15, a call
   that is answered unavailable, or by byward in its upstream's place, is audited as a failure); amended
   2026-12-30 (#1299: §§3, 4, a key given twice or in another case); amended 2026-12-31 (#1366: §5, an
-  upstream's error with HTTP 400 or 404)
+  upstream's error with HTTP 400 or 404); amended 2027-01-01 (#1307: §§15, 23, what the audit
+  records of a request, and the name-length warnings' limit per upstream)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -851,6 +852,10 @@ decides something):
       each upstream left out already has §5's event. A call to one upstream keeps `assertion_id`.
     - _Amended 2026-12-13 (#907, finding F5):_ the method is taken from the body too, not only the name,
       so a 2025-11-25 client's requests, which carry no `Mcp-Method` header, are audited by method.
+    - _Amended 2027-01-01 (#1307):_ `BYWARD_AUDIT_MCP_METHODS` goes by that method too; before, it went by the header, so a
+      method list missed every 2025-11-25 client. A request refused before its body is read, or a `GET`, gets neither
+      method nor name, whatever its headers say. The lists the gateway asks for to prefix the links in a call's answer (§6)
+      are not the call's, which keeps its own `assertion_id`.
     - _Amended 2026-12-13 (#907, the structure review at acceptance; amends ADR-0021 §1, §3):_ ADR-0021
       says bodies are never parsed for logs and that the MCP audit reads no body. Gateway mode is a
       narrow exception: the gateway reads a request's JSON-RPC method and its tool, prompt or resource
@@ -1097,7 +1102,8 @@ summarised where it decides something.
         relayed: they would be one more place an upstream's text reaches the model's context, an
         injection surface, with no operator setting to trust them.
       - **The warning** is a log line and a `tool_name_long` audit record, once per upstream and tool
-        on each replica, after the permission check. `doctor` does not report long names: its
+        on each replica, after the permission check, for the first 1000 of each upstream and one more
+        (#1169; of each gateway resource before #1307). `doctor` does not report long names: its
         `/doctor/hidden-names` holds hidden names, and a long name stays listed.
     - _Why:_ the draft itself says "discovery gating is not access control", and a group that granted
       access would widen it whenever a tool joined the group.

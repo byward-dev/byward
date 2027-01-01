@@ -124,7 +124,7 @@ func (d *downstreamTokens) serve(w http.ResponseWriter, r *http.Request, id reso
 		return // the request ended while its grant was read: nothing was refused
 	}
 	if err != nil {
-		d.refuse(w, r, id, downstream.Failed, err)
+		d.refuse(w, r, id, d.outcomeOf(err), err)
 		return
 	}
 	tok, cached, err := d.cache.Token(ctx, downstream.User{Key: id.Subject, GrantID: id.GrantID, IdPToken: idpToken, IdPTokenExpiresAt: expires})
@@ -144,7 +144,8 @@ func (d *downstreamTokens) serve(w http.ResponseWriter, r *http.Request, id reso
 }
 
 // outcomeOf names an exchange error: consent by the exchange's own rule (consentRequired), Entra's
-// Conditional Access answer (ADR-0017 §5), an IdP that is unavailable, or anything else.
+// Conditional Access answer (ADR-0017 §5), an IdP that is unavailable, or anything else. byward's own
+// deadline, such as a gateway resource's for a list, is no refusal: the token did not come in time (#1307).
 func (d *downstreamTokens) outcomeOf(err error) string {
 	var ie *idp.Error
 	switch {
@@ -152,7 +153,7 @@ func (d *downstreamTokens) outcomeOf(err error) string {
 		return downstream.ConsentRequired
 	case errors.As(err, &ie) && ie.OAuth == entra.OAuthInteractionNeeded:
 		return downstream.InteractionRequired
-	case idp.ClassOf(err) == idp.Unavailable:
+	case idp.ClassOf(err) == idp.Unavailable, errors.Is(err, context.DeadlineExceeded):
 		return downstream.Unavailable
 	}
 	return downstream.Failed
@@ -236,8 +237,9 @@ func (d *downstreamTokens) forProcess(ctx context.Context, p stdio.Identity) tok
 		return tokensocket.DownstreamToken{Error: downstream.SignInExpired}
 	}
 	if err != nil {
-		d.record(ctx, nil, id, downstream.Failed, err)
-		return tokensocket.DownstreamToken{Error: downstream.Failed}
+		outcome := d.outcomeOf(err)
+		d.record(ctx, nil, id, outcome, err)
+		return tokensocket.DownstreamToken{Error: outcome}
 	}
 	if !expires.IsZero() && !d.now().Before(expires) {
 		d.o.Metrics.Downstream(d.metric(), downstream.SignInExpired)

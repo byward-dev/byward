@@ -119,7 +119,8 @@ type Event struct {
 	// eviction. A
 	// request's own resource is read from its context; "" for the flat settings' unnamed resource.
 	Resource string
-	// MCP request (mcp_request_handled): the Mcp-Method header, Mcp-Name as MCPName shows it, the jti
+	// MCP request (mcp_request_handled): the method and the name or URI, from the body at a gateway resource
+	// and a direct stdio upstream, else from the Mcp-Method and Mcp-Name headers, as MCPName shows them; the jti
 	// of the identity assertion sent with it, the status sent, how long it took in milliseconds,
 	// and why a response was cut off after its headers (logging.CutOff).
 	MCPMethod, MCPName, AssertionID string
@@ -258,7 +259,8 @@ func MCPName(method, header string) string {
 }
 
 // ShownMCPName is name, the name or URI of an MCP request of method, as the audit stream shows it:
-// MCPName's rules, for a name read from the body (a gateway resource's, ADR-0036 §15).
+// MCPName's rules, for a name read from the body (a gateway resource's, ADR-0036 §15, or a direct stdio
+// upstream's).
 func ShownMCPName(method, name string) string {
 	switch field, _ := mcpheader.MirroredName(method); field {
 	case "name":

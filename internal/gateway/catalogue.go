@@ -138,7 +138,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 		for _, t := range l.items {
 			prefixed := up + k.sep + t.name
 			if !k.shown(t.name, prefixed) {
-				if g.c.Hidden != nil && firstTime(g.hidden, k.Noun+"\x00"+up+"\x00"+t.name) {
+				if g.c.Hidden != nil && firstTime(g.hidden[up], k.Noun+"\x00"+t.name) {
 					g.c.Hidden(k, up, t.name)
 				}
 				continue
@@ -156,7 +156,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 				e.rule = rule
 			}
 			// After the permission: a name every caller is refused never warns, which reveals nothing (§23 as amended).
-			if k == Tools && len(prefixed) > maxGroupName && g.c.LongName != nil && firstTime(g.long, up+"\x00"+t.name) {
+			if k == Tools && len(prefixed) > maxGroupName && g.c.LongName != nil && firstTime(g.long[up], t.name) {
 				g.c.LongName(up, t.name)
 			}
 			cat.byName[prefixed] = e
@@ -484,15 +484,19 @@ func (c *listCache) failed(upstream string, k *Kind) []string {
 
 // maxWarnedNames bounds the names a replica warns about once each, hidden or too long: an upstream
 // that varies its names cannot grow the set, nor the warnings and audit records each new name
-// brings (#1169). Each gateway resource has its own; doctor's list (maxHiddenNames,
-// internal/server/hidden.go) is one per replica, so its count of the names it dropped is a floor.
+// brings (#1169). Each upstream of each gateway resource has its own, so none uses up another's
+// (#1307); doctor's list (maxHiddenNames, internal/server/hidden.go) is one per replica, so its count of the names it dropped is a floor.
 const maxWarnedNames = 1000
 
-// newWarnedNames is a set of names each warned about once, for ever: a logging.Limiter with burst 1,
-// as the broker's newAudWarnings (assertionaud.go). Past maxWarnedNames, new names share its
-// overflow entry, so one more is warned about, and then none.
-func newWarnedNames(now func() time.Time) *logging.Limiter {
-	return logging.NewLimiter(1, time.Duration(math.MaxInt64), maxWarnedNames, now)
+// newWarnedNames is, for each of c's upstreams by its name, a set of names each warned about once, for
+// ever: a logging.Limiter with burst 1, as the broker's newAudWarnings (assertionaud.go). Past
+// maxWarnedNames, new names share its overflow entry, so one more is warned about, and then none.
+func newWarnedNames(c Config) map[string]*logging.Limiter {
+	sets := map[string]*logging.Limiter{}
+	for _, u := range c.Upstreams {
+		sets[u.Name] = logging.NewLimiter(1, time.Duration(math.MaxInt64), maxWarnedNames, c.Now)
+	}
+	return sets
 }
 
 // firstTime reports whether name is warned about now: its first time in names, under the cap.

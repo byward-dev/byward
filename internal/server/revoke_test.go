@@ -3,7 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -285,9 +287,15 @@ func TestRevokeUserTakesAnOIDCSubjectAsItIs(t *testing.T) {
 	}
 }
 
+// redactedIdentifier is how the logs show a credential-shaped user key or client ID (#1307), worked out as
+// docs/reference/observability.md tells an operator to.
+func redactedIdentifier(id string) string {
+	return fmt.Sprintf("[REDACTED] sha256:%.4x", sha256.Sum256([]byte(id)))
+}
+
 // A token given to revoke-user as an oidc sub is within the sub rule, so it is taken as a user key
 // (#594): it revokes nobody, as no user signed in with it, and the audit record and every log line
-// name it only as [REDACTED]. A real user's grant beside it stays.
+// name it only as [REDACTED] and its fingerprint. A real user's grant beside it stays.
 func TestRevokeUserTakesATokenAsAnOIDCSubRevokesNobodyAndAuditsItRedacted(t *testing.T) {
 	const token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJMSzdDQU5BUlkifQ.LK7CANARY"
 	cfg := loadOIDC(t, "keycloak", "https://sso.example.com/realms/acme", "c")
@@ -305,7 +313,7 @@ func TestRevokeUserTakesATokenAsAnOIDCSubRevokesNobodyAndAuditsItRedacted(t *tes
 	if grantGone(t, cfg, "held") {
 		t.Fatal("another user's grant was revoked")
 	}
-	if strings.Contains(logs.String(), "LK7CANARY") || !strings.Contains(logs.String(), `"user_key":"[REDACTED]"`) {
+	if strings.Contains(logs.String(), "LK7CANARY") || !strings.Contains(logs.String(), `"user_key":"`+redactedIdentifier(token)+`"`) {
 		t.Fatalf("the log shows the token, or does not audit it redacted: %s", logs.String())
 	}
 }
@@ -313,7 +321,7 @@ func TestRevokeUserTakesATokenAsAnOIDCSubRevokesNobodyAndAuditsItRedacted(t *tes
 // revoke-user revokes a user key however it is written, under any subject claim, so every user
 // sign-in stored stays revocable (#594). Through the real logger, the audit record names a
 // credential-shaped key (logging.LooksSecret, which also matches a name such as "Ann Basic Lee", a sub
-// such as eyJohn.Smith, or an email that happens to read like a token) as [REDACTED], and no other
+// such as eyJohn.Smith, or an email that happens to read like a token) as [REDACTED] and its fingerprint, and no other
 // attribute carries a piece of it of 4 or more characters (other than one the issuer's host holds, such
 // as example); any other key is named in full.
 func TestRevokeUserRevokesAKeyUnderAnySubjectClaimAndAuditsACredentialShapedOneRedacted(t *testing.T) {
@@ -353,7 +361,7 @@ func TestRevokeUserRevokesAKeyUnderAnySubjectClaimAndAuditsACredentialShapedOneR
 			}
 			want := tc.key
 			if tc.redacted {
-				want = "[REDACTED]"
+				want = redactedIdentifier(tc.key)
 			}
 			if record == nil || record["user_key"] != want {
 				t.Fatalf("audit record %v; want user_key %q", record, want)

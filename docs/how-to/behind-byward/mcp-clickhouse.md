@@ -187,8 +187,9 @@ CLICKHOUSE_ROLE=ch_viewer
   [audit stream](../../reference/observability.md#audit-stream) does: by default it records each
   MCP request as `mcp_request_handled`, with the user (`user_key`), the client, the tool's name
   (`mcp_name`, from a client that sends `Mcp-Name`), the status and the time. Match it to
-  `query_log` by time. `BYWARD_AUDIT_MCP_METHODS=tools/call` records tool calls only; `none` turns it
-  off. byward was at `main` 795df9c7 for the run below, before this record existed.
+  `query_log` by time. Keep `BYWARD_AUDIT_MCP_METHODS` at its default, `all`: with
+  `tools/call`, a call from a client that doesn't send `Mcp-Method` gets no record. `none` turns it off. byward was
+  at `main` 795df9c7 for the run below, before this record existed.
 
 ## How this was verified
 
