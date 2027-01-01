@@ -751,7 +751,8 @@ decides something):
         shutdown did: from then on changes are told to the replica's own streams only,
         and how many were not written is logged. So a store that doesn't answer isn't waited for once for
         each of them. An upstream's recovery (§5) is told and written at once, also during shutdown, once
-        for each caller whose list had failed: it needs a client's failed list first, so an upstream
+        for each caller whose list had failed, and the replica tells all of their streams before its first
+        write (#1430). A recovery needs a client's failed list first, so an upstream
         cannot bring one about by sending. Its writes at shutdown end with the first that fails too
         (#1420): otherwise a store that doesn't answer would be waited for once for each of those callers.
         A store that is slow but takes each write is still waited for, once for each change.

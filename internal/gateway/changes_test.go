@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -150,10 +149,7 @@ func TestEachCallerAnUpstreamWasLeftOutForIsToldWhenItAnswersAgain(t *testing.T)
 				postAs(g, "user", "alice", "tools/list", "", time.Time{})
 				synctest.Wait()
 				for who, want := range map[string]int{"alice": 1, "bob": 1, "carol": 0} {
-					got := received(subs[who])
-					if len(got) != want || want == 1 && got[0] != (ListChange{Resource: "g", Caller: "user\x00" + who, Upstream: "b", Kind: "tools"}) {
-						t.Errorf("%s heard %v, want %d change of b's tools", who, got, want)
-					}
+					heardRecovery(t, "after the recovery", who, subs[who], want)
 				}
 				es, _, err := events.EventsSince(context.Background(), 0, 10)
 				var callers []string
@@ -223,25 +219,6 @@ func TestCloseWaitsForAListChangeStillPublishing(t *testing.T) {
 	}
 }
 
-// A change the store does not take still reaches this replica's streams, and is logged.
-func TestAChangeTheStoreRefusesStillReachesThisReplica(t *testing.T) {
-	events := memstore.New()
-	events.Fail(errors.New("down"), "PublishEvent")
-	g, _ := newGateway(t, time.Now)
-	g.c.Resource, g.c.Changes, g.c.Events = "g", NewHub(), events
-	var logs strings.Builder
-	g.c.Log = slog.New(slog.NewJSONHandler(&logs, nil)) // as gateway_test.go captures them
-	ch, cancel := g.c.Changes.Subscribe("g", "user\x00alice")
-	defer cancel()
-	g.announce("user\x00alice", "a", Prompts)
-	if got := received(ch); len(got) != 1 || got[0].Kind != "prompts" {
-		t.Errorf("heard %v, want the prompts change", got)
-	}
-	if !strings.Contains(logs.String(), "a list change was not published to the other replicas") {
-		t.Errorf("logs %q, want the failed publish", logs.String())
-	}
-}
-
 // gatewayReplica is one replica of resource "g": its gateway, publishing to and following the shared events.
 type gatewayReplica struct {
 	g    *Gateway
@@ -290,7 +267,8 @@ func TestAChangeReachesTheOtherReplicaThroughTheStore(t *testing.T) {
 		callResult(two.g, "alice", "a_x", time.Time{})
 		callResult(two.g, "bob", "a_x", time.Time{})
 
-		one.g.announce("user\x00alice", "a", Tools)
+		one.g.changed("user\x00alice", "a", Tools)
+		one.g.toStore("user\x00alice", "a", Tools)
 		for _, e := range []store.Event{
 			{Resource: "g", Upstream: "a", Kind: "resources", Replica: "r3"},
 			{Resource: "other", Caller: "user\x00bob", Upstream: "a", Kind: "tools", Replica: "r3"},

@@ -38,19 +38,12 @@ func (g *Gateway) toStreams(caller, upstream string, k *Kind) {
 	}
 }
 
-// announce is changed, then the change published to the store, so every other replica applies it too.
-// A change the store does not take reaches this replica's sessions only; the others' lists are fetched
-// anew within CacheFor regardless.
-func (g *Gateway) announce(caller, upstream string, k *Kind) {
-	g.lists.expire(caller, upstream, k)
-	g.tell(caller, upstream, k)
-}
-
-// tell is announce for a caller whose list on this replica is new already: its streams here, and every
-// other replica, are told. Once Close began, the first write begun since that fails is the last one (giveUp): Close
-// waits for what tells changes one after another, which would otherwise hold it up for publishTimeout each.
-func (g *Gateway) tell(caller, upstream string, k *Kind) {
-	g.toStreams(caller, upstream, k)
+// toStore has a change this replica's streams were told of (toStreams) written to the store, so every other
+// replica applies it too. A change the store does not take reaches this replica's sessions only; the others'
+// lists are fetched anew within CacheFor regardless. Once Close began, the first write begun since that fails
+// is the last one (giveUp): Close waits for what writes changes one after another, which would otherwise hold
+// it up for publishTimeout each.
+func (g *Gateway) toStore(caller, upstream string, k *Kind) {
 	c := g.combined
 	c.mu.Lock()
 	closing, dropped := c.closing.Err() != nil, c.dropIfGivenUp(upstream)

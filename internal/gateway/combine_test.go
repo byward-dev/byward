@@ -246,9 +246,14 @@ func TestAListChangeHeardWhileClosingIsToldAtOnce(t *testing.T) {
 	others, cancelOthers := g.c.Changes.Subscribe("g", "user\x00bob")
 	defer cancelOthers()
 	g.stopCombining()
+	var atWrite []ListChange
+	events.AfterCall("PublishEvent", func(context.Context) { atWrite = received(streams) })
 	g.states["a"].heard("user\x00alice", Tools)
-	if got := received(streams); len(got) != 1 {
-		t.Errorf("the caller's stream heard %v when heard returned, want the tools change", got)
+	if len(atWrite) != 1 {
+		t.Errorf("the caller's stream had heard %v when the store was written, want the tools change", atWrite)
+	}
+	if got := received(streams); len(got) != 0 {
+		t.Errorf("the caller's stream heard %v after the write, want nothing more", got)
 	}
 	if got := received(others); len(got) != 0 {
 		t.Errorf("another caller's stream heard %v, want nothing", got)
@@ -591,7 +596,7 @@ func TestCloseGivesUpTheListChangesASilentStoreDoesNotTake(t *testing.T) {
 
 // An upstream's recovery is told to each caller whose list of it had failed. While the store is silent, Close
 // waits for the write under way and for one more, not for one per caller, as for the changes an upstream sends:
-// every caller's streams here are told, and how many were not written is logged (#1420).
+// how many were not written is logged (#1420). Every caller's streams here are told before the first write ends (#1430).
 func TestCloseGivesUpTheRecoveriesASilentStoreDoesNotTake(t *testing.T) {
 	for name, seen := range map[string]func(g *Gateway){
 		"seen by a retry":               func(*Gateway) { time.Sleep(time.Second) },
@@ -612,12 +617,8 @@ func TestCloseGivesUpTheRecoveriesASilentStoreDoesNotTake(t *testing.T) {
 				b.failNext(0)
 				seen(g)
 				synctest.Wait() // the first caller's write is under way
-				heard := map[string]int{}
 				for who, ch := range subs {
-					heard[who] = len(received(ch))
-				}
-				if n := heard["alice"] + heard["bob"] + heard["carol"] + heard["dave"]; n != 1 {
-					t.Errorf("%d changes heard during the first write, want the one it writes", n)
+					heardRecovery(t, "during the first write", who, ch, 1)
 				}
 				end()
 				began := time.Now()
@@ -628,9 +629,7 @@ func TestCloseGivesUpTheRecoveriesASilentStoreDoesNotTake(t *testing.T) {
 					t.Errorf("Close took %v over %d writes, want %v over 2", took, len(events.tried), 2*publishTimeout)
 				}
 				for who, ch := range subs {
-					if n := heard[who] + len(received(ch)); n != 1 {
-						t.Errorf("%s's stream heard %d changes, want b's recovery once", who, n)
-					}
+					heardRecovery(t, "from then until Close returned", who, ch, 0)
 				}
 				checkUnpublished(t, logs, 2, "b 2")
 			})
@@ -722,15 +721,40 @@ func TestARecoveryWriteThatFailsLeavesNoOtherCallerOut(t *testing.T) {
 				t.Fatal(err)
 			}
 			for who, ch := range subs {
-				if got := received(ch); len(got) != 1 {
-					t.Errorf("%s's stream heard %v, want b's recovery once", who, got)
-				}
+				heardRecovery(t, "by the end", who, ch, 1)
 			}
 			if len(events.tried) != c.tried {
 				t.Errorf("%d writes, want %d", len(events.tried), c.tried)
 			}
 			checkUnpublished(t, logs, c.lines, c.more...)
 		})
+	}
+}
+
+// A recovery has every failed list fetched anew from before the first write on: a call made during that write
+// reaches the upstream, whichever caller's the write is.
+func TestARecoveryExpiresEveryFailedListBeforeItsFirstWrite(t *testing.T) {
+	events := memstore.New()
+	g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
+	g.c.Resource, g.c.Events = "g", events
+	callers := []string{"alice", "bob"}
+	for _, who := range callers {
+		g.lists.put(listKey{"user\x00" + who, "b", Tools}, &upstreamList{at: g.c.Now()}) // failed
+	}
+	writes := 0
+	events.AfterCall("PublishEvent", func(context.Context) {
+		if writes++; writes > 1 {
+			return
+		}
+		for _, who := range callers {
+			if res := callResult(g, who, "b_y", time.Time{}); callText(res) != "b:y:" {
+				t.Errorf("%s's call during the first write: %v, want b's answer", who, res)
+			}
+		}
+	})
+	g.recovered("", "b", Tools)
+	if writes != len(callers) {
+		t.Errorf("%d writes, want one for each caller", writes)
 	}
 }
 
@@ -741,11 +765,11 @@ func TestASecondFailedWriteWhileClosingKeepsTheCount(t *testing.T) {
 		g, events, logs := scriptedGateway(t, answerTo{time.Second, false}, answerTo{2 * time.Second, false})
 		g.stopCombining()
 		first, second := make(chan struct{}), make(chan struct{})
-		go func() { defer close(first); g.tell("user\x00alice", "b", Tools) }()
+		go func() { defer close(first); g.toStore("user\x00alice", "b", Tools) }()
 		synctest.Wait()
-		go func() { defer close(second); g.tell("user\x00alice", "b", Prompts) }()
+		go func() { defer close(second); g.toStore("user\x00alice", "b", Prompts) }()
 		<-first
-		g.tell("user\x00bob", "b", Tools)
+		g.toStore("user\x00bob", "b", Tools)
 		<-second
 		if err := g.Close(context.Background()); err != nil {
 			t.Fatal(err)
@@ -757,14 +781,14 @@ func TestASecondFailedWriteWhileClosingKeepsTheCount(t *testing.T) {
 	})
 }
 
-// A store that answers takes every change told while closing, not only the first.
-func TestAStoreThatAnswersTakesEveryChangeToldWhileClosing(t *testing.T) {
+// A store that answers takes every change written while closing, not only the first.
+func TestAStoreThatAnswersTakesEveryChangeWrittenWhileClosing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, events, logs := scriptedGateway(t, answerTo{0, true})
 		g.stopCombining()
 		callers := []string{"alice", "bob", "carol"}
 		for _, who := range callers {
-			g.tell("user\x00"+who, "b", Tools)
+			g.toStore("user\x00"+who, "b", Tools)
 		}
 		if !slices.Equal(events.taken, callers) {
 			t.Errorf("the store took %q, want %q", events.taken, callers)
