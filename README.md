@@ -61,8 +61,8 @@ Signed in through byward against a real Entra tenant and called a tool:
 | Copilot CLI 1.0.129 | CIMD | 2026-12-24, v0.9.0-rc.1 |
 | Cursor 3.32.10 | DCR | 2026-12-24, v0.9.0-rc.1 |
 
-Only Claude Code has been run with gateway mode. Claude.ai and VS Code were last run on v0.9.0-rc.1,
-without it.
+Only Claude Code has been run with gateway mode. The other clients were last run without it, Claude.ai and
+VS Code on v0.9.0-rc.1.
 
 How to connect each one: [connect a client](docs/how-to/connect-a-client.md).
 

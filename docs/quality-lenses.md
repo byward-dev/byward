@@ -249,11 +249,11 @@ specification.
 | Cell | Profile | Status |
 |---|---|---|
 | Claude Code × static | `ClaudeCode` | simulated (the alternative to CIMD, with `--client-id`) |
-| Claude Code × CIMD | `ClaudeCodeCIMD` | simulated. Real run 2026-11-06: Claude Code's default sign-in, without `--client-id` |
-| Claude.ai/Desktop × CIMD | `ClaudeAI` | simulated |
-| VS Code × CIMD | `VSCode` | simulated |
-| ChatGPT × CIMD | `ChatGPT` | simulated (`private_key_jwt` with a test key at its document's `jwks_uri`) |
-| Cursor × DCR | `Cursor` | simulated (registers its reconstructed request; `cursor://` dropped, https and loopback callbacks sign in). Real run 2026-11-06: Cursor 3.29.9 signs in with the https cursor.com callback; 2.6.22 cannot register |
+| Claude Code × CIMD | `ClaudeCodeCIMD` | simulated. Real runs 2026-11-06 (Claude Code's default sign-in, without `--client-id`), 2026-11-28, 2026-12-24, and 2027-01-01 with gateway mode |
+| Claude.ai/Desktop × CIMD | `ClaudeAI` | simulated. Real run 2026-12-24: Claude.ai on the web |
+| VS Code × CIMD | `VSCode` | simulated. Real runs 2026-11-28, and 2026-12-24: signed in and listed the tools, no tool call seen |
+| ChatGPT × CIMD | `ChatGPT` | simulated (`private_key_jwt` with a test key at its document's `jwks_uri`). Real run 2026-12-24 |
+| Cursor × DCR | `Cursor` | simulated (registers its reconstructed request; `cursor://` dropped, https and loopback callbacks sign in). Real run 2026-11-06: Cursor 3.29.9 signs in with the https cursor.com callback; 2.6.22 cannot register. Real run 2026-12-24: 3.32.10 |
 
 ## Feature × lens map
 
