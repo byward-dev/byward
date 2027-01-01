@@ -38,7 +38,7 @@ func TestTheWiredOAuthStoreCallsEndAtTheBound(t *testing.T) {
 		}{
 			{"the broker's own call", func(ctx context.Context) error { _, err := got.Store.Grant(ctx, "g1"); return err }},
 			{"a DCR client's lookup", func(ctx context.Context) error {
-				_, err := got.Clients.Client(ctx, registration.DCRIDPrefix+"c1")
+				_, err := got.Clients.Client(ctx, registration.DCRIDPrefix+"c3RvcmVkLWNsaWVudC0wMQ")
 				return err
 			}},
 			{"a DCR registration", func(ctx context.Context) error {

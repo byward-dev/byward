@@ -64,7 +64,8 @@ The Okta custom authorization server does not, in either metadata document.
    - `token_type` must be `Bearer`, case-insensitive;
    - `issued_token_type`, when present, must be an access token;
    - **`expires_in` must be above 0.** This deviates from RFC 8693's RECOMMENDED: a token of unknown lifetime is refused, never cached. All three IdPs send it.
-   - byward never inspects the token.
+   - byward never inspects the token. _Amended (#1321):_ an answer that is the very token byward sent is refused,
+     so the user's own IdP token never reaches the upstream (invariant 1). Entra's On-Behalf-Of too.
 4. **Settings: the `BYWARD_OBO_*` family, one group "Downstream tokens".**
    - **`BYWARD_OBO_AUDIENCE` (new):** turns the exchange on for an `oidc` IdP. It names the downstream API as the IdP does: a Keycloak client ID, an Okta authorization server audience, or an Auth0 API identifier. It is refused with Entra.
    - **`BYWARD_OBO_SCOPES` (existing):** with `oidc` it holds plain scope names, and OIDC sign-in scopes are refused. Keycloak requires it, since the audience is only available through a client scope.

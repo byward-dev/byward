@@ -306,6 +306,7 @@ func TestTokenExchangeRefusesAnAnswerWithoutAUsableToken(t *testing.T) {
 		{"an ID token issued", `{"access_token":"t","token_type":"Bearer","issued_token_type":"urn:ietf:params:oauth:token-type:id_token","expires_in":300}`, false},
 		{"no expires_in", `{"access_token":"t","token_type":"Bearer"}`, false},
 		{"expires_in 0", `{"access_token":"t","token_type":"Bearer","expires_in":0}`, false},
+		{"the IdP token byward sent (#1321)", `{"access_token":"idp-token","token_type":"Bearer","expires_in":300}`, false},
 		{"a negative expires_in", `{"access_token":"t","token_type":"Bearer","expires_in":-5}`, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -321,6 +322,9 @@ func TestTokenExchangeRefusesAnAnswerWithoutAUsableToken(t *testing.T) {
 			}
 			if idp.ClassOf(err) != idp.Fatal || err == nil || tok != (downstream.Token{}) {
 				t.Fatalf("token %+v, %v; want a Fatal refusal and no token", tok, err)
+			}
+			if ie := (*idp.Error)(nil); strings.Contains(c.body, "idp-token") && (!errors.As(err, &ie) || !strings.Contains(ie.OperatorHint, "instead of one for downstream-api")) {
+				t.Fatalf("%v; want a hint that names the audience", err)
 			}
 		})
 	}

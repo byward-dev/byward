@@ -12,19 +12,24 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/rerun"
 )
 
+// failAnExport exports one span as the environment says and logs the failure on stdout, in a child process.
+func failAnExport(t *testing.T) {
+	t.Helper()
+	enabled, shutdown, err := Setup(context.Background(), os.Getenv, "test", slog.New(slog.NewTextHandler(os.Stdout, nil)))
+	if err != nil || !enabled {
+		t.Fatalf("Setup: enabled=%v err=%v", enabled, err)
+	}
+	_, span := otel.Tracer(instrumentation).Start(context.Background(), "span")
+	span.End()
+	_ = shutdown(context.Background()) // the export fails, and its error goes to the handler
+}
+
 // Trace export reads the environment proxy (once per process, so the check runs in a child
 // process), over either OTLP protocol: through a setting Go misread, the failed export is logged
 // with the cause alone, and nothing on stderr or in the log quotes the address Go dialled.
 func TestAFailedTraceExportNeverQuotesAMisreadEnvironmentProxy(t *testing.T) {
 	if rerun.Child() {
-		log := slog.New(slog.NewTextHandler(os.Stdout, nil))
-		enabled, shutdown, err := Setup(context.Background(), os.Getenv, "test", log)
-		if err != nil || !enabled {
-			t.Fatalf("Setup: enabled=%v err=%v", enabled, err)
-		}
-		_, span := otel.Tracer(instrumentation).Start(context.Background(), "span")
-		span.End()
-		_ = shutdown(context.Background()) // the export fails, and its error goes to the handler
+		failAnExport(t)
 		return
 	}
 	for _, tc := range []struct{ name, protocol, endpoint string }{

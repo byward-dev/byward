@@ -61,6 +61,9 @@ func (p *Provider) OnBehalfOf(ctx context.Context, tid, idpToken string, scopes 
 	if tr.AccessToken == "" || tr.ExpiresIn <= 0 || !strings.EqualFold(tr.TokenType, "Bearer") {
 		return downstream.Token{}, &idp.Error{Class: idp.Fatal, Err: errors.New("entra: On-Behalf-Of returned no usable bearer token")}
 	}
+	if tr.AccessToken == idpToken { // as oidc.TokenExchange refuses it (internal/idp/oidc/exchange.go)
+		return downstream.Token{}, &idp.Error{Class: idp.Fatal, Err: errors.New("entra: On-Behalf-Of returned the IdP token byward sent")}
+	}
 	return downstream.Token{AccessToken: tr.AccessToken, ExpiresAt: tr.Tokens(p.cfg.Now()).Expiry}, nil
 }
 

@@ -193,7 +193,7 @@ func (r *DCRRegistry) supported(scope string) string {
 // ErrStoreUnavailable and keeps the store's error, so errors.Is reaches an ended request's
 // context.Canceled (#693).
 func (r *DCRRegistry) Client(ctx context.Context, id string) (Client, error) {
-	if !strings.HasPrefix(id, DCRIDPrefix) {
+	if !issuedClientID(id) {
 		return nil, ErrUnknownClient
 	}
 	rec, err := r.cfg.Store.Client(ctx, id)
@@ -233,9 +233,22 @@ func (c *dcrClient) RecordUse(ctx context.Context, now time.Time) error {
 	return c.clients.UseClient(ctx, c.id, now, now.Add(DCRLifetime), DCRRenewal)
 }
 
+// issuedClientID reports whether id has the form newClientID gives, and gave in every release;
+// token.HashRefreshToken checks a refresh token the same way. Any other was never registered, and one that is not
+// UTF-8 or holds a NUL makes PostgreSQL refuse the query, which reads as a store failure (#1321).
+func issuedClientID(id string) bool {
+	b, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(id, DCRIDPrefix))
+	return len(b) == 16 && id == clientID(b) // encoded again, since decoding skips line breaks
+}
+
+// clientID is the client ID made of random.
+func clientID(random []byte) string {
+	return DCRIDPrefix + base64.RawURLEncoding.EncodeToString(random)
+}
+
 // newClientID is DCRIDPrefix and 128 random bits.
 func newClientID() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
-	return DCRIDPrefix + base64.RawURLEncoding.EncodeToString(b)
+	return clientID(b)
 }

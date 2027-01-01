@@ -163,11 +163,12 @@ func TestOnBehalfOfRefusesAnAnswerWithoutABearerToken(t *testing.T) {
 		"no access token":   `{"token_type":"Bearer","expires_in":3600}`,
 		"no lifetime":       `{"access_token":"t","token_type":"Bearer","expires_in":0}`,
 		"not a bearer type": `{"access_token":"t","token_type":"pop","expires_in":3600}`,
+		"the token sent":    `{"access_token":"THE-IDP-TOKEN","token_type":"Bearer","expires_in":3600}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, Config{})
 			tid, idpToken := signedInIdPToken(t, e)
-			e.answerGrant(grantJWTBearer, body)
+			e.answerGrant(grantJWTBearer, strings.ReplaceAll(body, "THE-IDP-TOKEN", idpToken))
 			if tok, err := e.p.OnBehalfOf(context.Background(), tid, idpToken, graphUserRead); err == nil || idp.ClassOf(err) != idp.Fatal || tok.AccessToken != "" {
 				t.Fatalf("token set %v, err %v; want a fatal error and no token", tok.AccessToken != "", err)
 			}

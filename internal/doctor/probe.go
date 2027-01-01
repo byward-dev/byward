@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/byward-dev/byward/internal/host"
 	"github.com/byward-dev/byward/internal/logging"
 )
 
@@ -301,6 +302,13 @@ func (p *prober) noRootMetadata(target string) Result {
 	return res
 }
 
+// sameOrigin reports whether the URLs a and b have one scheme, host and port, as host.Origin compares them.
+func sameOrigin(a, b string) bool {
+	u, errA := url.Parse(a)
+	v, errB := url.Parse(b)
+	return errA == nil && errB == nil && host.Origin(u.Scheme, u.Host) == host.Origin(v.Scheme, v.Host)
+}
+
 // assertionKeys follows OIDC discovery as a verifier that has nothing else does (MCP Toolbox's
 // generic auth, OpenSearch's openid domain): the discovery document must name byward's issuer and a
 // jwks_uri that serves the key signing the identity assertion (ADR-0016 amendment, #207).
@@ -322,8 +330,11 @@ func (p *prober) assertionKeys(target string) Result {
 	if err := json.Unmarshal(r.body, &doc); err != nil || doc.Issuer != p.t.Issuer || doc.JWKSURI == "" {
 		return check.Result(Fail, target+" does not name the issuer "+p.t.Issuer+" and a jwks_uri, so a verifier that uses discovery cannot find the assertion keys", "make whatever is in front of the proxy pass this path through unchanged; the proxy's own document has both")
 	}
+	shown := logging.URL(doc.JWKSURI)         // what answered may not be the proxy, so the jwks_uri it names is shown as logs may
+	if !sameOrigin(doc.JWKSURI, p.t.Issuer) { // so it is not fetched from another address either (#1321)
+		return check.Result(Fail, target+" names the jwks_uri "+shown+", which is not on "+p.t.Issuer+": something other than the proxy answers there", "make whatever is in front of the proxy pass this path through unchanged; the proxy's own document names its keys on its own address")
+	}
 	k := p.do(http.MethodGet, doc.JWKSURI, nil, nil)
-	shown := logging.URL(doc.JWKSURI) // what answered may not be the proxy, so the jwks_uri it names is shown as logs may
 	switch {
 	case k.err != nil && k.status == 0:
 		return p.unreachable(check, doc.JWKSURI, k.err)
