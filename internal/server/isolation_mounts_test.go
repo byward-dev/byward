@@ -81,7 +81,7 @@ func TestASecondMountOfATrustedFileIsRefusedForAReadWritePathOnly(t *testing.T) 
 }
 
 // A directory an own path leaves again with .. could be replaced with a link under its second name too.
-func TestASecondMountOfADirectoryAnOwnPathStepsOutOfIsRefusedForAReadWritePath(t *testing.T) {
+func TestASecondMountShowingTheEntryAnOwnPathStepsOutOfIsRefusedForAReadWritePath(t *testing.T) {
 	d, cfg, h := mountedKeys(t, "on", "/vol/work work", "/vol/work data")
 	cfg.StoreDir = d + "/work/step/../../state"
 	if err := planned(cfg, h, filepath.Join(d, "data"), false); err != nil {
@@ -163,28 +163,74 @@ func TestACommandBesideASecondMountOfAnOwnPathIsRefused(t *testing.T) {
 	}
 }
 
-// Code that a :rw path holds through another mount can be rewritten there (#1198), whatever the
-// upstream's own mode: an unisolated one runs it too.
+// Code that a :rw path holds through another mount can be rewritten there (#1198), whatever the mode of
+// the upstream that runs it.
 func TestCodeThatAReadWritePathHoldsThroughAnotherMountIsRefused(t *testing.T) {
-	for _, c := range []struct{ name, mount, file string }{
-		{"its directory", "/vol/work/app app", "app/server.js"},
-		{"the file alone", "/vol/work/server.js app/server.js", "app/server.js"},
+	for _, c := range []struct {
+		name   string
+		mounts []string
+		held   bool
+	}{
+		{"its directory", []string{"/vol/work data", "/vol/work/app app"}, true},
+		{"the file alone", []string{"/vol/work data", "/vol/work/server.js app/server.js"}, true},
+		{"only something beside it", []string{"/vol/work/logs data", "/vol/work app"}, false},
+		{"its directory, under a mount of its own", []string{"/vol/work data", "/vol/work/app x", "/vol/other app"}, false},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			d, cfg, h := mountedKeys(t, "auto", "/vol/work data", c.mount)
-			if err := os.Mkdir(filepath.Join(d, "app"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			u := &cfg.Resources[0].Upstream
-			u.Command = []string{"/bin/sh", fileIn(t, filepath.Join(d, "app"), "server.js")}
-			if err := planned(cfg, h, filepath.Join(d, "data"), false); err != nil && strings.Contains(err.Error(), "could rewrite") {
-				t.Errorf("read-only: %v, want the code allowed", err)
-			}
-			want := "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js), which is inside " + d + "/data through another mount, which BYWARD_STDIO_ISOLATION_PATHS lists read-write"
-			if err := planned(cfg, h, filepath.Join(d, "data"), true); err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf(":rw: %v, want a refusal containing %q", err, want)
-			}
-		})
+		for _, mode := range []string{"auto", "off"} {
+			t.Run(c.name+", "+mode, func(t *testing.T) {
+				d, cfg, h := mountedKeys(t, mode, c.mounts...)
+				if err := os.Mkdir(filepath.Join(d, "app"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				runs := &cfg.Resources[0].Upstream
+				runs.Command = []string{"/bin/sh", fileIn(t, filepath.Join(d, "app"), "server.js")}
+				for _, write := range []bool{false, true} {
+					lists := config.Resource{Upstream: config.Upstream{Command: []string{"/bin/sh"}, StdioIsolation: "on",
+						StdioIsolationPaths: []config.IsolationPath{{Path: filepath.Join(d, "data"), Write: write}}}}
+					cfg.Resources = []config.Resource{{Upstream: *runs}, lists}
+					_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
+					want := "is named as a script (.js), which is inside " + d + "/data through another mount, which "
+					if refused := write && c.held; refused != (err != nil) || refused && !strings.Contains(err.Error(), want) {
+						t.Errorf(":rw %v: %v, want refused %v, with %q", write, err, refused, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A link to the code that a :rw path holds through another mount could be pointed elsewhere.
+func TestCodeReachedThroughALinkInAnotherMountOfAReadWritePathIsRefused(t *testing.T) {
+	d, cfg, h := mountedKeys(t, "auto", "/vol/work data", "/vol/work/app app")
+	if err := os.Mkdir(filepath.Join(d, "app"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Resources[0].Upstream.Command = []string{"/bin/sh", link(t, fileIn(t, t.TempDir(), "server.js"), filepath.Join(d, "app", "server.js"))}
+	if err := planned(cfg, h, filepath.Join(d, "data"), true); err == nil || !strings.Contains(err.Error(), d+"/data through another mount") {
+		t.Errorf("%v, want a refusal naming the other mount", err)
+	}
+}
+
+// A volume mounted inside a directory that a :rw path also shows is not in that path, and its mount
+// point cannot be replaced there.
+func TestAVolumeMountedInsideADirectoryAReadWritePathAlsoShowsIsPlanned(t *testing.T) {
+	for _, c := range []struct{ at, parent string }{{"app/own", "3"}, {"data/app/own", "2"}} { // the directory's two names
+		d, cfg, h := mountedKeys(t, "on")
+		in := inTable(d)
+		h.mounts = mountTable(rootMount, "2 1 8:2 /vol/work "+in+"/data rw - ext4 /dev/sdb1 rw", "3 1 8:2 /vol/work/app "+in+"/app rw - ext4 /dev/sdb1 rw",
+			"4 "+c.parent+" 8:3 / "+in+"/"+c.at+" rw - ext4 /dev/sdc1 rw")
+		own := filepath.Join(d, "app", "own")
+		if err := os.MkdirAll(own, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		u := &cfg.Resources[0].Upstream
+		u.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Join(d, "data"), Write: true}, {Path: own}}
+		if c.at == "app/own" { // elsewhere the file itself is in the :rw path
+			u.Command = []string{"/bin/sh", fileIn(t, own, "m.js")}
+		}
+		if _, _, err := planIsolation(cfg, u, h); err != nil {
+			t.Errorf("mounted at %s: %v, want it planned", c.at, err)
+		}
 	}
 }
 
@@ -224,7 +270,7 @@ func TestASecondMountOfTMPDIRUnderADefaultPathSaysToRemoveTheMount(t *testing.T)
 
 // Only a second mount of the directory the entry is in shows the entry: not one of the directory
 // stepped out of, nor one of something beside it.
-func TestAMountThatDoesNotShowTheEntryAnOwnPathStepsOutOfIsPlanned(t *testing.T) {
+func TestAMountNotShowingTheEntryAnOwnPathStepsOutOfDoesNotRefuseAReadWritePath(t *testing.T) {
 	for _, mount := range []string{"/vol/work/step data/x", "/vol/work/other data"} {
 		d, cfg, h := mountedKeys(t, "on", "/vol/work work", mount)
 		cfg.StoreDir = d + "/work/step/../../state"

@@ -78,3 +78,15 @@ func TestTheRunningHostsMountTableIsTheSystems(t *testing.T) {
 		t.Errorf("mount table %+v (%v), want the system's, %+v", got, err, want)
 	}
 }
+
+// A second mount at a default path itself is the same directory on disk, and still the mount to remove
+// (#1381). /proc/self/root stands for it, as above.
+func TestASecondMountAtADefaultPathIsTheOneToRemove(t *testing.T) {
+	d, cfg, h := mountedKeys(t, "on")
+	second := "/proc/self/root" + d + "/keys"
+	h.mounts = mountTable(rootMount, "2 1 8:2 /vol/keys "+inTable(d)+"/keys rw - ext4 /dev/sdb1 rw", "3 1 8:2 /vol/keys "+inTable(second)+" rw - ext4 /dev/sdb1 rw")
+	h.resolve = resolvingTo(map[string]string{"/opt": second, "/proc": filepath.Join(d, "data")}) // /proc holds second here
+	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.HasSuffix(err.Error(), "remove the mount at "+second) {
+		t.Errorf("%v, want a refusal that says to remove the mount at the default path", err)
+	}
+}

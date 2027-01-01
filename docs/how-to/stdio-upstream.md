@@ -353,7 +353,8 @@ a symbolic link, and the next process would be allowed whatever it points to. Th
 allows reading everything inside it, so drop the inner entry; to keep the inner directory read-only,
 list it beside the writable one instead, for example `/srv/models,/srv/data:rw`. An extra path reached
 through a link inside a `:rw` path is refused too: a process could point the link elsewhere. An entry counts
-as inside when the `:rw` path holds it through another mount too. Each extra path,
+as inside when the `:rw` path holds it through another mount too, unless it is a mount point itself, which no
+process can replace. Each extra path,
 and each directory `auto` adds for the command, is opened without following symbolic links: a
 process start whose path has become a link fails, naming the path. Startup does not compare the
 paths of different upstreams, so don't list one upstream's path, or a directory its command names,

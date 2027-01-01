@@ -32,8 +32,8 @@ type SecondName struct {
 	Part  bool   // it is a mount of something inside the directory, not of all of it
 }
 
-// ParseMounts parses the text of a mountinfo file, for a process whose / is on the mount with the ID root.
-func ParseMounts(text string, root uint64) (Mounts, error) {
+// ParseMounts parses the text of a mountinfo file, for a process whose / is on the mount rootID.
+func ParseMounts(text string, rootID uint64) (Mounts, error) {
 	var m Mounts
 	for i, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
 		c, ok := parseMount(line)
@@ -41,7 +41,7 @@ func ParseMounts(text string, root uint64) (Mounts, error) {
 			return Mounts{}, fmt.Errorf("line %d of the mount table is not understood", i+1)
 		}
 		m.all = append(m.all, c)
-		if c.id == root {
+		if c.id == rootID {
 			m.root = c
 		}
 	}
@@ -133,6 +133,10 @@ func (m Mounts) SecondNames(p string) []SecondName {
 	}
 	return out
 }
+
+// IsMountPoint reports whether the resolved path p is where a mount is: the kernel lets no process
+// rename or remove it.
+func (m Mounts) IsMountPoint(p string) bool { return m.at(p).point == p }
 
 // below is p relative to dir, which holds it.
 func below(dir, p string) string {

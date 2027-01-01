@@ -261,7 +261,7 @@ in the issue's Evidence section.
      rules above then apply to each of those names. This covers own files mounted again below an
      allowed path, and an allowed path that mounts a directory above them which byward sees only
      through a narrower mount. The rules on code inside a `:rw` path (#1198) and on an extra path nested in
-     one (#1165) use the same names. A table that can't be read or understood is a warning, not a refusal: the
+     one (#1165) use the same lookup; a mount point can't be replaced, so it is not nested through one. A table that can't be read or understood is a warning, not a refusal: the
      comparison by name and identity still holds. Not recognised: a mount made after startup, a hard link, as no table lists a file's
      names, and one directory seen as two file systems (an overlay's layers, some network shares).
    - **An extra path that overlaps one of them is refused in every mode**, naming the setting and

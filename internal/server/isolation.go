@@ -178,13 +178,18 @@ func withSecondNames(own []ownPath, m isolation.Mounts) {
 }
 
 // entryNames are the second names of p as an entry, which a process could replace: those of the
-// directory it is in, with its name. A mount on p is pinned to what it shows, so its own do not count.
+// directory it is in, with its name. A mount point cannot be replaced, whichever of its names has the mount.
 func entryNames(m isolation.Mounts, p string) []isolation.SecondName {
+	if m.IsMountPoint(p) {
+		return nil
+	}
 	var out []isolation.SecondName
 	for _, n := range m.SecondNames(filepath.Dir(p)) {
 		if !n.Part {
 			n.Path = filepath.Join(n.Path, filepath.Base(p))
-			out = append(out, n)
+			if !m.IsMountPoint(n.Path) {
+				out = append(out, n)
+			}
 		}
 	}
 	return out
@@ -195,9 +200,10 @@ func insideSecond(dir string, names []isolation.SecondName) bool {
 	return slices.ContainsFunc(names, func(n isolation.SecondName) bool { return !n.Part && inside(dir, n.Path) })
 }
 
-// heldBy is o as dir holds it, under its own name or a second one.
+// heldBy is o as dir holds it: under its own name, a second one, or by identity alone, as a hard link. In
+// that order, so that a second mount at dir itself is named.
 func (o ownPath) heldBy(dir string) (ownPath, bool) {
-	if inside(dir, o.path) {
+	if fspath.Within(dir, o.path) {
 		return o, true
 	}
 	for _, n := range o.second {
@@ -206,7 +212,7 @@ func (o ownPath) heldBy(dir string) (ownPath, bool) {
 			return o, true
 		}
 	}
-	return ownPath{}, false
+	return o, inside(dir, o.path)
 }
 
 // planIsolation decides isolation for cfg's stdio upstream on host h (ADR-0003 as amended for #182):
@@ -526,8 +532,8 @@ var codeExtensions = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py
 // rewrite it, and the next, another user's, would run it. A directory, and any other file, is data,
 // as a filesystem server's root or a database is; a directory's rule is exact, so it cannot be moved
 // (#1165). Inside means the file itself, or any entry the kernel passes through to reach it
-// (reachedEntries): a link there, to code outside, could be repointed. Each counts at a second mount of
-// it too (#1381). An argument is named by its
+// (reachedEntries): a link there, to code outside, could be repointed. The file counts at a second
+// mount of it too, and an entry at one of the directory it is in (#1381). An argument is named by its
 // position in commandName, never by its text, which can be a token (#1255).
 func rewritable(cp stdio.CommandPath, commandName, resolved string, writable []writablePath, mounts isolation.Mounts) error {
 	command := cp.Arg == 0
@@ -547,7 +553,7 @@ func rewritable(cp stdio.CommandPath, commandName, resolved string, writable []w
 	for _, w := range writable {
 		through := ""
 		if !slices.ContainsFunc(reached, func(e string) bool { return inside(w.path, e) }) {
-			if !slices.ContainsFunc(reached, func(e string) bool { return insideSecond(w.path, mounts.SecondNames(e)) }) {
+			if !insideSecond(w.path, mounts.SecondNames(resolved)) && !slices.ContainsFunc(reached, func(e string) bool { return insideSecond(w.path, entryNames(mounts, e)) }) {
 				continue
 			}
 			through = " through another mount"
