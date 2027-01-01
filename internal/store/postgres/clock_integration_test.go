@@ -5,6 +5,7 @@ package postgres
 import (
 	"crypto/sha256"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -54,18 +55,18 @@ func aClockThatDiffersFromTheDatabasesWarns(t *testing.T, srv *server) {
 	for _, tc := range []struct {
 		name  string
 		ahead time.Duration // the database's clock
-		warns string        // "" for none
+		warns string        // a pattern, its seconds left open for two clocks that drift; "" for none
 	}{
 		{"within the limit", 5 * time.Second, ""},
-		{"this host two hours behind", 2 * time.Hour, " behind the database's"},
-		{"this host two hours ahead", -2 * time.Hour, " ahead of the database's"},
+		{"this host two hours behind", 2 * time.Hour, `(2h0m|1h59m)\d+s behind the database's`},
+		{"this host two hours ahead", -2 * time.Hour, `(2h0m|1h59m)\d+s ahead of the database's`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := srv.newDatabase(t)
 			set := dbClock(t, srv, db)
 			check := func(out, when string) {
 				t.Helper()
-				if n := strings.Count(out, reason); tc.warns == "" && n != 0 || tc.warns != "" && (n != 1 || !strings.Contains(out, tc.warns)) {
+				if n := strings.Count(out, reason); tc.warns == "" && n != 0 || tc.warns != "" && (n != 1 || !regexp.MustCompile(tc.warns).MatchString(out)) {
 					t.Errorf("%s: want one warning %q (none when empty), got:\n%s", when, tc.warns, out)
 				}
 			}
