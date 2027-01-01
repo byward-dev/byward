@@ -123,9 +123,12 @@ with it.
 - **List changes on every replica.** A change one replica hears, from a 2025-11-25 upstream or from
   a 2026-07-28 upstream (above), or from a left-out upstream that answers again, reaches the
   caller's 2025-11-25 sessions and 2026-07-28 listens on every replica within a few seconds, through
-  the store. Without authentication there is no store, so a change reaches only the replica that
-  heard it. A stdio upstream's change is not heard: a client's list of it is fetched anew when it
-  expires.
+  the store. An upstream that sends many changes has them combined: the first is told at once, and
+  those that follow are told together at least 1 second later, once per caller and kind. With many
+  callers connected and a slow store, the last caller waits for the store writes of those before it;
+  changes that arrive meanwhile are combined, not queued. Without authentication there is no store, so
+  a change reaches only the replica that heard it. A stdio upstream's change is not heard: a client's
+  list of it is fetched anew when it expires.
 - **Its own streams capped:** at most 256 open at once per gateway resource and process, a session's
   `GET` stream or a `subscriptions/listen`, beside each upstream's own caps
   ([rate limits](../reference/rate-limits.md#mcp-in-flight-caps)).
