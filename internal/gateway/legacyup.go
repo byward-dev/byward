@@ -402,12 +402,14 @@ func (st *upstreamState) adopt(req request, id string) (*legacySession, error) {
 // usedBy keeps req's identity as s's, for its DELETE and its GET listener, which are sent
 // outside the caller's requests; st.mu is held, or s is not yet shared. Until the upstream has answered req,
 // another of the caller's sign-ins that s already has stays: req's may be refused its downstream token,
-// and s's GET would be refused with it (#1310).
-func (s *legacySession) usedBy(req request, answered bool) {
+// and s's GET would be refused with it (#1310). changed: req's took another one's place.
+func (s *legacySession) usedBy(req request, answered bool) (changed bool) {
 	if id, ok := resource.IdentityFrom(req.r.Context()); ok && (answered || s.identity == nil || s.identity.GrantID == id.GrantID) {
 		id.Audit = nil // its first-use record is the request's own, written once
+		changed = s.identity != nil && s.identity.GrantID != id.GrantID
 		s.identity = &id
 	}
+	return changed
 }
 
 // adoptKey keys an adopted session by its caller and its ID, apart from the caller's own session.
@@ -669,11 +671,13 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 		res, err = x.finish(event{err: fmt.Errorf("it answered HTTP %d", x.sw.status)})
 		return res, false, err
 	}
-	if failure() == "" { // the upstream's own answer: a listener that ended with an earlier sign-in starts again
+	if failure() == "" { // the upstream's own answer
 		st.mu.Lock()
-		s.usedBy(req, true)
+		changed := s.usedBy(req, true)
 		st.mu.Unlock()
-		st.listen(s, s.key, req.caller)
+		if changed { // a listener that ended with the earlier sign-in starts again
+			st.listen(s, s.key, req.caller)
+		}
 	}
 	go func() {
 		if err := contain(x.ctx, c.log, c.u.Name, func() { x.read(mayPark) }); err != nil {
