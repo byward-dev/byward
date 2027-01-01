@@ -120,6 +120,9 @@ type Config struct {
 	JWKSAlgs []string
 	// ObserveRegistration is told every /register outcome (one of the Registration*); nil ignores them.
 	ObserveRegistration func(outcome string)
+	// ObserveClientEviction is told of each unused registration deleted at the cap to make room for a
+	// new one; nil ignores them.
+	ObserveClientEviction func()
 	// ObserveEviction is told of each grant MaxGrantsPerSubject or MaxPendingGrantsPerSubject ended;
 	// nil ignores them.
 	ObserveEviction func()
@@ -225,6 +228,9 @@ func New(cfg Config) (*Broker, error) {
 	}
 	if cfg.ObserveRegistration == nil {
 		cfg.ObserveRegistration = func(string) {}
+	}
+	if cfg.ObserveClientEviction == nil {
+		cfg.ObserveClientEviction = func() {}
 	}
 	if cfg.ObserveAssertionAud == nil {
 		cfg.ObserveAssertionAud = func(string) {}

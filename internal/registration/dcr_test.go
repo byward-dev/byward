@@ -148,7 +148,7 @@ func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
 
 	stored := store.Client{ID: DCRIDPrefix + "stored", CreatedAt: clock.Now().Add(-time.Hour), ExpiresAt: clock.Now().Add(time.Hour),
 		Metadata: []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code","` + GrantJWTBearer + `"]}`)}
-	if err := st.CreateClient(context.Background(), stored, 10); err != nil {
+	if _, err := st.CreateClient(context.Background(), stored, 10); err != nil {
 		t.Fatal(err)
 	}
 	c, err = r.Client(context.Background(), stored.ID)
@@ -250,7 +250,7 @@ func TestAStoredRegistrationOverTheKeyLimitsStillResolves(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, st := newClock(), memory.New()
 			rec := store.Client{ID: DCRIDPrefix + "stored", Metadata: keyedRegistration(keys), CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
-			if err := st.CreateClient(context.Background(), rec, 10); err != nil {
+			if _, err := st.CreateClient(context.Background(), rec, 10); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := newDCR(st, c.Now, 0).Client(context.Background(), rec.ID); err != nil {
@@ -439,7 +439,7 @@ func TestAStoredRegistrationThatCannotBeUsedIsUnknown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st := memory.New()
 			rec.ID, rec.CreatedAt = DCRIDPrefix+"stored", c.Now().Add(-time.Hour)
-			if err := st.CreateClient(context.Background(), rec, 10); err != nil {
+			if _, err := st.CreateClient(context.Background(), rec, 10); err != nil {
 				t.Fatal(err)
 			}
 			_, err := newDCR(st, c.Now, 0).Client(context.Background(), rec.ID)
@@ -473,7 +473,7 @@ func TestAStoredRegistrationsLookupErrorShowsItsRefusedRedirectURIWithoutItsUser
 			}
 			st := memory.New()
 			rec := store.Client{ID: DCRIDPrefix + "stored", Metadata: meta, CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
-			if err := st.CreateClient(context.Background(), rec, 10); err != nil {
+			if _, err := st.CreateClient(context.Background(), rec, 10); err != nil {
 				t.Fatal(err)
 			}
 			_, err = newDCR(st, c.Now, 0).Client(context.Background(), rec.ID)
@@ -537,7 +537,7 @@ type capSpy struct {
 	max int
 }
 
-func (c *capSpy) CreateClient(ctx context.Context, cl store.Client, max int) error {
+func (c *capSpy) CreateClient(ctx context.Context, cl store.Client, max int) ([]string, error) {
 	c.max = max
 	return c.Clients.CreateClient(ctx, cl, max)
 }

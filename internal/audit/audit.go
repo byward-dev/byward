@@ -28,6 +28,7 @@ const (
 	AccessTokenRejected = "access_token_rejected" // an MCP request carried an invalid or expired token
 	GrantRevoked        = "grant_revoked"         // a grant was revoked (code or refresh-token reuse, misuse, the client, or the IdP)
 	ClientRegistered    = "client_registered"     // a client was registered: static at startup, or dcr (refusals too)
+	ClientEvicted       = "client_evicted"        // a registration never used was deleted at the cap to make room for a new one (ADR-0008 §3)
 	KeyLoaded           = "key_loaded"            // a sealing key was loaded at startup
 	HostRejected        = "host_rejected"         // a request named a Host outside the allowlist
 	OriginRejected      = "origin_rejected"       // a request sent an Origin outside the allowlist

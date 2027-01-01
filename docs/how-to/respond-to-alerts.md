@@ -269,3 +269,30 @@ carry for this user, or its own policy refuses the user.
    lifetime (1 hour) later ([how fresh the claims are](../reference/identity-assertion.md#how-fresh-the-claims-are)).
 3. If the upstream denies tools on purpose, it should answer with a tool result with `isError`
    instead of an HTTP 403; the user then sees the upstream's own message.
+
+## Client registrations full
+
+The rule `BywardRegistrationsFull` fires when 10,000 client registrations are stored and another client registers:
+[`byward_dcr_registrations_evicted_total`](../reference/observability.md#metrics) counts the unused registrations deleted
+to make room, and `byward_dcr_registrations_total` with `outcome` `full` the clients refused because every registration
+has been used.
+
+**What it means.** Anyone who can reach `/register` can register a client ([DCR](dcr.md)). An app whose registration was
+deleted before its user signed in must register again: the user sees that the app is not registered. Apps
+in use keep their registration.
+
+**Likely causes.**
+
+- Someone fills `/register`: many `client_registered` records from a few `remote_ip` values, or from many you do not know.
+- A client that registers again at every start and does not keep its client ID.
+
+**What to do.**
+
+1. Group the [`client_registered`](../reference/observability.md#events-and-ocsf-mapping) records by `remote_ip`, an IPv6
+   one by its /64. They are rate-limited, so add each record's `suppressed`. A `client_evicted` record names
+   a deleted registration and the address that pushed it out. Those are rate-limited too: past 10 a minute
+   from one address, deletions are only counted, in `suppressed` and in the metric.
+2. Block addresses you do not know in front of the proxy.
+3. If none of your clients needs dynamic registration, turn it off with `BYWARD_DCR=false`. Clients that
+   registered with it are unknown from then on ([DCR](dcr.md)).
+4. For `full`, when all of them are real apps: a registration expires 90 days after its last use. The cap is fixed, not a setting.

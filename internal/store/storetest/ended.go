@@ -23,7 +23,7 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 	rt := refresh(g.ID, 1)
 	must(t, s.PutRefreshToken(ctx, rt))
 	c := client("dcr-1")
-	must(t, s.CreateClient(ctx, c, 10))
+	createClient(t, s, c, 10)
 	k := consent(g.ID, g.Subject, "http://127.0.0.1/cb")
 	must(t, s.RememberConsent(ctx, k))
 	login, assertion, flow := sha256.Sum256([]byte("login")), sha256.Sum256([]byte("assertion")), sha256.Sum256([]byte("flow"))
@@ -52,7 +52,7 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 		"RotateRefreshToken": func() error { return s.RotateRefreshToken(ended, rotation(rt, refresh(g.ID, 2), at)) },
 		"Revocations":        func() error { _, err := s.Revocations(ended); return err },
 		"Collect":            func() error { return s.Collect(ended, t0.Add(365*24*time.Hour)) },
-		"CreateClient":       func() error { return s.CreateClient(ended, client("dcr-2"), 10) },
+		"CreateClient":       func() error { _, err := s.CreateClient(ended, client("dcr-2"), 10); return err },
 		"Client":             func() error { _, err := s.Client(ended, c.ID); return err },
 		"UseClient":          func() error { return s.UseClient(ended, c.ID, at, later.Add(90*24*time.Hour), time.Hour) },
 		"RememberConsent":    func() error { return s.RememberConsent(ended, consent(other.ID, other.Subject, "http://127.0.0.1/cb")) },

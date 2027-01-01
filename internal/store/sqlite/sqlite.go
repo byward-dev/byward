@@ -1068,14 +1068,34 @@ func ensureFile(path string) error {
 // so a scan would read every client's whole metadata, up to 28 KiB each, while it holds the one writer.
 // postgres's CreateClient has its twin.
 const deleteUnusedSQL = `DELETE FROM clients WHERE id IN (SELECT id FROM clients INDEXED BY clients_expires
-	WHERE used_at IS NULL AND expires_at > ? ORDER BY expires_at, id LIMIT ?)`
+	WHERE used_at IS NULL AND expires_at > ? ORDER BY expires_at, id LIMIT ?) RETURNING id`
+
+// evictUnused deletes the n unused clients that expire first of those live at at, or all there are when
+// fewer, and returns their IDs.
+func evictUnused(ctx context.Context, tx *sql.Tx, at time.Time, n int) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, deleteUnusedSQL, micros(at), n)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() { // as in capPool: a second copy
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
 
 // CreateClient implements store.Clients.
-func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error {
+func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) ([]string, error) {
 	if err := c.CheckNew(); err != nil {
-		return err
+		return nil, err
 	}
-	return s.write(ctx, func(tx *sql.Tx) error {
+	var evicted []string
+	err := s.write(ctx, func(tx *sql.Tx) error {
 		var n int
 		if err := mustNotExist(ctx, tx, "SELECT count(*) FROM clients WHERE id = ?", c.ID); err != nil {
 			return err
@@ -1085,21 +1105,24 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 				return err
 			}
 			if over := n - max + 1; over > 0 {
-				res, err := tx.ExecContext(ctx, deleteUnusedSQL, micros(c.CreatedAt), over)
+				ids, err := evictUnused(ctx, tx, c.CreatedAt, over)
 				if err != nil {
 					return err
 				}
-				if gone, err := res.RowsAffected(); err != nil {
-					return err
-				} else if gone < int64(over) {
+				if len(ids) < over {
 					return store.ErrFull // rolls the deletion back
 				}
+				evicted = ids
 			}
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO clients (id, metadata, created_at, expires_at) VALUES (?, ?, ?, ?)",
 			c.ID, c.Metadata, micros(c.CreatedAt), micros(c.ExpiresAt))
 		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return evicted, nil
 }
 
 // Client implements store.Clients.

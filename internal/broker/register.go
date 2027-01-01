@@ -32,6 +32,9 @@ const (
 	RegistrationRateLimited = "rate_limited"
 )
 
+// RegistrationOutcomes is every outcome of /register, for metrics that export each at 0.
+var RegistrationOutcomes = []string{RegistrationOK, RegistrationBadRedirect, RegistrationBadMetadata, RegistrationFull, RegistrationUnavailable, RegistrationRateLimited}
+
 // registrationRetryAfter is the Retry-After for a 503 from /register (full, or the store down).
 const registrationRetryAfter = "60"
 
@@ -85,6 +88,10 @@ func (b *Broker) register(w http.ResponseWriter, r *http.Request) {
 	}
 	b.cfg.Audit.RecordUnauthenticated(r, audit.Event{Name: audit.ClientRegistered, Outcome: audit.Success, Reason: "dcr", ClientID: reg.ClientID})
 	b.cfg.ObserveRegistration(RegistrationOK)
+	for _, id := range reg.Evicted {
+		b.cfg.Audit.RecordUnauthenticated(r, audit.Event{Name: audit.ClientEvicted, Outcome: audit.Success, ClientID: id})
+		b.cfg.ObserveClientEviction()
+	}
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")

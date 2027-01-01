@@ -166,6 +166,51 @@ func TestRegistrationRefusalsAreAnsweredAuditedAndCounted(t *testing.T) {
 			if got := counted.list(); !slices.Equal(got, []string{tc.outcome}) {
 				t.Fatalf("counted %v, want [%s]", got, tc.outcome)
 			}
+			if !slices.Contains(RegistrationOutcomes, tc.outcome) {
+				t.Fatalf("RegistrationOutcomes does not list %q, so it is not exported from the start", tc.outcome)
+			}
+		})
+	}
+}
+
+// evictingRegistrar answers every registration with one that made room by deleting evicted.
+type evictingRegistrar struct{ evicted []string }
+
+func (r evictingRegistrar) Register(context.Context, []byte) (*registration.Registered, error) {
+	return &registration.Registered{ClientID: "dcr-new", Response: []byte("{}"), Evicted: r.evicted}, nil
+}
+
+// Each registration deleted to make room for a new one is counted, and audited with its own client ID
+// and the address of the request that pushed it out, up to that address's limit of audit records (#1343).
+func TestEachRegistrationDeletedToMakeRoomIsAuditedAndCounted(t *testing.T) {
+	many := strings.Fields("dcr-a dcr-b dcr-c dcr-d dcr-e dcr-f dcr-g dcr-h dcr-i dcr-j dcr-k dcr-l")
+	for name, tc := range map[string]struct{ evicted, audited []string }{
+		"none":                 {nil, nil},
+		"one":                  {many[:1], many[:1]},
+		"two":                  {many[:2], many[:2]},
+		"over the audit limit": {many, many[:10]}, // 10 a minute, as observability.md says
+	} {
+		t.Run(name, func(t *testing.T) {
+			counted := 0
+			e := newEnv(t, func(c *Config) {
+				c.Registrar = evictingRegistrar{tc.evicted}
+				c.ObserveClientEviction = func() { counted++ }
+			})
+			if res, body := e.register(t, "{}"); res.StatusCode != http.StatusCreated {
+				t.Fatalf("register: %d %v", res.StatusCode, body)
+			}
+			var got []string
+			for _, rec := range e.auditEvents(t, "client_evicted") {
+				if rec["outcome"] != "success" || rec["remote_ip"] != "127.0.0.1" || rec["reason"] != nil {
+					t.Errorf("record %v, want a success from 127.0.0.1 with no reason", rec)
+				}
+				id, _ := rec["client_id"].(string)
+				got = append(got, id)
+			}
+			if !slices.Equal(got, tc.audited) || counted != len(tc.evicted) {
+				t.Fatalf("audited %v and counted %d, want %v and %d", got, counted, tc.audited, len(tc.evicted))
+			}
+			e.oneAuditEvent(t, "client_registered", map[string]any{"outcome": "success", "reason": "dcr", "client_id": "dcr-new", "remote_ip": "*"})
 		})
 	}
 }

@@ -370,7 +370,9 @@ type Clients interface {
 	// deleted for this: when too few unused ones are left to make room, it is ErrFull and nothing
 	// changes. The count, the deletion and the insert are one atomic step, so concurrent registrations
 	// never exceed max, nor delete a client a UseClient has marked used. max <= 0 is no cap.
-	CreateClient(ctx context.Context, c Client, max int) error
+	// It returns the IDs of the clients it deleted, in no particular order: nil when none, and with any
+	// error.
+	CreateClient(ctx context.Context, c Client, max int) (evicted []string, err error)
 	// Client returns the client, or ErrNotFound. It does not check ExpiresAt.
 	Client(ctx context.Context, id string) (Client, error)
 	// UseClient records a use at now: it sets UsedAt to now if it is zero, and extends ExpiresAt to

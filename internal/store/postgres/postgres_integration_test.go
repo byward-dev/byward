@@ -50,6 +50,8 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"CreateGrantsRacingAtTheCapAcrossReplicasNeverExceedIt", createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt},
 		{"RedemptionsRacingAtTheCapAcrossReplicasNeverExceedIt", redemptionsRacingAtTheCapAcrossReplicasNeverExceedIt},
 		{"AClientMarkedUsedWhileARegistrationWaitsToDropItStays", aClientMarkedUsedWhileARegistrationWaitsToDropItStays},
+		{"ARetriedRegistrationReportsOnlyWhatItsLastAttemptEvicted", aRetriedRegistrationReportsOnlyWhatItsLastAttemptEvicted},
+		{"ARegistrationThatFailsAtTheCapEvictsAndReportsNothing", aRegistrationThatFailsAtTheCapEvictsAndReportsNothing},
 		{"SizeOfEachRow", sizeOfEachRow},
 		{"AConcurrentInsertOfTheSameIDIsErrExists", aConcurrentInsertOfTheSameIDIsErrExists},
 		{"MigrationsRunOneAtATime", migrationsRunOneAtATime},
@@ -253,7 +255,8 @@ func aClientMarkedUsedWhileARegistrationWaitsToDropItStays(t *testing.T, srv *se
 	c := func(id string) store.Client {
 		return store.Client{ID: id, Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}
 	}
-	must(t, s.CreateClient(ctx, c("old"), 1))
+	_, err := s.CreateClient(ctx, c("old"), 1)
+	must(t, err)
 	user, watch := srv.conn(t, db), srv.conn(t, db)
 	tx, err := user.Begin(ctx)
 	must(t, err)
@@ -262,7 +265,10 @@ func aClientMarkedUsedWhileARegistrationWaitsToDropItStays(t *testing.T, srv *se
 	must(t, err)
 
 	done := make(chan error, 1)
-	go func() { done <- s.CreateClient(ctx, c("new"), 1) }()
+	go func() {
+		_, err := s.CreateClient(ctx, c("new"), 1)
+		done <- err
+	}()
 	waitFor(t, watch, "the deletion to wait", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM clients%')`)
 	must(t, tx.Commit(ctx))
@@ -272,6 +278,79 @@ func aClientMarkedUsedWhileARegistrationWaitsToDropItStays(t *testing.T, srv *se
 	}
 	if got, err := s.Client(ctx, "old"); err != nil || got.UsedAt.IsZero() {
 		t.Fatalf("the used client: %+v, %v; want it stored and used", got, err)
+	}
+}
+
+// A registration's first attempt evicts old and waits to insert (an uncommitted client with the same ID
+// holds it), while another transaction deletes the other client it counted. SERIALIZABLE aborts the
+// attempt; the retry finds room, so old stays and is not reported evicted (store.Clients.CreateClient, #1343).
+func aRetriedRegistrationReportsOnlyWhatItsLastAttemptEvicted(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	c := func(id string, n int) store.Client {
+		at := t0.Add(time.Duration(n) * time.Second)
+		return store.Client{ID: id, Metadata: []byte("{}"), CreatedAt: at, ExpiresAt: at.Add(time.Hour)}
+	}
+	for i, id := range []string{"old", "other"} {
+		_, err := s.CreateClient(ctx, c(id, i), 2)
+		must(t, err)
+	}
+	holder, deleter, watch := srv.conn(t, db), srv.conn(t, db), srv.conn(t, db)
+	hold, err := holder.Begin(ctx)
+	must(t, err)
+	defer func() { _ = hold.Rollback(ctx) }()
+	_, err = hold.Exec(ctx, "INSERT INTO clients (id, metadata, created_at, expires_at) VALUES ('new', '{}', $1, $2)", t0, t0.Add(time.Hour))
+	must(t, err)
+
+	type result struct {
+		evicted []string
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		evicted, err := s.CreateClient(ctx, c("new", 2), 2)
+		done <- result{evicted, err}
+	}()
+	waitFor(t, watch, "the insert to wait", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO clients%')`)
+	tx, err := deleter.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	must(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	var n int
+	must(t, tx.QueryRow(ctx, "SELECT count(*) FROM clients").Scan(&n)) // reads old, which the attempt deletes: the other half of the skew
+	_, err = tx.Exec(ctx, "DELETE FROM clients WHERE id = 'other'")
+	must(t, err)
+	must(t, tx.Commit(ctx))
+	must(t, hold.Rollback(ctx))
+
+	r := <-done
+	must(t, r.err)
+	if r.evicted != nil {
+		t.Errorf("evicted %v, want none: the attempt that evicted it was rolled back", r.evicted)
+	}
+	if _, err := s.Client(ctx, "old"); err != nil {
+		t.Errorf("old: %v, want it stored", err)
+	}
+}
+
+// A registration at the cap whose insert fails after the deletion reports that failure and no client as
+// evicted, and the old client stays, as TestARegistrationThatFailsAtTheCapEvictsAndReportsNothing in
+// internal/store/sqlite (#1343).
+func aRegistrationThatFailsAtTheCapEvictsAndReportsNothing(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	c := func(id string) store.Client {
+		return store.Client{ID: id, Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}
+	}
+	_, err := s.CreateClient(ctx, c("old"), 1)
+	must(t, err)
+	_, err = srv.conn(t, db).Exec(ctx, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+		CREATE TRIGGER refuse BEFORE INSERT ON clients FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	must(t, err)
+	evicted, err := s.CreateClient(ctx, c("new"), 1)
+	if evicted != nil || err == nil || errors.Is(err, store.ErrFull) || !strings.Contains(err.Error(), "refused by the test") {
+		t.Fatalf("evicted %v, err %v; want none and the trigger's refusal", evicted, err)
+	}
+	if _, err := s.Client(ctx, "old"); err != nil {
+		t.Fatalf("old: %v, want it kept", err)
 	}
 }
 

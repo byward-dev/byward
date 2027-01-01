@@ -337,9 +337,9 @@ func (s *Store) Revocations(ctx context.Context) ([]store.Revocation, error) {
 	return s.Store.Revocations(ctx)
 }
 
-func (s *Store) CreateClient(ctx context.Context, c store.Client, maxClients int) error {
+func (s *Store) CreateClient(ctx context.Context, c store.Client, maxClients int) ([]string, error) {
 	if err := s.err(ctx, "CreateClient"); err != nil {
-		return err
+		return nil, err
 	}
 	defer s.ran("CreateClient", ctx)
 	return s.Store.CreateClient(ctx, c, maxClients)

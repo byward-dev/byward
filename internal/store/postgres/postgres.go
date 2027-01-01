@@ -768,11 +768,13 @@ func (s *Store) Consent(ctx context.Context, k store.ConsentKey) (store.Consent,
 // CreateClient implements store.Clients. SERIALIZABLE makes the count, the deletion and the insert one
 // step, so concurrent registrations on any replica never exceed max, and a client another replica marks
 // used meanwhile is not deleted: the deletion fails to serialize, and its retry sees the use.
-func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error {
+func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) ([]string, error) {
 	if err := c.CheckNew(); err != nil {
-		return err
+		return nil, err
 	}
-	return s.write(ctx, func(tx pgx.Tx) error {
+	var evicted []string
+	err := s.write(ctx, func(tx pgx.Tx) error {
+		evicted = nil // a retried attempt starts afresh
 		if err := mustNotExist(ctx, tx, "SELECT EXISTS (SELECT 1 FROM clients WHERE id = $1)", c.ID); err != nil {
 			return err
 		}
@@ -782,20 +784,29 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 				return err
 			}
 			if over := n - max + 1; over > 0 {
-				tag, err := tx.Exec(ctx, `DELETE FROM clients WHERE id IN (SELECT id FROM clients
-					WHERE used_at IS NULL AND expires_at > $1 ORDER BY expires_at, id LIMIT $2)`, ts(c.CreatedAt), over)
+				rows, err := tx.Query(ctx, `DELETE FROM clients WHERE id IN (SELECT id FROM clients
+					WHERE used_at IS NULL AND expires_at > $1 ORDER BY expires_at, id LIMIT $2) RETURNING id`, ts(c.CreatedAt), over)
 				if err != nil {
 					return err
 				}
-				if tag.RowsAffected() < int64(over) {
+				ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+				if err != nil {
+					return err
+				}
+				if len(ids) < over {
 					return store.ErrFull // rolls the deletion back
 				}
+				evicted = ids
 			}
 		}
 		_, err := tx.Exec(ctx, "INSERT INTO clients (id, metadata, created_at, expires_at) VALUES ($1, $2, $3, $4)",
 			c.ID, c.Metadata, ts(c.CreatedAt), ts(c.ExpiresAt))
 		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return evicted, nil
 }
 
 // Client implements store.Clients.

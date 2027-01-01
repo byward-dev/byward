@@ -1496,7 +1496,7 @@ func TestAStoredRegistrationRefusedAtTheCallbackIsLoggedWithoutItsUserInformatio
 	clients, at := memory.New(), time.Unix(1_800_000_000, 0) // the registry's clock, apart from the broker's
 	stored := store.Client{ID: registration.DCRIDPrefix + "stored", CreatedAt: at.Add(-time.Hour), ExpiresAt: at.Add(time.Hour),
 		Metadata: []byte(`{"client_name":"App","redirect_uris":["https://alice:pa55word@app.example/cb?code=s3cret"]}`)}
-	if err := clients.CreateClient(context.Background(), stored, 10); err != nil {
+	if _, err := clients.CreateClient(context.Background(), stored, 10); err != nil {
 		t.Fatal(err)
 	}
 	dcr := registration.NewDCRRegistry(registration.DCRConfig{Store: clients, JTI: registration.NewStoreJTICache(memory.New()),

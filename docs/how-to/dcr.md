@@ -81,7 +81,10 @@ Every registration and every refusal is audited as `client_registered`, with out
 and reason `dcr`, or outcome `failure` and the reason: `invalid_redirect_uri`,
 `invalid_client_metadata`, `full`, `unavailable` or `rate_limited`. Those audit records are
 rate-limited per client address. `byward_dcr_registrations_total` counts the same outcomes
-([observability](../reference/observability.md)). Dropped redirect URIs are logged at info as
+([observability](../reference/observability.md)). A registration deleted at the cap to make room for
+a new one is audited as `client_evicted`, with its client ID, under the same rate limit, and counted in
+`byward_dcr_registrations_evicted_total`: if that rises, 10,000 registrations are stored
+([what to do](respond-to-alerts.md#client-registrations-full)). Dropped redirect URIs are logged at info as
 "client registration dropped redirect URIs", with the client ID and the URIs (scheme, host and
 path, never the query). A client whose keys at its `jwks_uri` are refused or cannot be fetched is
 logged as for a CIMD client, "client metadata refused" or "client metadata unavailable", with the

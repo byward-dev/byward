@@ -54,7 +54,8 @@ domain; nobody offers operator-trusted hosts.
    one, in the same transaction; 503 is left for a table whose every registration is marked used, and one
    marked used is never dropped for this. "Used" is what the 24 h rule already means: the client redeemed a
    code. The mark is the last step of that redemption, so a registration dropped while its first code is
-   being redeemed gets its tokens, and its next refresh is refused as `invalid_client`. A new registration is at most 28 KiB: `jwks_uri` 512 characters, `jwks` 16 KiB and 10 keys,
+   being redeemed gets its tokens, and its next refresh is refused as `invalid_client`. Each one dropped is
+   audited as `client_evicted` and counted in `byward_dcr_registrations_evicted_total` (#1343). A new registration is at most 28 KiB: `jwks_uri` 512 characters, `jwks` 16 KiB and 10 keys,
    beside the existing limits on the name (100 bytes) and redirect URIs (10 of 512, ADR-0009 §7). The
    limits hold when registering, not at a lookup, so a larger registration made before them still works.
 4. **CIMD:** §3 URL rules; the SSRF guard (`code.dny.dev/ssrf`, pinned) covers the document,

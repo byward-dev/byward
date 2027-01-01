@@ -4,6 +4,7 @@ byward_build_info gauge
 byward_cimd_fetches_total counter
 byward_client_assertion_aud_total counter
 byward_consent_total counter
+byward_dcr_registrations_evicted_total counter
 byward_dcr_registrations_total counter
 byward_downstream_tokens_total counter
 byward_gateway_listener_contended_total counter

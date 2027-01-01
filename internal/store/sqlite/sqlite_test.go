@@ -1047,7 +1047,8 @@ func TestARenewalTooSmallToMatterIsNotWritten(t *testing.T) {
 	s := open(t, t.TempDir(), counter)
 	ctx := bounded(t)
 	t0 := time.Unix(1_800_000_000, 0)
-	must(t, s.CreateClient(ctx, store.Client{ID: "dcr-a", Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}, 10))
+	_, err := s.CreateClient(ctx, store.Client{ID: "dcr-a", Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}, 10)
+	must(t, err)
 	must(t, s.UseClient(ctx, "dcr-a", t0, t0.Add(90*24*time.Hour), 24*time.Hour)) // first use: written
 	read := func() string {
 		b, err := os.ReadFile(counter) //nolint:gosec // G304: the test's own temp file
@@ -1094,6 +1095,30 @@ func TestAReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant(t *testing.
 	}
 	if _, err := s.Consent(ctx, consent.Key); err != nil {
 		t.Fatalf("consent after the failed reuse: %v, want it kept", err)
+	}
+}
+
+// A registration at the cap whose deletion or insert fails reports that failure, not a full table, and
+// no client as evicted: the old client stays (#1343).
+func TestARegistrationThatFailsAtTheCapEvictsAndReportsNothing(t *testing.T) {
+	for _, op := range []string{"DELETE", "INSERT"} {
+		t.Run(op, func(t *testing.T) {
+			s := openTemp(t)
+			c := func(id string) store.Client {
+				return store.Client{ID: id, Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}
+			}
+			_, err := s.CreateClient(ctx, c("old"), 1)
+			must(t, err)
+			_, err = s.db.ExecContext(ctx, "CREATE TRIGGER refuse BEFORE "+op+" ON clients BEGIN SELECT RAISE(ABORT, 'refused by the test'); END")
+			must(t, err)
+			evicted, err := s.CreateClient(ctx, c("new"), 1)
+			if evicted != nil || err == nil || errors.Is(err, store.ErrFull) || !strings.Contains(err.Error(), "refused by the test") {
+				t.Fatalf("evicted %v, err %v; want none and the trigger's refusal", evicted, err)
+			}
+			if _, err := s.Client(ctx, "old"); err != nil {
+				t.Fatalf("old: %v, want it kept", err)
+			}
+		})
 	}
 }
 

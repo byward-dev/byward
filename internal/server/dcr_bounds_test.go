@@ -4,23 +4,27 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/registration"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 // A full table of registrations nobody has used does not keep a new client out: through the wired
 // server, on its SQLite store and at its default cap, the oldest unused one makes room, and one in use
-// stays though it is older. Once every one is in use, /register answers 503 (#1302).
+// stays though it is older. The metric, exported at 0 before, counts it and an audit record names it
+// (#1343). Once every one is in use, /register answers 503 (#1302).
 func TestUnusedRegistrationsNeverKeepANewClientOut(t *testing.T) {
 	cfg := loadConfig(t, "https://m.example/mcp")
-	srv, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
+	logs := &logsink.Buffer{}
+	srv, err := New(context.Background(), cfg, logging.New(logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +46,22 @@ func TestUnusedRegistrationsNeverKeepANewClientOut(t *testing.T) {
 		registration.MaxDCRClients, registered.UnixMicro(), registered.Add(registration.DCRLifetime).UnixMicro())
 	exec("UPDATE clients SET used_at = created_at WHERE id = 'dcr-1'")
 
+	wantEvicted := func(want ...any) {
+		t.Helper()
+		line := fmt.Sprintf("\nbyward_dcr_registrations_evicted_total %d\n", len(want))
+		if m := internalMetrics(t, srv.Internal.Handler); !strings.Contains(m, line) {
+			t.Errorf("the metrics endpoint has no line %q", line)
+		}
+		var ids []any
+		for _, rec := range auditRecords(t, logs.String(), "client_evicted") {
+			ids = append(ids, rec["client_id"])
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("client_evicted records for %v, want %v", ids, want)
+		}
+	}
+	wantEvicted()
+
 	const body = `{"client_name":"App","redirect_uris":["https://app.example/cb"]}`
 	if rec := registerAt(srv, body); rec.Code != http.StatusCreated {
 		t.Fatalf("a new client while unused registrations fill the table: %d %s, want 201", rec.Code, rec.Body)
@@ -52,10 +72,12 @@ func TestUnusedRegistrationsNeverKeepANewClientOut(t *testing.T) {
 			t.Errorf("%s: %d rows (%v), want %d", id, n, err, want)
 		}
 	}
+	wantEvicted("dcr-2")
 	exec("UPDATE clients SET used_at = created_at")
 	if rec := registerAt(srv, body); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("a new client while registrations in use fill the table: %d %s, want 503 with Retry-After", rec.Code, rec.Body)
 	}
+	wantEvicted("dcr-2")
 }
 
 // A registration's keys are bounded through the wired server: an oversized jwks_uri or jwks is

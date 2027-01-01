@@ -32,6 +32,7 @@ type Metrics struct {
 	degraded    *prometheus.CounterVec
 	cimdFetches *prometheus.CounterVec
 	dcr         *prometheus.CounterVec
+	dcrEvicted  prometheus.Counter
 	evicted     prometheus.Counter
 	consent     *prometheus.CounterVec
 	assertAud   *prometheus.CounterVec
@@ -116,6 +117,8 @@ func New(upstreams ...Upstream) *Metrics {
 		dcr: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_dcr_registrations_total",
 			Help: "Dynamic client registrations at /register by outcome (registered, invalid_redirect_uri, invalid_client_metadata, full, unavailable, rate_limited)."},
 			[]string{"outcome"}),
+		dcrEvicted: prometheus.NewCounter(prometheus.CounterOpts{Name: "byward_dcr_registrations_evicted_total",
+			Help: "Client registrations never used that were deleted at the cap of 10,000 to make room for a new one (ADR-0008 §3); each is a client_evicted event."}),
 		consent: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_consent_total",
 			Help: "Consent decisions by client trust level (verified, domain, not-verified; empty for a prompt=none refusal after the IdP) and outcome (shown, granted, denied, remembered, silent_refused)."},
 			[]string{"trust", "outcome"}),
@@ -145,7 +148,7 @@ func New(upstreams ...Upstream) *Metrics {
 		m.refusals.WithLabelValues(m.of(u, "401")...)
 		m.refusals.WithLabelValues(m.of(u, "403")...)
 	}
-	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.omitted, m.contended, m.askRefused, m.auditEvents, m.rateLimited, m.degraded, m.cimdFetches, m.dcr, m.evicted, m.consent, m.assertAud, m.appTokens, m.downstream, m.idpAlerts, build,
+	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.omitted, m.contended, m.askRefused, m.auditEvents, m.rateLimited, m.degraded, m.cimdFetches, m.dcr, m.dcrEvicted, m.evicted, m.consent, m.assertAud, m.appTokens, m.downstream, m.idpAlerts, build,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
@@ -327,12 +330,32 @@ func (m *Metrics) Consent(trust, outcome string) {
 	m.consent.WithLabelValues(trust, outcome).Inc()
 }
 
+// SeedDCRRegistrations exports each outcome of /register at 0, so an alert rule on increase() sees the
+// first one after a start, as SeedIdPAlerts does.
+func (m *Metrics) SeedDCRRegistrations(outcomes []string) {
+	if m == nil {
+		return
+	}
+	for _, o := range outcomes {
+		m.dcr.WithLabelValues(o)
+	}
+}
+
 // DCRRegistration counts a /register outcome; it has the signature of broker.Config.ObserveRegistration.
 func (m *Metrics) DCRRegistration(outcome string) {
 	if m == nil {
 		return
 	}
 	m.dcr.WithLabelValues(outcome).Inc()
+}
+
+// ClientEvicted counts an unused registration deleted at the cap to make room for a new one; it has the
+// signature of broker.Config.ObserveClientEviction.
+func (m *Metrics) ClientEvicted() {
+	if m == nil {
+		return
+	}
+	m.dcrEvicted.Inc()
 }
 
 // ClientAssertionAud counts an accepted client assertion by the form of its aud (#1061); it has the
