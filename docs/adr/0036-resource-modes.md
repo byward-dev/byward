@@ -23,7 +23,7 @@
   records of a request, and the name-length warnings' limit per upstream; §3, whose answer a
   relayed outcome is); amended 2027-01-01 (#1207: §3, an upstream's `requestState` in the form of
   byward's); amended 2027-01-02 (#1409: §3, which errors to `initialize` tell a 2026-07-28
-  upstream)
+  upstream); amended 2027-01-02 (#1204: §3, a probe refused with an unsupported version)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -210,6 +210,14 @@ decides something):
        2025-11-25, since only a `DiscoverResult` tells 2026-07-28. An HTTP upstream's other codes still
        keep the verdict, which is every caller's. Within the stdio bridge's own 30 seconds (ADR-0003
        decision 4, #1409) the request sent again is refused there, and is unavailable.
+       _Amended 2027-01-02 (#1204):_ **a probe refused with HTTP 400 still says 2025-11-25,** whatever the
+       error in it. _A deviation:_ 2026-07-28 has a client read that error, and take `-32020`, `-32021` and
+       `-32022` for a modern server. byward sends `initialize` instead, since a wrong 2025-11-25 verdict can
+       be corrected within the request, and a wrong 2026-07-28 one can't: go-sdk's server, when it speaks no
+       version before 2026-07-28, answers that `initialize` with `-32022`. So a server of 2025-11-25 and a later
+       version is spoken to as 2025-11-25, the version byward has in common with it, and a server of later
+       versions only is unavailable in a gateway resource. Look at this again with 2027-03-30 (#1067). For
+       what a stdio process answers the bridge's own probe, see ADR-0003 §4.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
        hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the

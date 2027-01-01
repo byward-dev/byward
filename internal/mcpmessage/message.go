@@ -20,6 +20,9 @@ const (
 	// CodeHeaderMismatch is MCP 2026-07-28's answer to a request whose Mcp-Method or Mcp-Name header
 	// differs from its body.
 	CodeHeaderMismatch = -32020
+	// CodeUnsupportedVersion is MCP 2026-07-28's answer to a protocol version the server does not speak;
+	// its data.supported names the versions it does, which a client chooses another from.
+	CodeUnsupportedVersion = -32022
 )
 
 // MethodListen is MCP 2026-07-28's subscriptions/listen: a request whose answer is a long-lived stream

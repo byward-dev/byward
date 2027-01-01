@@ -241,9 +241,11 @@ var probeMeta = modernParams(nil, sessionState{Info: gatewayInfo})["_meta"]
 
 // probe sends a Version server/discover, with probeMeta. A result that lists Version is a modern upstream. A
 // JSON-RPC error, a result without Version, or HTTP 400, 404 or 405 (a 2025-11-25 server refusing a
-// request outside a session) is a legacy one. Anything else gives no verdict: a 401, 403 or 429
-// says nothing of the era. The stdio bridge's probe (stdio.userConn.awaitProbe) takes any
-// supportedVersions for modern; the gateway speaks Version alone to a modern upstream, so it needs
+// request outside a session) is a legacy one, a 400 with a 2026-07-28 error such as -32022 too: the
+// specification has that say modern, but byward speaks no later version, and initialize, which reaches a
+// server that speaks 2025-11-25 as well, can correct a wrong verdict (#1204). Anything else gives no verdict: a 401, 403 or 429
+// says nothing of the era. The stdio bridge's probe (stdio.answersModern) takes any
+// supportedVersions for modern, and a -32022 that lists only versions from Version on; the gateway speaks Version alone to a modern upstream, so it needs
 // Version among them.
 func (st *upstreamState) probe(c conn, req request) (era, error) {
 	sub, err := c.request(req, "server/discover", map[string]json.RawMessage{"_meta": probeMeta}, "")
@@ -569,7 +571,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	res, err := readAnswer(w.header.Get("Content-Type"), &w.body, id, nil)
 	if err == nil && res.Error != nil {
 		switch code := errorCode(res.Error); {
-		case code == mcpmessage.CodeMethodNotFound, code == mcpmessage.CodeInvalidParams, code == codeUnsupportedVersion, // a method, params or a version it does not take
+		case code == mcpmessage.CodeMethodNotFound, code == mcpmessage.CodeInvalidParams, code == mcpmessage.CodeUnsupportedVersion, // a method, params or a version it does not take
 			c.u.stdio(): // any code: 2026-07-28 leaves it to a stdio server, and the bridge counts it so too (stdio.eras.refuted); one byward wrote itself is post's err
 			st.dropLegacyVerdict(req)
 			err = fmt.Errorf("%w: a JSON-RPC error %d", errAnsweredAsVersion, code)
@@ -611,8 +613,9 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 // got an answer a 2026-07-28 server gives a 2025-11-25 request (HTTP 400, 404 or 405, a JSON-RPC
 // error for a method, params or a version it does not take, or Version), so the upstream may have been taken
 // for 2025-11-25 by mistake, and is not kept so for the rest of EraFor. HTTP 400 (the 2026-07-28
-// compatibility matrix) and 404 (a method it does not serve) are what a 2026-07-28 server gives; 405,
-// as probe reads it, the JSON-RPC error and the version are defensive. Over stdio that matrix leaves the
+// compatibility matrix) and 404 (a method it does not serve) are what a 2026-07-28 server gives, and
+// -32022 what go-sdk's gives when it speaks no older version; 405, as probe reads it, the other JSON-RPC
+// errors and the version are defensive. Over stdio that matrix leaves the
 // error code to the server, so any counts there (#1409): a 2025-11-25 server that refused one initialize
 // for another reason is only asked again, and found 2025-11-25 again, since a modern verdict takes a
 // DiscoverResult. A failure that says nothing of the era (the caller giving up, no answer, another HTTP

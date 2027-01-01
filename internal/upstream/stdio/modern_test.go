@@ -533,6 +533,10 @@ func TestOnlyAProbeTheProcessAnswersOrLetsTimeOutDecidesItsUsersEra(t *testing.T
 		// The same code path as Method not found: it pins that any error answer is a verdict.
 		{name: "answered Invalid request parameters, as the Python SDK does", command: []string{fakeBin, "-mcp", "-invaliddiscover"}, probeTimeout: time.Minute,
 			alice: http.StatusBadRequest, stopReasons: []string{"not_modern", "not_modern"}, bob: http.StatusBadRequest},
+		{name: "refused, as by a server of later versions only", command: []string{fakeBin, `-refusediscover={"supported":["2027-03-30"]}`, "-modern"}, probeTimeout: time.Minute,
+			alice: http.StatusOK, bob: http.StatusOK, bobProbes: "1"},
+		{name: "refused, as by a Go SDK server of older versions only", command: []string{fakeBin, "-mcp", `-refusediscover={"supported":["2025-11-25","2025-06-18"]}`}, probeTimeout: time.Minute,
+			alice: http.StatusBadRequest, stopReasons: []string{"not_modern", "not_modern"}, bob: http.StatusBadRequest},
 		// The timeout also covers sending the probe: one that runs out first is no verdict, a 502, so
 		// it is 500 ms, which a stalled machine does not spend before the send (#672).
 		{name: "not answered in time", command: []string{fakeBin, "-mcp", "-silentdiscover"}, probeTimeout: 500 * time.Millisecond, bound: 50 * time.Second,
@@ -684,6 +688,7 @@ func TestARequestThatEndsDuringTheProbeDecidesNothing(t *testing.T) {
 func TestAProbeAnswerOrProcessEndAlreadyThereDecidesOverTheOtherCases(t *testing.T) {
 	modern := []byte(`{"jsonrpc":"2.0","id":"byw-probe","result":{"supportedVersions":["2026-07-28"]}}`)
 	notModern := []byte(`{"jsonrpc":"2.0","id":"byw-probe","error":{"code":-32601,"message":"Method not found"}}`)
+	laterOnly := []byte(`{"jsonrpc":"2.0","id":"byw-probe","error":{"code":-32022,"message":"no","data":{"supported":["2027-03-30"]}}}`)
 	notAResult := func(result string) []byte { // valid JSON, not a DiscoverResult
 		return []byte(`{"jsonrpc":"2.0","id":"byw-probe","result":` + result + `}`)
 	}
@@ -698,6 +703,7 @@ func TestAProbeAnswerOrProcessEndAlreadyThereDecidesOverTheOtherCases(t *testing
 		{name: "a modern answer, and the process ended", answer: modern, ended: true, wantModern: true},
 		{name: "a modern answer, at the deadline", answer: modern, deadline: true, wantModern: true},
 		{name: "a modern answer, the process ended, at the deadline", answer: modern, ended: true, deadline: true, wantModern: true},
+		{name: "a refusal that lists a later version, and the process ended", answer: laterOnly, ended: true, wantModern: true},
 		{name: "an error answer, and the process ended", answer: notModern, ended: true},
 		{name: "an error answer, the process ended, at the deadline", answer: notModern, ended: true, deadline: true},
 		{name: "the process ended, at the deadline", ended: true, deadline: true, wantErr: true},
@@ -751,6 +757,57 @@ func TestAmbiguousModernRequestsAreRefusedBeforeAnyProcessStarts(t *testing.T) {
 	}
 	if b.m.Len() != 0 {
 		t.Fatalf("Len = %d, want no process for refused requests", b.m.Len())
+	}
+}
+
+// What a process's answer to the probe says of its era. An error says modern only when it is -32022 and
+// every version it lists is a modern one (#1204): a server that lists an older version too takes
+// initialize, which every client of an older version can use.
+func TestOnlyADiscoverResultOrARefusalThatListsModernVersionsAloneIsAModernAnswer(t *testing.T) {
+	refused := func(data string) string {
+		return `{"jsonrpc":"2.0","id":"byw-probe","error":{"code":-32022,"message":"no","data":` + data + `}}`
+	}
+	for name, tc := range map[string]struct {
+		answer string
+		modern bool
+	}{
+		"a DiscoverResult":                        {`{"jsonrpc":"2.0","id":"byw-probe","result":{"supportedVersions":["2026-07-28"]}}`, true},
+		"a DiscoverResult with an older version":  {`{"jsonrpc":"2.0","id":"byw-probe","result":{"supportedVersions":["2025-11-25","2026-07-28"]}}`, true},
+		"a DiscoverResult of a later version":     {`{"jsonrpc":"2.0","id":"byw-probe","result":{"supportedVersions":["2027-03-30"]}}`, true},
+		"a result without versions":               {`{"jsonrpc":"2.0","id":"byw-probe","result":{"supportedVersions":[]}}`, false},
+		"a later version":                         {refused(`{"supported":["2027-03-30"],"requested":"2026-07-28"}`), true},
+		"2026-07-28 itself":                       {refused(`{"supported":["2026-07-28"]}`), true},
+		"two later versions":                      {refused(`{"supported":["2028-01-01","2027-03-30"]}`), true},
+		"an older version":                        {refused(`{"supported":["2025-11-25"]}`), false},
+		"a later version, then an older":          {refused(`{"supported":["2027-03-30","2025-11-25"]}`), false},
+		"an older version, then a later":          {refused(`{"supported":["2025-11-25","2027-03-30"]}`), false},
+		"a version that is no date":               {refused(`{"supported":["draft"]}`), false},
+		"a later version and one that is no date": {refused(`{"supported":["2027-03-30","draft"]}`), false},
+		"no versions":                             {refused(`{"supported":[]}`), false},
+		"versions that are no list":               {refused(`{"supported":"2027-03-30"}`), false},
+		"a version that is no string":             {refused(`{"supported":["2027-03-30",1]}`), false},
+		"no list":                                 {refused(`{}`), false},
+		"no data":                                 {`{"jsonrpc":"2.0","id":"byw-probe","error":{"code":-32022,"message":"no"}}`, false},
+		"another error that lists a later one":    {`{"jsonrpc":"2.0","id":"byw-probe","error":{"code":-32601,"message":"no","data":{"supported":["2027-03-30"]}}}`, false},
+		"a missing capability (ADR-0003 §4)":      {`{"jsonrpc":"2.0","id":"byw-probe","error":{"code":-32021,"message":"no"}}`, false},
+	} {
+		if got := answersModern([]byte(tc.answer)); got != tc.modern {
+			t.Errorf("%s: modern %v, want %v", name, got, tc.modern)
+		}
+	}
+}
+
+// A client of a later version reaches a process that speaks that version only and so refuses byward's
+// probe, which asks for 2026-07-28 (#1204). Before, it got the 400 that sends a client to initialize.
+func TestAClientOfALaterVersionReachesAProcessThatSpeaksOnlyThat(t *testing.T) {
+	b := newBridge(t, func(c *Config) {
+		c.Command = []string{fakeBin, `-refusediscover={"supported":["2027-03-30"],"requested":"2026-07-28"}`, "-modern"}
+	})
+	body := strings.ReplaceAll(modernBody(`1`, "echo", "", `"tag":"later"`), modernVersion, "2027-03-30")
+	res := b.do(t, context.Background(), http.MethodPost, "alice", "", body, "MCP-Protocol-Version", "2027-03-30", "Mcp-Method", "echo")
+	raw, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"tag":"later"`) {
+		t.Fatalf("status %d, body %s; want the process's own answer", res.StatusCode, raw)
 	}
 }
 

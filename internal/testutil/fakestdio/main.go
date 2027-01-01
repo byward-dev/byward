@@ -45,7 +45,8 @@
 // and the answer to stderr;
 // -init=lognerror sends a notifications/message first, then an error of another code (-32022); -init=lognhold sends the
 // notification and answers only on SIGUSR1. Flag -silentdiscover makes serveMCP never answer server/discover,
-// and -invaliddiscover answer it with -32602;
+// and -invaliddiscover answer it with -32602; flag -refusediscover=<data>, before -modern too, makes either server
+// answer it with -32022 and that data (refuseDiscover);
 // flag -exitondiscover, given before -modern, makes serveModern exit with status 3 on reading it,
 // -otherera=<text>, before -modern too, makes the processes of a principal whose "<subject> <principal type>" contains text claim
 // the other era than the server's own, and serveMCP refuse everyone else's tools requests before
@@ -147,6 +148,10 @@ func main() {
 				serveModern()
 				return
 			}
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "-refusediscover="); ok { // before -modern, as -exitondiscover
+			refuseDiscover = json.RawMessage(`{"code":-32022,"message":"Unsupported protocol version","data":` + v + `}`)
 			continue
 		}
 		if v, ok := strings.CutPrefix(a, "-init="); ok {
@@ -483,6 +488,11 @@ var silentDiscover bool
 // -32602 "Invalid request parameters", as the Python SDK answers any request before initialize.
 var invalidDiscover bool
 
+// refuseDiscover (flag -refusediscover=<data>, given before -modern) is the JSON-RPC error serveMCP and
+// serveModern answer server/discover with, as a server that does not speak the version asked for does; nil
+// without the flag.
+var refuseDiscover json.RawMessage
+
 // otherEra (flag -otherera=<text>, given before -modern) is whether this process serves a principal whose
 // "<subject> <principal type>" contains text: it then answers server/discover as the other era than its server's own,
 // serveMCP with a DiscoverResult and serveModern with method not found, as a process its user has
@@ -631,6 +641,10 @@ func serveMCP() {
 		}
 		if m.Method == "server/discover" && otherEra {
 			result(m.ID, discoverResult)
+			continue
+		}
+		if m.Method == "server/discover" && refuseDiscover != nil {
+			write(message{ID: m.ID, Error: refuseDiscover})
 			continue
 		}
 		initialized = initialized || m.Method == "initialize"
@@ -993,6 +1007,10 @@ func serveModern() {
 					return
 				}
 				discovers.Add(1)
+				if refuseDiscover != nil {
+					write(message{ID: id, Error: refuseDiscover})
+					return
+				}
 				result(id, discoverResult)
 			case "echo":
 				write(message{ID: id, Result: m.Params})

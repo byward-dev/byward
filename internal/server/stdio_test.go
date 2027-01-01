@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -42,22 +41,17 @@ var fakeStdio = sync.OnceValues(func() (string, error) {
 		return "", err
 	}
 	fakeStdioDir = dir // before the build, so a failed one is removed too
-	bin := filepath.Join(dir, "fakestdio")
-	out, err := exec.Command("go", "build", "-o", bin, "../testutil/fakestdio").CombinedOutput() //nolint:gosec // G204: fixed go command; bin is our temp path
-	if err != nil {
-		return "", &buildError{out: string(out), err: err}
-	}
-	return bin, nil
+	return commanddir.Build(dir, "fakestdio")
 })
 
-type buildError struct {
-	out string
-	err error
-}
-
-func (e *buildError) Error() string {
-	return "build fake stdio upstream: " + e.err.Error() + "\n" + e.out
-}
+// goSDKStdio builds the go-sdk's MCP server (internal/testutil/gosdkstdio) once for the package, beside fakeStdio.
+var goSDKStdio = sync.OnceValues(func() (string, error) {
+	fake, err := fakeStdio()
+	if err != nil {
+		return "", err
+	}
+	return commanddir.Build(filepath.Dir(fake), "gosdkstdio")
+})
 
 // stdioProxy serves the fake stdio upstream behind Guard and the wired session binding, as New
 // would, with users alice and bob.

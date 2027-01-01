@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
@@ -450,7 +451,7 @@ func TestWhatTheGatewayCannotServeIsRefusedBeforeAnyUpstream(t *testing.T) {
 		{"Mcp-Name not the body's", call, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "a_y"}, 400, -32020},
 		{"Mcp-Method not the body's", call, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list", "Mcp-Name": "a_x"}, 400, -32020},
 		{"a key repeated beside the name", strings.Replace(call, `"name":"a_x"`, `"other":1,"other":2,"name":"a_x"`, 1), map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "a_x"}, 400, -32020},
-		{"the version outside _meta", `{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}`, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list"}, 400, codeUnsupportedVersion},
+		{"the version outside _meta", `{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}`, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list"}, 400, mcpmessage.CodeUnsupportedVersion},
 		{"no Mcp-Name", call, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call"}, 400, -32020},
 		{"MCP-Protocol-Version not the body's", call, map[string]string{"Mcp-Protocol-Version": "2025-11-25", "Mcp-Method": "tools/call", "Mcp-Name": "a_x"}, 400, -32020},
 		{"a 2025-11-25 initialize", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`, nil, 400, -32022},

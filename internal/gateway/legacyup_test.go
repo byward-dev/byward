@@ -377,6 +377,13 @@ func TestAProbesAnswerIsTheVerdict(t *testing.T) {
 	status := func(code int) func(http.ResponseWriter) {
 		return func(w http.ResponseWriter) { http.Error(w, "no session", code) }
 	}
+	refused := func(code int, data string) func(http.ResponseWriter) { // as 2026-07-28 has a server refuse a request
+		return func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"error":{"code":%d,"message":"no","data":%s}}`, code, data)
+		}
+	}
 	for _, c := range []struct {
 		name   string
 		probe  func(http.ResponseWriter)
@@ -386,6 +393,11 @@ func TestAProbesAnswerIsTheVerdict(t *testing.T) {
 		{"a 404", status(http.StatusNotFound), true},
 		{"a 405", status(http.StatusMethodNotAllowed), true},
 		{"a JSON-RPC error", answer(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}`), true},
+		// 2026-07-28 has these four say modern; byward tries initialize, which can correct a wrong verdict (ADR-0036 §3, #1204).
+		{"a JSON-RPC error that lists later versions only", answer(`{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"no","data":{"supported":["2099-01-01"]}}}`), true},
+		{"a 400 that lists later versions only", refused(-32022, `{"supported":["2099-01-01"]}`), true},
+		{"a 400 for a missing capability", refused(-32021, `{}`), true},
+		{"a 400 for a header mismatch", refused(-32020, `{}`), true},
 		{"versions without 2026-07-28", answer(`{"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2099-01-01"]}}`), true},
 		{"no versions", answer(`{"jsonrpc":"2.0","id":1,"result":{}}`), true},
 		{"versions with 2026-07-28", answer(`{"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2025-11-25","2026-07-28"]}}`), false},
@@ -627,6 +639,7 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 		{name: "unsupported version", init: refuseRPC(-32022), probes: 2},
 		{name: "any error of a stdio upstream's", init: refuseRPC(-32603), stdio: true, probes: 2},
 		{name: "an older version of a stdio upstream's", version: "2025-06-18", stdio: true, probes: 1},
+		{name: "a missing capability", init: refuseRPC(-32021), probes: 1},
 		{name: "the 2026-07-28 version", version: Version, probes: 2},
 		{name: "an internal error", init: refuseRPC(-32603), probes: 1},
 		{name: "an invalid request", init: refuseRPC(-32600), probes: 1},
