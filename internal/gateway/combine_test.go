@@ -270,6 +270,7 @@ type scriptedEvents struct {
 	store.Events
 	mu      sync.Mutex // two upstreams' writes may be under way at once
 	answers []answerTo
+	panics  bool        // instead of refusing a write
 	tried   []time.Time // when each write began
 	taken   []string    // the callers whose write was taken
 }
@@ -283,6 +284,9 @@ func (s *scriptedEvents) PublishEvent(ctx context.Context, e store.Event) (int64
 	case <-time.After(a.after):
 	case <-ctx.Done():
 		return 0, ctx.Err()
+	}
+	if !a.taken && s.panics {
+		panic("publish")
 	}
 	if !a.taken {
 		return 0, errors.New("down")
@@ -686,6 +690,48 @@ func TestAPanicInOneListChangesWriteKeepsTheOthers(t *testing.T) {
 			t.Errorf("events %q after the panic, want resources too", got)
 		}
 	})
+}
+
+// A recovery's write that fails, also in a panic, leaves none of the other callers out. While byward serves,
+// theirs are written too; once Close began, they are counted. Their streams here are told either way.
+func TestARecoveryWriteThatFailsLeavesNoOtherCallerOut(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		closing, panics bool
+		tried, lines    int
+		more            []string
+	}{
+		{"refused while serving", false, false, 3, 3, nil},
+		{"a panic while serving", false, true, 3, 3, nil},
+		{"refused while closing", true, false, 1, 1, []string{"b 2"}},
+		{"a panic while closing", true, true, 1, 1, []string{"b 2"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g, events, logs := scriptedGateway(t, answerTo{0, false})
+			events.panics = c.panics
+			callers := []string{"alice", "bob", "carol"}
+			subs := subscribeEach(t, g, callers...)
+			for _, who := range callers {
+				g.lists.put(listKey{"user\x00" + who, "b", Tools}, &upstreamList{at: g.c.Now()}) // failed
+			}
+			if c.closing {
+				g.stopCombining()
+			}
+			g.recovered("", "b", Tools)
+			if err := g.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			for who, ch := range subs {
+				if got := received(ch); len(got) != 1 {
+					t.Errorf("%s's stream heard %v, want b's recovery once", who, got)
+				}
+			}
+			if len(events.tried) != c.tried {
+				t.Errorf("%d writes, want %d", len(events.tried), c.tried)
+			}
+			checkUnpublished(t, logs, c.lines, c.more...)
+		})
+	}
 }
 
 // Two kinds' recoveries can both have a write under way when the first of them fails: the second failure keeps

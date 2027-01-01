@@ -147,10 +147,7 @@ func (g *Gateway) write(upstream string, l callerList) {
 				return
 			}
 			closing := c.closing.Err() != nil
-			var err error
-			if p := contain(g.c.Lifetime, g.c.Log, upstream, func() { err = g.publish(ls[0].caller, upstream, ls[0].kind) }); p != nil {
-				err = p
-			}
+			err := g.publish(ls[0].caller, upstream, ls[0].kind)
 			if err == nil {
 				g.moreUnpublished(upstream, failed-1)
 				failed = 0

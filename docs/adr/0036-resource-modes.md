@@ -748,6 +748,7 @@ decides something):
         for each caller whose list had failed: it needs a client's failed list first, so an upstream
         cannot bring one about by sending. Its writes at shutdown end with the first that fails too
         (#1420): otherwise a store that doesn't answer would be waited for once for each of those callers.
+        A store that is slow but takes each write is still waited for, once for each change.
         _Rejected:_ one write for every caller of an upstream and kind, which would tell callers of
         lists that are not theirs (invariant 13); rounds per caller, where an upstream with many
         callers could still fill the store with writes at once; writing within the round, where

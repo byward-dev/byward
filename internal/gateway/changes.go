@@ -66,7 +66,8 @@ func (g *Gateway) tell(caller, upstream string, k *Kind) {
 	}
 }
 
-// publish publishes the change to the store, when there is one.
+// publish publishes the change to the store, when there is one. A store that panics has failed the write
+// (contain), so the changes that wait behind it are still told.
 func (g *Gateway) publish(caller, upstream string, k *Kind) error {
 	if g.c.Events == nil {
 		return nil
@@ -74,7 +75,10 @@ func (g *Gateway) publish(caller, upstream string, k *Kind) error {
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
 	e := store.Event{Resource: g.c.Resource, Caller: caller, Upstream: upstream, Kind: k.field, Replica: g.c.Replica, At: g.c.Now()}
-	_, err := g.c.Events.PublishEvent(ctx, e)
+	var err error
+	if p := contain(ctx, g.c.Log, upstream, func() { _, err = g.c.Events.PublishEvent(ctx, e) }); p != nil {
+		return p
+	}
 	return err
 }
 
