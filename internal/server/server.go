@@ -227,6 +227,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 	var checks []health.Check
 	var background func(context.Context)
 	var closeStore func() error
+	var lastRevocations func(context.Context)
 	var a *auth
 	if !cfg.NoAuth {
 		var err error
@@ -282,11 +283,11 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 		}
 		checks = a.checks
 		background = func(ctx context.Context) { a.background(ctx, follow) } // follow is nil without a gateway resource
-		closeStore = a.closeStore
+		closeStore, lastRevocations = a.closeStore, a.lastRevocations
 	}
 	h := Handler(cfg, log, mounts, register, o)
 	s := &Servers{Public: hardened(cfg.Listen, h, log), Health: health.New(log, checks...), background: background,
-		closeStore: closeStore, drainUpstream: lifecycle.drain, closeUpstream: lifecycle.shutdown, killUpstream: lifecycle.kill}
+		lastRevocations: lastRevocations, closeStore: closeStore, drainUpstream: lifecycle.drain, closeUpstream: lifecycle.shutdown, killUpstream: lifecycle.kill}
 	s.Public.TLSConfig = tlsConfig
 	if cfg.InternalListen != "" {
 		mux := http.NewServeMux()

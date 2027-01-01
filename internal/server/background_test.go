@@ -213,8 +213,8 @@ func TestBackgroundWorkStopsWhenServingEndsOnItsOwn(t *testing.T) {
 	}
 }
 
-// Run releases the store when it returns, after the background work has stopped, and also when the
-// server never listened, so a failed start does not leak it.
+// Run releases the store when it returns, after the background work has stopped and the last try of the
+// failed revocations (#1319), which shares the shutdown's deadline, and also when the server never listened, so a failed start does not leak it.
 func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -226,8 +226,8 @@ func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 		wantErr    bool
 		want       string
 	}{
-		{"after serving", "127.0.0.1:0", false, "background stopped, store closed"},
-		{"after a failed listen", busy.Addr().String(), true, "store closed"},
+		{"after serving", "127.0.0.1:0", false, "background stopped, last revocations, store closed"},
+		{"after a failed listen", busy.Addr().String(), true, "last revocations, store closed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var events []string // Run's goroutine appends after the background work has ended
@@ -237,6 +237,12 @@ func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 					close(started)
 					<-ctx.Done()
 					events = append(events, "background stopped")
+				},
+				lastRevocations: func(ctx context.Context) {
+					if end, ok := ctx.Deadline(); !ok || time.Until(end) > stopBudget || ctx.Err() != nil {
+						t.Errorf("the last revocations' deadline %v (%v), want the shutdown's own, still ahead", end, ctx.Err())
+					}
+					events = append(events, "last revocations")
 				},
 				closeStore: func() error { events = append(events, "store closed"); return nil }}
 			ctx, cancel := context.WithCancel(context.Background())

@@ -23,7 +23,11 @@ type Servers struct {
 	Health   *health.Health
 
 	background func(ctx context.Context) // nil without authentication; runs while the public listener serves
-	closeStore func() error              // nil without authentication; releases the store once Run is done
+	// lastRevocations tries the revocations the store failed to save once more, in the time the
+	// shutdown has left; nil without authentication. The background work that retries them ends at the
+	// stop signal, and a request finishing detached may add one after it (#1319).
+	lastRevocations func(context.Context)
+	closeStore      func() error // nil without authentication; releases the store once Run is done
 	// drainUpstream ends the upstream's open subscriptions with a completion result before the
 	// public listener cancels its requests; nil without a stdio upstream or a gateway resource.
 	drainUpstream func()
@@ -121,6 +125,9 @@ func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 				log.Warn("closing the store timed out", "error", exit.context().Err())
 			}
 		}()
+	}
+	if s.lastRevocations != nil {
+		defer func() { s.lastRevocations(exit.context()) }() // runs before closeStore, once the handlers have returned
 	}
 	stopUpstream := func() {}
 	if s.closeUpstream != nil {

@@ -838,3 +838,26 @@ func TestAbandonedSignInsLeaveTheBrowserAtMostMaxLoginsLoginCookies(t *testing.T
 		browser = browser.apply(res)
 	}
 }
+
+// An Allow that revoke-user overtakes, after its grant was stored and before its consent was, is not
+// remembered (#1319; storetest ARetainedCutOffRefusesEarlierConsents).
+func TestAnAllowThatRevokeUserOvertakesIsNotRemembered(t *testing.T) {
+	e := newEnv(t, withRemember(t, nil))
+	var once sync.Once
+	e.st.AfterCall("PutCode", func(context.Context) {
+		once.Do(func() {
+			cut := e.now.Add(time.Second)
+			if _, err := e.st.Store.RevokeSubject(t.Context(), user(e).Subject, cut, cut); err != nil {
+				t.Error(err)
+			}
+		})
+	})
+	if h := e.remember(t, nil); h != nil {
+		t.Fatal("the hint cookie was set for an Allow from before the cut-off")
+	}
+	e.now = e.now.Add(time.Minute)
+	h := e.remember(t, nil) // a later Allow is remembered as usual
+	if h == nil || !skipped(e.authorizeWith(t, nil, h)) {
+		t.Fatal("an Allow from after the cut-off was not remembered")
+	}
+}

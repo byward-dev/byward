@@ -1177,7 +1177,7 @@
       "type": "timeseries",
       "title": "Grants revoked",
       "id": 27,
-      "description": "Grants revoked, by reason (grant_revoked); see docs/reference/observability.md#grant_revoked-reasons.",
+      "description": "Grants revoked, by reason (grant_revoked, outcome success: one that failed is counted when its retry works); see docs/reference/observability.md#grant_revoked-reasons.",
       "datasource": {
         "type": "loki",
         "uid": "${loki}"
@@ -1207,7 +1207,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"grant_revoked\" [$__auto]))",
+          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"grant_revoked\" | outcome=\"success\" [$__auto]))",
           "legendFormat": "{{reason}}",
           "datasource": {
             "type": "loki",

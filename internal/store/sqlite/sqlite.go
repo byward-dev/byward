@@ -703,9 +703,9 @@ func (s *Store) RefreshToken(ctx context.Context, hash [sha256.Size]byte, now ti
 }
 
 // RotateRefreshToken implements store.RefreshTokens: one IMMEDIATE transaction. A reuse commits
-// the revocation and still reports ErrReused.
+// the revocation and still reports ErrReused, as one past MaxRotated does ErrRotatedTooOften.
 func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) error {
-	reused := false
+	var ended error // why the rotation revoked the grant instead
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var grantID string
 		var idle, epoch int64
@@ -733,7 +733,7 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 			var curRotated sql.NullInt64
 			err := tx.QueryRowContext(ctx, "SELECT rotated_at FROM refresh_tokens WHERE hash = ?", successor).Scan(&curRotated)
 			if errors.Is(err, sql.ErrNoRows) || (err == nil && (curRotated.Valid || !store.WithinGrace(fromMicros(rotated.Int64), r.Now, r.Grace))) {
-				reused = true
+				ended = store.ErrReused
 				return revokeGrant(ctx, tx, grantID, r.Now)
 			}
 			if err != nil {
@@ -742,6 +742,17 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 			rotating = successor
 			if _, err := tx.ExecContext(ctx, "UPDATE refresh_tokens SET successor = ? WHERE hash = ?", r.Next.Hash[:], r.Old[:]); err != nil {
 				return err
+			}
+		}
+		if r.MaxRotated > 0 {
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM refresh_tokens
+				WHERE grant_id = ? AND rotated_at IS NOT NULL AND idle_expires_at > ? LIMIT ?)`, grantID, micros(r.Now), r.MaxRotated).Scan(&n); err != nil {
+				return err
+			}
+			if n >= r.MaxRotated {
+				ended = store.ErrRotatedTooOften
+				return revokeGrant(ctx, tx, grantID, r.Now)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE refresh_tokens SET rotated_at = ?, successor = ? WHERE hash = ?",
@@ -759,8 +770,8 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 		}
 		return nil
 	})
-	if err == nil && reused {
-		return store.ErrReused
+	if err == nil {
+		return ended
 	}
 	return err
 }
@@ -964,6 +975,14 @@ func (s *Store) RememberConsent(ctx context.Context, c store.Consent) error {
 		shown, shownAt = new(c.Lifetime.Microseconds()), new(micros(c.ApprovedAt))
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
+		var n int // as CreateGrant
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM revocations WHERE (subject = ? OR scope = 'all') AND before > ?",
+			k.Subject, micros(c.ApprovedAt)).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return store.ErrRevoked
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at,
 				shown_lifetime, shown_lifetime_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

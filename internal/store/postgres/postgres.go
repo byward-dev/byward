@@ -394,11 +394,15 @@ func (s *Store) RefreshToken(ctx context.Context, hash [sha256.Size]byte, now ti
 }
 
 // RotateRefreshToken implements store.RefreshTokens: one SERIALIZABLE transaction. A reuse commits
-// the revocation and still reports ErrReused.
+// the revocation and still reports ErrReused, as one past MaxRotated does ErrRotatedTooOften.
 func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) error {
-	reused := false
-	err := s.write(ctx, func(tx pgx.Tx) error {
-		reused = false // set again by each attempt
+	full, err := s.rotatedOften(ctx, r)
+	if err != nil {
+		return err
+	}
+	var ended error // why the rotation revoked the grant instead
+	err = s.write(ctx, func(tx pgx.Tx) error {
+		ended = nil // set again by each attempt
 		var grantID string
 		var idle time.Time
 		var rotated *time.Time
@@ -426,7 +430,7 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 			var curRotated *time.Time
 			err := tx.QueryRow(ctx, "SELECT rotated_at FROM refresh_tokens WHERE hash = $1", successor).Scan(&curRotated)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && (curRotated != nil || !store.WithinGrace(*rotated, ts(r.Now), r.Grace))) {
-				reused = true
+				ended = store.ErrReused
 				return revokeGrant(ctx, tx, grantID, r.Now)
 			}
 			if err != nil {
@@ -436,6 +440,10 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 			if _, err := tx.Exec(ctx, "UPDATE refresh_tokens SET successor = $1 WHERE hash = $2", r.Next.Hash[:], r.Old[:]); err != nil {
 				return err
 			}
+		}
+		if full {
+			ended = store.ErrRotatedTooOften
+			return revokeGrant(ctx, tx, grantID, r.Now)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE refresh_tokens SET rotated_at = $1, successor = $2 WHERE hash = $3",
 			ts(r.Now), r.Next.Hash[:], rotating); err != nil {
@@ -452,10 +460,25 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 		}
 		return nil
 	})
-	if err == nil && reused {
-		return store.ErrReused
+	if err == nil {
+		return ended
 	}
 	return err
+}
+
+// rotatedOften reports whether the grant r rotates a token of holds r.MaxRotated rotated ones. It
+// counts before the rotation's transaction: in it, under SERIALIZABLE, the rows and index pages the
+// count read would make concurrent rotations of other grants fail and retry (#1319).
+func (s *Store) rotatedOften(ctx context.Context, r store.RotateRequest) (bool, error) {
+	if r.MaxRotated <= 0 {
+		return false, nil
+	}
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM refresh_tokens
+		WHERE grant_id = $1 AND rotated_at IS NOT NULL AND idle_expires_at > $2 LIMIT $3) AS held`, r.Next.GrantID, ts(r.Now), r.MaxRotated).Scan(&n); err != nil {
+		return false, fmt.Errorf("postgres store: rotated tokens: %w", err)
+	}
+	return n >= r.MaxRotated, nil
 }
 
 // Revocations implements store.Revocations.
@@ -735,6 +758,14 @@ func (s *Store) RememberConsent(ctx context.Context, c store.Consent) error {
 		shown, shownAt = new(c.Lifetime.Microseconds()), new(ts(c.ApprovedAt))
 	}
 	return s.write(ctx, func(tx pgx.Tx) error {
+		var revoked bool // as CreateGrant
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM revocations WHERE (subject = $1 OR scope = 'all') AND before > $2)",
+			k.Subject, ts(c.ApprovedAt)).Scan(&revoked); err != nil {
+			return err
+		}
+		if revoked {
+			return store.ErrRevoked
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at,
 				shown_lifetime, shown_lifetime_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)

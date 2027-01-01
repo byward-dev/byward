@@ -52,6 +52,12 @@ const (
 	// client's redirect URI) never sign the user out. A code lives CodeLifetime, so a user rarely
 	// has more than a few in flight.
 	MaxPendingGrantsPerSubject = 20
+	// MaxRotationsPerGrant ends a grant whose refresh token was rotated this often within its idle
+	// lifetime (#1319): the rotated tokens are kept that long to recognise a reuse, and a grant is
+	// revoked with all of them in one transaction, which must fit StoreCallTimeout. A client that
+	// refreshes as each token expires stays at about half, at the settings' limits: 5-minute access
+	// tokens and 89 days idle make 25,632.
+	MaxRotationsPerGrant = 50000
 )
 
 // ReasonGrantCap is grant_revoked's reason for a grant ended by MaxGrantsPerSubject or
@@ -203,6 +209,8 @@ type Broker struct {
 	// audWarned holds the clients this replica warned about for their client assertion's aud form
 	// (observeAssertionAud): bounded.
 	audWarned *logging.Limiter
+	// unsaved holds the revocations the store failed to save, for RetryRevocations: bounded.
+	unsaved unsavedRevocations
 }
 
 // New checks cfg.
