@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -240,113 +241,209 @@ func TestAListChangeHeardWhileClosingIsToldAtOnce(t *testing.T) {
 	}
 }
 
-// write is how a scripted store answers one write: after the given time, or once its caller gives up.
-type write struct {
+// answerTo is how a scripted store answers one write: after the given time, or once its caller gives up.
+type answerTo struct {
 	after time.Duration
 	taken bool
 }
 
 // scriptedEvents is a store that answers its writes as listed, the last of them for every later one too.
+// Its fields are read once the publishing goroutine is idle (synctest.Wait).
 type scriptedEvents struct {
 	store.Events
-	writes []write
-	tries  int // read once the publishing goroutine is idle (synctest.Wait)
+	answers []answerTo
+	tried   []time.Time // when each write began
+	taken   []string    // the callers whose write was taken
 }
 
-func (s *scriptedEvents) PublishEvent(ctx context.Context, _ store.Event) (int64, error) {
-	w := s.writes[min(s.tries, len(s.writes)-1)]
-	s.tries++
+func (s *scriptedEvents) PublishEvent(ctx context.Context, e store.Event) (int64, error) {
+	a := s.answers[min(len(s.tried), len(s.answers)-1)]
+	s.tried = append(s.tried, time.Now())
 	select {
-	case <-time.After(w.after):
+	case <-time.After(a.after):
 	case <-ctx.Done():
 		return 0, ctx.Err()
 	}
-	if !w.taken {
+	if !a.taken {
 		return 0, errors.New("down")
 	}
-	return int64(s.tries), nil
+	s.taken = append(s.taken, strings.TrimPrefix(e.Caller, "user\x00"))
+	return int64(len(s.tried)), nil
 }
 
-// A store that fails holds up no caller's stream on this replica within a round, and the next round for
-// less than twice publishTimeout, however many callers wait: a round gives up its other writes once
-// failed ones have together taken publishTimeout, whoever timed them out, and logs how many. Writes
-// taken cost none of it, nor do those refused at once. The next round begins a second after the last
-// one ended.
-func TestAStoreThatDoesNotAnswerHoldsUpARoundForABoundedTime(t *testing.T) {
+// scriptedGateway is a gateway resource with upstreams a and b that publishes to a store answering as
+// listed. Its log is production's, which drops a key it does not know.
+func scriptedGateway(t *testing.T, answers ...answerTo) (*Gateway, *scriptedEvents, *logsink.Buffer) {
+	events, logs := &scriptedEvents{Events: memstore.New(), answers: answers}, &logsink.Buffer{}
+	g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
+	g.c.Resource, g.c.Changes, g.c.Events, g.c.Log = "g", NewHub(), events, logging.New(logs, "json")
+	return g, events, logs
+}
+
+// However slow the store is, a caller's streams on this replica are told of a change within a second,
+// while other callers' writes wait.
+func TestAStoreHoldsUpNoStreamOnItsReplica(t *testing.T) {
 	callers := []string{"user\x00alice", "user\x00bob", "user\x00carol", "user\x00erin", "user\x00frank"}
-	for _, c := range []struct {
-		name     string
-		writes   []write // the first is another caller's, in the round before
-		tries    int     // the writes tried for the 5 callers
-		givenUp  string  // in the log; "" for none
-		warnings int     // that say so
-	}{
-		{"silent", []write{{time.Hour, false}}, 1, `"suppressed":4`, 1},
-		{"giving up by itself after 2 s", []write{{2 * time.Second, false}}, 3, `"suppressed":2`, 1},
-		{"refusing at once", []write{{0, false}}, 5, "", 0},
-		{"slow, and failing now and then", []write{{0, true}, {4 * time.Second, true}, {3 * time.Second, false}, {4 * time.Second, true}, {3 * time.Second, false}}, 4, `"suppressed":1`, 1},
+	for name, answer := range map[string]answerTo{
+		"answering after 4 s": {4 * time.Second, true},
+		"silent":              {time.Hour, false},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				events := &scriptedEvents{Events: memstore.New(), writes: c.writes}
-				g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
+				g, _, _ := scriptedGateway(t, answer)
 				defer func() { _ = g.Close(context.Background()) }()
-				var logs logsink.Buffer
-				g.c.Resource, g.c.Changes, g.c.Events, g.c.Log = "g", NewHub(), events, logging.New(&logs, "json") // production's, which drops a key it does not know
 				subs := map[string]<-chan ListChange{}
 				for _, who := range callers {
 					ch, cancel := g.c.Changes.Subscribe("g", who)
 					defer cancel()
 					subs[who] = ch
 				}
+				told := func(when string, want int) {
+					t.Helper()
+					synctest.Wait()
+					for _, who := range callers {
+						if got := received(subs[who]); len(got) != want {
+							t.Errorf("%s: %q heard %v, want %d changes", when, who, got, want)
+						}
+					}
+				}
 				g.states["a"].heard("user\x00dave", Tools) // a round of its own, which the others wait for
 				synctest.Wait()
-				for _, who := range callers {
-					g.states["a"].heard(who, Tools)
-				}
-				time.Sleep(min(c.writes[0].after, publishTimeout) + time.Second - time.Millisecond)
-				synctest.Wait()
-				for _, who := range callers {
-					if got := received(subs[who]); len(got) != 0 {
-						t.Errorf("%q heard %v within a second of the last round's end", who, got)
+				for _, k := range []*Kind{Tools, Prompts} {
+					for _, who := range callers {
+						g.states["a"].heard(who, k)
 					}
-				}
-				time.Sleep(time.Millisecond)
-				synctest.Wait()
-				for _, who := range callers {
-					if got := received(subs[who]); len(got) != 1 {
-						t.Errorf("%q heard %v as the round began, want one change", who, got)
-					}
-				}
-				time.Sleep(time.Minute)
-				synctest.Wait()
-				if got := events.tries - 1; got != c.tries {
-					t.Errorf("%d of the round's 5 writes tried, want %d", got, c.tries)
-				}
-				if got := strings.Count(logs.String(), `"suppressed"`); got != c.warnings || !strings.Contains(logs.String(), c.givenUp) {
-					t.Errorf("logs %s, want %d warnings of writes given up, with %s", logs.String(), c.warnings, cmp.Or(c.givenUp, "none"))
+					time.Sleep(time.Second - time.Millisecond)
+					told("within the second", 0)
+					time.Sleep(time.Millisecond)
+					told("a second after the last round", 1)
 				}
 			})
 		})
 	}
 }
 
-// A panic while one round is told ends neither the process nor the upstream's later changes.
-func TestListChangesAreToldAfterAPanicInOne(t *testing.T) {
+// An upstream's changes are written one at a time. While the store fails, one is tried a second, or a
+// second after a write that timed out, and the others wait, so those of a short outage still reach the
+// other replicas. Of writes that fail in a row, one is logged, then how many more.
+func TestListChangesWaitForAStoreThatFails(t *testing.T) {
+	const s = time.Second
+	for _, c := range []struct {
+		name      string
+		answers   []answerTo      // the first is for dave's change, told in a round before the others'
+		tried     []time.Duration // from dave's
+		taken     []string
+		unwritten int    // log lines that one was not published
+		more      string // the log's count of more; "" for none
+	}{
+		{"slow", []answerTo{{4 * s, true}}, []time.Duration{0, 4 * s, 8 * s, 12 * s}, []string{"dave", "alice", "bob", "carol"}, 0, ""},
+		{"silent, then answering", []answerTo{{time.Hour, false}, {time.Hour, false}, {0, true}}, []time.Duration{0, 6 * s, 12 * s, 12 * s}, []string{"bob", "carol"}, 1, `"suppressed":1`},
+		{"refusing", []answerTo{{0, true}, {0, false}}, []time.Duration{0, s, 2 * s, 3 * s}, []string{"dave"}, 1, `"suppressed":2`},
+		{"refusing now and then", []answerTo{{0, true}, {0, false}, {0, true}, {0, false}}, []time.Duration{0, s, 2 * s, 2 * s}, []string{"dave", "bob"}, 2, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g, events, logs := scriptedGateway(t, c.answers...)
+				defer func() { _ = g.Close(context.Background()) }()
+				began := time.Now()
+				g.states["a"].heard("user\x00dave", Tools)
+				synctest.Wait()
+				for _, who := range []string{"alice", "bob", "carol"} {
+					g.states["a"].heard("user\x00"+who, Tools)
+				}
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				var tried []time.Duration
+				for _, at := range events.tried {
+					tried = append(tried, at.Sub(began))
+				}
+				if !slices.Equal(tried, c.tried) || !slices.Equal(events.taken, c.taken) {
+					t.Errorf("tried at %v, taken %q; want %v, %q", tried, events.taken, c.tried, c.taken)
+				}
+				log := logs.String()
+				if got := strings.Count(log, `"a list change was not published`); got != c.unwritten {
+					t.Errorf("%d lines that a change was not published, want %d: %s", got, c.unwritten, log)
+				}
+				if got := strings.Contains(log, `"suppressed"`); got != (c.more != "") || !strings.Contains(log, c.more) {
+					t.Errorf("logs %s, want how many more: %s", log, cmp.Or(c.more, "none"))
+				}
+			})
+		})
+	}
+}
+
+// Close waits for one write a silent store does not answer, not for one per caller, and logs how many
+// it gave up.
+func TestCloseGivesUpTheListChangesASilentStoreDoesNotTake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, events, logs := scriptedGateway(t, answerTo{time.Hour, false})
+		for _, who := range []string{"alice", "bob", "carol"} {
+			g.states["a"].heard("user\x00"+who, Tools)
+			synctest.Wait()
+		}
+		began := time.Now()
+		if err := g.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(began); took != publishTimeout || len(events.tried) != 1 {
+			t.Errorf("Close took %v over %d writes, want %v over 1", took, len(events.tried), publishTimeout)
+		}
+		if !strings.Contains(logs.String(), `"suppressed":2`) {
+			t.Errorf("logs %s, want 2 more not published", logs.String())
+		}
+	})
+}
+
+// Changes heard while Close begins are each written by the time it returns: none starts a goroutine
+// that Close does not wait for.
+func TestListChangesHeardAsCloseBeginsAreWritten(t *testing.T) {
+	for i := range 200 {
+		events := memstore.New()
+		g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
+		g.c.Resource, g.c.Events = "g", events
+		var listeners sync.WaitGroup
+		for j := range 8 {
+			listeners.Go(func() {
+				time.Sleep(time.Duration((i+j)%8) * 20 * time.Microsecond)
+				g.states[[]string{"a", "b"}[j%2]].heard("user\x00"+strconv.Itoa(j), Tools)
+			})
+		}
+		time.Sleep(time.Duration(i%8) * 20 * time.Microsecond)
+		if err := g.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		listeners.Wait() // which Close waits for in production (upstreamState.close)
+		es, _, err := events.EventsSince(context.Background(), 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(es) != 8 {
+			t.Fatalf("run %d: %d events of 8 callers' changes", i, len(es))
+		}
+	}
+}
+
+// A panic in one change's write ends neither the process nor the writes that wait behind it.
+func TestAPanicInOneListChangesWriteKeepsTheOthers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		events := memstore.New()
-		var once sync.Once
-		events.AfterCall("PublishEvent", func(context.Context) { once.Do(func() { panic("publish") }) })
+		writes := 0
+		events.AfterCall("PublishEvent", func(context.Context) {
+			if writes++; writes == 2 {
+				panic("publish")
+			}
+		})
 		g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
 		defer func() { _ = g.Close(context.Background()) }()
 		g.c.Resource, g.c.Events, g.c.Replica = "g", events, "r1"
 		g.states["a"].heard("user\x00alice", Tools)
 		synctest.Wait()
-		g.states["a"].heard("user\x00alice", Prompts)
-		time.Sleep(combineFor)
+		g.states["a"].heard("user\x00alice", Prompts) // its write panics, once stored
+		g.states["a"].heard("user\x00alice", Resources)
+		time.Sleep(time.Minute)
 		synctest.Wait()
-		if got := eventKinds(t, events, "a"); !slices.Equal(got, []string{"tools", "prompts"}) {
-			t.Errorf("events %q after the panic, want tools, then prompts", got)
+		if got := eventKinds(t, events, "a"); !slices.Equal(got, []string{"tools", "prompts", "resources"}) {
+			t.Errorf("events %q after the panic, want resources too", got)
 		}
 	})
 }

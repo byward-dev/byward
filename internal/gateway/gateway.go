@@ -204,8 +204,8 @@ var ReplicaLocal = map[string]replica.Local{
 		Across: "a state naming another replica's ID is relayed there through the store (relay.go)"},
 	"Gateway.relayed": {Holds: "the goroutines resuming calls whose answers came through the store relay",
 		Across: "each resumes a call parked on this replica; its outcome goes back through the store"},
-	"Gateway.combined": {Holds: "the list changes upstreams sent here that wait for that upstream's next round: the rest of the one under way, and combineFor (§10 as amended)",
-		Across: "each replica combines what its own listeners hear; each round reaches the others through the store"},
+	"Gateway.combined": {Holds: "the list changes upstreams sent here that wait for that upstream's next round, at most combineFor, and those told here that wait for the store (§10 as amended)",
+		Across: "each replica combines what its own listeners hear; each change reaches the others through the store"},
 	"Gateway.states": {Holds: "each upstream's era (a stdio upstream's for each caller, #1323), the callers' sessions with a 2025-11-25 upstream (§3), and the callers' listens to a 2026-07-28 one (§10)",
 		Across: "a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own; " +
 			"a legacy client's are sealed into its session at initialize, and any replica adopts them, numbering its requests under a random prefix drawn at each adoption (§10); a stdio upstream's never are (§14); " +

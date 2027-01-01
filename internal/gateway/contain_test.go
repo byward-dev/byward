@@ -562,7 +562,7 @@ var outside = map[string]struct {
 	"New":           {[]string{"time.Now", "time.Since", "wait.reset", "pause", "wait.failed", "time.Now"}, "the pick-up waits before it goes on"},
 	"catalogue":     {[]string{"req.r.Context", "g.c.Now", "lastGood"}, "after a panic, the list left in its place"},
 	"close":         {[]string{"ctx.Done"}, "it waits for a session still opening"},
-	"combine":       {[]string{"c.take", "pause"}, "what waits is taken, and the next round waited for"},
+	"combine":       {[]string{"c.take", "g.write", "pause"}, "what waits is taken and handed on to be written, and the next round waited for"},
 	"hold":          {[]string{"g.parks.take"}, "the park timer takes the call, whose end is contained"},
 	"holdListen":    {[]string{"st.unhold", "pause"}, "the listen is let go, or waits before it goes on"},
 	"leftOut":       {[]string{"g.drop"}, "after a panic, room for another retry loop"},
@@ -571,6 +571,7 @@ var outside = map[string]struct {
 	"listening":     {[]string{"cancel"}, "after a panic, the GET ends"},
 	"openUpstreams": {[]string{"g.c.Log.WarnContext", "o.u.st.closeLater"}, "a log line, and later, which contains"},
 	"streamed":      {[]string{"sw.end", "c.serve"}, "conn.serve contains the handler; its end closes the stream"},
+	"write":         {[]string{"c.take", "g.moreUnpublished", "g.moreUnpublished", "g.unpublished", "pause", "g.moreUnpublished", "c.leave"}, "what waits is taken, log lines, and the wait after a failed write"},
 }
 
 // Every goroutine the gateway starts, by go, a WaitGroup's Go or time.AfterFunc, does its work in

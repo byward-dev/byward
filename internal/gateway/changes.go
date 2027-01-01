@@ -50,23 +50,26 @@ func (g *Gateway) announce(caller, upstream string, k *Kind) {
 // other replica, are told.
 func (g *Gateway) tell(caller, upstream string, k *Kind) {
 	g.toStreams(caller, upstream, k)
-	g.publish(caller, upstream, k)
+	if err := g.publish(caller, upstream, k); err != nil {
+		g.unpublished(upstream, k, err)
+	}
 }
 
-// publish publishes the change to the store, when there is one, and reports false when the store did
-// not take it.
-func (g *Gateway) publish(caller, upstream string, k *Kind) (taken bool) {
+// publish publishes the change to the store, when there is one.
+func (g *Gateway) publish(caller, upstream string, k *Kind) error {
 	if g.c.Events == nil {
-		return true
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
 	e := store.Event{Resource: g.c.Resource, Caller: caller, Upstream: upstream, Kind: k.field, Replica: g.c.Replica, At: g.c.Now()}
-	if _, err := g.c.Events.PublishEvent(ctx, e); err != nil {
-		g.c.Log.Warn("a list change was not published to the other replicas", "upstream", upstream, "method", k.list, "error", err)
-		return false
-	}
-	return true
+	_, err := g.c.Events.PublishEvent(ctx, e)
+	return err
+}
+
+// unpublished logs that a change to upstream's list of k did not reach the store, for err.
+func (g *Gateway) unpublished(upstream string, k *Kind, err error) {
+	g.c.Log.Warn("a list change was not published to the other replicas", "upstream", upstream, "method", k.list, "error", err)
 }
 
 // Follow applies, on this replica, the list changes the other replicas publish to events (ADR-0036
