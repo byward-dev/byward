@@ -469,8 +469,8 @@ resource, not one per team.
   - a 2026-07-28 upstream makes while byward has no listen open there
     ([security posture](../security-posture.md#known-gaps));
   - the store doesn't take, when the client's stream is at another replica than the one that heard the
-    change. Once failed writes have taken 5 s, byward gives up the other
-    writes waiting with them, and logs how many;
+    change. Once failed writes have taken 5 s, byward gives up the other writes
+    waiting with them, and logs how many;
   - a stdio upstream makes, or a 2025-11-25 upstream that offers no `GET` stream.
 - **Resource templates list as empty.** An upstream's templates are not shown, and reading a URI made
   from one gets "Resource not found", unless the caller's resources list holds that URI

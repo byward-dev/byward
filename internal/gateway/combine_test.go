@@ -327,7 +327,7 @@ func TestListChangesAreToldAfterAPanicInOne(t *testing.T) {
 		time.Sleep(combineFor)
 		synctest.Wait()
 		if got := eventKinds(t, events, "a"); !slices.Equal(got, []string{"tools", "prompts"}) {
-			t.Errorf("events %q after the panic, want the prompts change", got)
+			t.Errorf("events %q after the panic, want tools, then prompts", got)
 		}
 	})
 }

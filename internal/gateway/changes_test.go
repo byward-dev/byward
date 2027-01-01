@@ -190,15 +190,15 @@ func (s slowEvents) PublishEvent(ctx context.Context, e store.Event) (int64, err
 }
 
 // Close waits for a list change still publishing to the store, whether an upstream sent it or a
-// background retry or another caller's list saw the upstream answer again, so no write reaches the store once the server has
-// closed it, at shutdown.
+// background retry or another caller's list saw the upstream answer again, so no write reaches the
+// store once the server has closed it, at shutdown.
 func TestCloseWaitsForAListChangeStillPublishing(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		seen func(g *Gateway)
 	}{
-		{"by a retry", func(*Gateway) {}}, // 1 s on
-		{"by another caller's list", func(g *Gateway) { postAs(g, "user", "carol", "tools/list", "", time.Time{}) }},
+		{"a recovery a retry saw", func(*Gateway) {}}, // 1 s on
+		{"a recovery another caller's list saw", func(g *Gateway) { postAs(g, "user", "carol", "tools/list", "", time.Time{}) }},
 		{"a list change an upstream sent", func(g *Gateway) { g.states["a"].heard("user\x00alice", Tools) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
