@@ -85,28 +85,37 @@ func aClockThatDiffersFromTheDatabasesWarns(t *testing.T, srv *server) {
 	}
 }
 
-// A replica whose clock is a day fast collects: what is still live by the database's clock stays.
-func aFastReplicasCollectionDeletesNothingEarly(t *testing.T, srv *server) {
-	s, db := srv.open(t)
-	c := srv.conn(t, db)
-	now := time.Now()
-	g := grant("live", "tid:a")
-	g.CreatedAt, g.ExpiresAt = now, now.Add(time.Hour)
-	_, _, err := s.CreateGrant(ctx, g, 0)
-	must(t, err)
-	g.ID = "revoked"
-	_, _, err = s.CreateGrant(ctx, g, 0)
-	must(t, err)
-	must(t, s.RevokeGrant(ctx, "revoked", now))
-	must(t, s.RevokeAll(ctx, now.Add(-time.Minute), now))
-	must(t, s.SpendLogin(ctx, sha256.Sum256([]byte("l")), now, now.Add(time.Minute)))
-	must(t, s.SpendAssertion(ctx, sha256.Sum256([]byte("a")), now, now.Add(time.Minute)))
+// Whichever clock is fast, the collecting replica's or the database's, what is still live by the other stays.
+func aFastClockDeletesNothingEarly(t *testing.T, srv *server) {
+	for name, tc := range map[string]struct{ replica, database time.Duration }{
+		"the replica's":  {replica: 48 * time.Hour},
+		"the database's": {database: 48 * time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := srv.newDatabase(t)
+			set := dbClock(t, srv, db)
+			s, c := srv.openOn(t, db, ownClock), srv.conn(t, db)
+			now := time.Now()
+			g := grant("live", "tid:a")
+			g.CreatedAt, g.ExpiresAt = now, now.Add(time.Hour)
+			_, _, err := s.CreateGrant(ctx, g, 0)
+			must(t, err)
+			g.ID = "revoked"
+			_, _, err = s.CreateGrant(ctx, g, 0)
+			must(t, err)
+			must(t, s.RevokeGrant(ctx, "revoked", now))
+			must(t, s.RevokeAll(ctx, now.Add(-time.Minute), now))
+			must(t, s.SpendLogin(ctx, sha256.Sum256([]byte("l")), now, now.Add(time.Minute)))
+			must(t, s.SpendAssertion(ctx, sha256.Sum256([]byte("a")), now, now.Add(time.Minute)))
 
-	must(t, s.Collect(ctx, now.Add(48*time.Hour)))
-	for table, want := range map[string]int{"grants": 1, "revocations": 2, "spent_logins": 1, "spent_assertions": 1} {
-		if n := count(t, c, table); n != want {
-			t.Errorf("%s: %d rows after the fast replica's collection, want %d", table, n, want)
-		}
+			set(clockAhead(tc.database))
+			must(t, s.Collect(ctx, now.Add(tc.replica)))
+			for table, want := range map[string]int{"grants": 1, "revocations": 2, "spent_logins": 1, "spent_assertions": 1} {
+				if n := count(t, c, table); n != want {
+					t.Errorf("%s: %d rows after the collection, want %d", table, n, want)
+				}
+			}
+		})
 	}
 }
 
@@ -181,12 +190,12 @@ func aReplicaEightDaysBehindKeepsItsHeartbeat(t *testing.T, srv *server) {
 	slow := srv.openOn(t, db, ownClock)
 	look(t, slow)
 	must(t, srv.openOn(t, db, ownClock).Collect(ctx, time.Now().Add(8*24*time.Hour))) // a replica on the database's time
-	look(t, slow)
 	var n int
 	must(t, srv.conn(t, db).QueryRow(ctx, "SELECT count(*) FROM meta WHERE key = $1", slow.heart.key).Scan(&n))
 	if n != 1 {
-		t.Fatal("the slow replica's heartbeat is gone")
+		t.Fatal("the collection took the slow replica's heartbeat")
 	}
+	look(t, slow)
 }
 
 // The heartbeat right after a new epoch carries the database's clock too.

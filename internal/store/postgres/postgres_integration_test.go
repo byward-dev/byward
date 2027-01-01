@@ -83,7 +83,7 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"OnlyAReplicasLooksStoreItsHeartbeat", onlyAReplicasLooksStoreItsHeartbeat},
 		{"CollectDropsOnlyOldHeartbeats", collectDropsOnlyOldHeartbeats},
 		{"AClockThatDiffersFromTheDatabasesWarns", aClockThatDiffersFromTheDatabasesWarns},
-		{"AFastReplicasCollectionDeletesNothingEarly", aFastReplicasCollectionDeletesNothingEarly},
+		{"AFastClockDeletesNothingEarly", aFastClockDeletesNothingEarly},
 		{"ASlowHostsRecordsAreKeptAsLongAsAnyones", aSlowHostsRecordsAreKeptAsLongAsAnyones},
 		{"AReplicaEightDaysBehindKeepsItsHeartbeat", aReplicaEightDaysBehindKeepsItsHeartbeat},
 		{"ANewEpochsHeartbeatCarriesTheDatabasesClock", aNewEpochsHeartbeatCarriesTheDatabasesClock},
@@ -1182,14 +1182,21 @@ func aHeartbeatThatLandsLateIsNoRestore(t *testing.T, srv *server) {
 }
 
 // A replica that has not looked for days and finds its row gone cannot tell a restore from Collect, so
-// it warns once, naming the command, and signs nobody out.
+// it warns once, naming the command, and signs nobody out. The days are the database's, as the
+// heartbeat's times are, however far off this replica's clock is.
 func aReplicaSuspendedForDaysWarnsThatItCannotTell(t *testing.T, srv *server) {
-	s, logs := openLogged(t, srv, srv.newDatabase(t))
-	s.heart.last, s.heart.prev = time.Now().Add(-heartbeatRetention).UnixMicro(), 1
-	look(t, s)
-	look(t, s)
-	if out := logs.String(); strings.Count(out, `"reason":"store_heartbeat_expired"`) != 1 || !strings.Contains(out, "byward store new-epoch --yes") {
-		t.Errorf("want one warning naming new-epoch:\n%s", out)
+	for name, ahead := range map[string]time.Duration{"clocks that agree": 0, "the database's clock 8 days ahead": 8 * 24 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			db := srv.newDatabase(t)
+			dbClock(t, srv, db)(clockAhead(ahead))
+			s, logs := openLogged(t, srv, db, ownClock)
+			s.heart.last, s.heart.prev = time.Now().Add(ahead-heartbeatRetention).UnixMicro(), 1
+			look(t, s)
+			look(t, s)
+			if out := logs.String(); strings.Count(out, `"reason":"store_heartbeat_expired"`) != 1 || !strings.Contains(out, "byward store new-epoch --yes") {
+				t.Errorf("want one warning naming new-epoch:\n%s", out)
+			}
+		})
 	}
 }
 
