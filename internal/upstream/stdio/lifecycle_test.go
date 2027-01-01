@@ -581,7 +581,9 @@ func legacyRequestMatrix() map[lifecycle.Cell]lifecycle.Case {
 	m[at(lifecycle.UpstreamGone, lifecycle.BodyInFlight)] = lifecycle.Pinned(func(t *testing.T) {
 		r := newStdioRig(t, nil)
 		sid := r.session(t)
-		r.stdinFull(t, lifecycle.UpstreamGone, sid, bigRequest, func() { r.signal(t, syscall.SIGSTOP) }, func() {}, sessionGoneCell)
+		r.stdinFull(t, lifecycle.UpstreamGone, sid, bigRequest, func() { r.signal(t, syscall.SIGSTOP) }, func() {},
+			// Not 404: the process had a part of it (#1403).
+			stdioCell{status: http.StatusBadGateway, body: unavailable, warns: []string{relayFailed}, crash: true})
 	})
 	m[at(lifecycle.Timeout, lifecycle.BodyInFlight)] = lifecycle.Unreachable(noBodyBound)
 	for _, end := range lifecycle.Endings {
