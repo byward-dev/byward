@@ -349,9 +349,10 @@ returns to a denied host: every sign-in stage refuses it, whichever of its redir
   callback checks the registry again for the user who actually signed in; on a different user, or
   consent forgotten in between, it issues nothing, clears the cookie and shows the page.
 - Every revocation forgets: `/revoke`, refresh-token reuse, and `byward revoke-user` and
-  `revoke-all` remove the matching rows in the same transaction as the grants. An Allow in progress
-  while `revoke-user` or `revoke-all` runs isn't remembered either: the store refuses a consent from before the cut-off,
-  as it does a grant (#1319).
+  `revoke-all` remove the matching rows in the same transaction as the grants. A sign-in whose callback
+  is in progress while `revoke-user` or `revoke-all` runs isn't remembered either: the store refuses a consent from before
+  the cut-off, as it does a grant (#1319). One whose callback starts after the cut-off counts as a new sign-in, even when
+  the user chose Allow before it.
 - **Silent sign-in (`prompt=none`, OIDC Core §3.1.2.1) never shows the page.** It proceeds only on
   a remembered consent for the user the hint names, and then asks the IdP with its own
   `prompt=none`. Anything else is an OAuth error at the validated redirect URI, with `state` and

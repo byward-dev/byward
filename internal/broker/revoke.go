@@ -85,7 +85,8 @@ func (b *Broker) revokeEndpoint(w http.ResponseWriter, r *http.Request) {
 // revokeForRefusedRevocation revokes, with why, the grant behind the token a client refused at
 // lookup (refusalReason) asks to revoke. The answer stays 401 (RFC 7009 §2.1), but the grant ends
 // as the client asked and as a refresh by the same client would end it. Only the token's own
-// client's grant is revoked; a store failure leaves it to the next request.
+// client's grant is revoked; a failed lookup leaves it to the next request, and revoke retries a failed
+// revocation.
 func (b *Broker) revokeForRefusedRevocation(r *http.Request, clientID string, now time.Time, why string) {
 	ctx, cancel := detached(r.Context()) // the revocation's lookup finishes whatever the request's end (#693)
 	defer cancel()

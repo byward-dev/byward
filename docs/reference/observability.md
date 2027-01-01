@@ -152,8 +152,9 @@ the store again every 5 s; other replicas accept the grant until that works.
   the error line for this one ends with `not trying this one again`. End the user's grants with
   [`byward revoke-user`](../how-to/revoke-access.md).
 
-So count revocations by `success`, and alert on token reuse whatever the outcome. `/revoke` is not retried: the client gets 503
-and no record is written.
+So count revocations by `success`, and alert on token reuse whatever the outcome. When a client's own
+`/revoke` fails, it gets 503, no record is written and byward doesn't retry: the client does. The exception is a client refused at
+lookup, whose `/revoke` gets 401: byward revokes that grant itself, so a failure is recorded and retried as above.
 
 ## Metrics
 

@@ -455,8 +455,8 @@ type Consents interface {
 	// RememberConsent stores c, replacing a consent with the same key (scopes and lifetime too).
 	// An empty key field, no scopes, or ExpiresAt not after ApprovedAt is ErrInvalid. A retained
 	// cut-off, for c's subject or for all subjects, with Before after c.ApprovedAt is ErrRevoked,
-	// checked in one atomic step with the write, as in Grants.CreateGrant: an Allow in flight when
-	// revoke-user ran is not remembered (#1319).
+	// checked in one atomic step with the write, as in Grants.CreateGrant: a callback in flight when
+	// revoke-user ran remembers nothing (#1319).
 	RememberConsent(ctx context.Context, c Consent) error
 	// Consent returns the consent for k, or ErrNotFound. It does not check ExpiresAt.
 	Consent(ctx context.Context, k ConsentKey) (Consent, error)
