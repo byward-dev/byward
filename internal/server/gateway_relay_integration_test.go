@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"maps"
@@ -24,6 +25,8 @@ import (
 )
 
 // storeGate is the way of one replica to the store: cut breaks its connections and refuses new ones until mend.
+// It is the 2nd TCP forwarder in front of PostgreSQL: internal/store/postgres's proxy (bounded_integration_test.go)
+// holds or silences connections instead of breaking them.
 type storeGate struct {
 	port  string
 	mu    sync.Mutex
@@ -133,7 +136,13 @@ func TestIntegrationAParkedCallsAnswerIsRelayedOrTakenBackThroughPostgreSQL(t *t
 	access := other.accessAs(t, "g-ann", signedInSubject)
 	call := func(r *replica, tool string, extra map[string]any) map[string]any {
 		t.Helper()
-		e := &severalEnv{t: t, public: r.s.Public.Handler}
+		// bounded, so that a call that would never end, as m_y's answered by mistake, fails the test instead of hanging it
+		bounded := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			ctx, cancel := context.WithTimeout(req.Context(), 30*time.Second)
+			defer cancel()
+			r.s.Public.Handler.ServeHTTP(w, req.WithContext(ctx))
+		})
+		e := &severalEnv{t: t, public: bounded}
 		return answerMap(t, e.modernAt(replicaPublic+"/mcp", access, "tools/call", map[string]any{"elicitation": map[string]any{}},
 			map[string]any{"name": tool, "arguments": map[string]any{}}, func(p map[string]any) { maps.Copy(p, extra) }))
 	}

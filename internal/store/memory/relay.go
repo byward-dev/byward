@@ -209,7 +209,7 @@ func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, waiter stri
 	return out, true, nil
 }
 
-// Wakeups implements store.Relay: put answers and outcomes, and give-ups, signal at once, in process.
+// Wakeups implements store.Relay: put answers and outcomes, take-backs and give-ups signal at once, in process.
 func (s *Store) Wakeups(ctx context.Context, id string) <-chan struct{} {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()

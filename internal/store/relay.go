@@ -128,16 +128,16 @@ type Relay interface {
 	// the answer, so may have used it. The owner finds a taken one with GivenUp, and one it had not
 	// taken with TakeAnswers, with no Sealed. gaveUp is false for an answer that has its outcome (which
 	// stays, for TakeOutcome), one withdrawn already, expired at now, never given, or another waiter's;
-	// a second give-up of an answer its owner has yet to take is true again. A give-up and a PutOutcome
-	// of one round have one winner.
+	// but one withdrawn, by a give-up or a take-back, that its owner has yet to take is true again. A
+	// give-up and a PutOutcome of one round have one winner.
 	GiveUp(ctx context.Context, r RelayRound, waiter string, now time.Time) (gaveUp, taken bool, err error)
 	// GivenUp returns those of rounds that are owner's, withdrawn (given up, or taken back) and not expired
 	// at now, in any order. One its owner has yet to take is not among them.
 	// ErrInvalid as CheckGivenUp.
 	GivenUp(ctx context.Context, owner string, rounds []RelayRound, now time.Time) ([]RelayRound, error)
 	// PutOutcome holds the outcome of r's answer for its waiter, which it wakes. ErrNotFound unless
-	// r's answer was taken, has no outcome yet, was not given up and is not expired at now; ErrInvalid
-	// as CheckOutcome.
+	// r's answer was taken, has no outcome yet, was not withdrawn and is not expired at now;
+	// ErrInvalid as CheckOutcome.
 	PutOutcome(ctx context.Context, r RelayRound, sealed []byte, now time.Time) error
 	// TakeOutcome returns the outcome of waiter's answer to r once, and false while it has none, or once
 	// it is taken or expired at now.

@@ -114,7 +114,7 @@ var lifecycleMatrix = []struct {
 		"the replica holding it gone": {
 			"n/a: its client's request ends with it",
 			"n/a: its client's request ends with it",
-			"TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack, TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound, TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown, TestARelayedCallIsCancelledBeforeItsSessionEndsAtShutdown",
+			"TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack, TestACallWhoseAnswerWasTakenBackIsCancelledOnceItsReplicaGoesOn, TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound, TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown, TestARelayedCallIsCancelledBeforeItsSessionEndsAtShutdown",
 		},
 	}},
 	// A stdio upstream's session is never sealed (TestAStdioUpstreamsSessionIsNeverSealed), so none of its calls waits like this.

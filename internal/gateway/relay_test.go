@@ -112,16 +112,19 @@ func (quiet) Wakeups(ctx context.Context, _ string) <-chan struct{} {
 	return ch
 }
 
+// sharedRelays are the store relays two replicas share, by how each learns of what the other put.
+var sharedRelays = map[string]func() store.Relay{
+	"with wakeups":     func() store.Relay { return memory.New() },
+	"by polling alone": func() store.Relay { return quiet{memory.New()} },
+}
+
 // The store relay's cases of §17, on two replicas: an answer that reaches the replica not holding
 // its call resumes the call there, over two rounds, with wakeups and by polling alone; a second
 // answer to a round, at either replica, is refused and reaches no upstream. The waiting replica
 // answers its own request: the outcome carries its JSON-RPC id, never the one the replica holding
 // the call answered with.
 func TestAnAnswerAtAnotherReplicaResumesTheCallWhereItIsHeld(t *testing.T) {
-	for name, relay := range map[string]func() store.Relay{
-		"with wakeups":     func() store.Relay { return memory.New() },
-		"by polling alone": func() store.Relay { return quiet{memory.New()} },
-	} {
+	for name, relay := range sharedRelays {
 		t.Run(name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
 			l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2}

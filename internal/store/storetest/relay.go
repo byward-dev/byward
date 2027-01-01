@@ -351,7 +351,7 @@ func onlyTheWaiterWhoseAnswerARoundHoldsEndsItOrTakesItsOutcome(t *testing.T, s 
 }
 
 // An owner finds the rounds it asks about that were given up or taken back: not another owner's, another
-// round of the same park, one still taken, one given up that it has yet to take, or one expired. It may ask about none, and at most MaxGivenUp.
+// round of the same park, one still taken, one withdrawn that it has yet to take, or one expired. It may ask about none, and at most MaxGivenUp.
 func anOwnerFindsItsOwnLiveRoundsGivenUp(t *testing.T, s RelayStore) {
 	theirs := answer("theirs", 1, "yes")
 	theirs.Owner = "r3"
@@ -364,12 +364,16 @@ func anOwnerFindsItsOwnLiveRoundsGivenUp(t *testing.T, s RelayStore) {
 	}
 	takeAnswers(t, s, "r1", 10)
 	must(t, s.PutAnswer(ctx, answer("untaken", 1, "yes"), t0))
+	must(t, s.PutAnswer(ctx, answer("back untaken", 1, "yes"), t0))
+	if back, err := s.TakeBack(ctx, round("back untaken", 1), "r2", t0); err != nil || !back {
+		t.Fatalf("TakeBack = %v, %v; want true", back, err)
+	}
 	for _, r := range []store.RelayRound{round("up", 1), round("up too", 1), round("unasked", 1), round("theirs", 1), round("untaken", 1)} {
 		if gaveUp, _ := giveUp(t, s, r); !gaveUp {
 			t.Fatalf("GiveUp(%+v) = false, want true", r)
 		}
 	}
-	asked := []store.RelayRound{round("up", 1), round("up", 2), round("up too", 1), round("running", 1), round("theirs", 1), round("never", 1), round("back", 1), round("untaken", 1)}
+	asked := []store.RelayRound{round("up", 1), round("up", 2), round("up too", 1), round("running", 1), round("theirs", 1), round("never", 1), round("back", 1), round("untaken", 1), round("back untaken", 1)}
 	got, err := s.GivenUp(ctx, "r1", asked, t0)
 	must(t, err)
 	slices.SortFunc(got, func(a, b store.RelayRound) int { return strings.Compare(a.Park, b.Park) })
@@ -753,7 +757,7 @@ func Listening(t *testing.T, s store.Relay) {
 	t.Fatal("the store delivers no wakeups")
 }
 
-// An answer and a give-up wake the round's owner and an outcome its waiter, and no other. A burst of answers
+// An answer, a take-back and a give-up wake the round's owner and an outcome its waiter, and no other. A burst of answers
 // leaves one signal pending, not one each. The channel closes when its context ends.
 func anAnswerOrOutcomeWakesItsReplicaOnlyAndABurstLeavesOneSignal(t *testing.T, s RelayStore) {
 	wctx, cancel := context.WithCancel(ctx)
@@ -779,7 +783,7 @@ func anAnswerOrOutcomeWakesItsReplicaOnlyAndABurstLeavesOneSignal(t *testing.T, 
 		t.Error("a replica the outcome is not for was woken")
 	}
 	must(t, s.PutAnswer(ctx, answer("p", 2, "yes"), t0))
-	if !Signalled(r1, 5*time.Second) { // else its late signal could pass for the give-up's
+	if !Signalled(r1, 5*time.Second) { // else its late signal could pass for the take-back's
 		t.Fatal("the owner was not woken by its second answer")
 	}
 	Drain(r1)
