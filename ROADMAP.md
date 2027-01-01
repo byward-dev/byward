@@ -87,7 +87,7 @@ The order of the next releases, with no dates promised:
     out once;
   - then the real client runs and the guide to connecting each client
     ([#869](https://github.com/byward-dev/byward/issues/869)).
-- **v0.10 (planned for late January 2027):** hardening, from the work finished before the MCP
+- **v0.10 (released 2027-01-01):** hardening, from the work finished before the MCP
   2027-03-30 soft freeze. That includes:
   - gateway mode leaving preview ([#1177](https://github.com/byward-dev/byward/issues/1177)); its tool groups stay one;
   - a warning when PostgreSQL notifications don't arrive behind a transaction-mode pooler
@@ -96,8 +96,8 @@ The order of the next releases, with no dates promised:
   - a fuzz target for gateway requests ([#1017](https://github.com/byward-dev/byward/issues/1017));
   - a start refusal when the subject claim names a protocol claim ([#1106](https://github.com/byward-dev/byward/issues/1106)).
 - **v0.11:** the MCP 2027-03-30 specification revision ([#1067](https://github.com/byward-dev/byward/issues/1067)), shipped after that
-  revision, so April 2027 at the earliest. It includes the client sitting for that revision
-  ([#1128](https://github.com/byward-dev/byward/issues/1128)). DPoP ([#940](https://github.com/byward-dev/byward/issues/940)) joins only once a major client sends it; tool search in
+  revision, so April 2027 at the earliest. It includes the client runs that v0.10 left
+  open, Claude.ai and VS Code with gateway mode among them ([#1400](https://github.com/byward-dev/byward/issues/1400)). DPoP ([#940](https://github.com/byward-dev/byward/issues/940)) joins only once a major client sends it; tool search in
   gateway mode waits for an MCP standard.
 - **Alongside both,** work toward the [1.0 criteria](#10):
   - the conformance lane green against the new revision;

@@ -85,7 +85,7 @@ a cell under Access control that says nothing about tools means that this was no
 
 | Product | Licence | Version | Released |
 |---|---|---|---|
-| byward | Apache-2.0 | v0.9.1, and `main` | 2026-12-26 |
+| byward | Apache-2.0 | v0.10.0, and `main` | 2027-01-01 |
 | agentgateway | Apache-2.0 | v1.8.1 | 2026-12-01 |
 | LiteLLM | MIT, except `litellm/enterprise/` (own licence) | v1.112.2 | 2026-12-04 |
 | IBM ContextForge | Apache-2.0 | v1.1.2 | 2026-11-25 |
