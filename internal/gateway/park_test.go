@@ -558,22 +558,35 @@ func TestAParkedCallEndsPastItsParkTimeOrAtClose(t *testing.T) {
 		name    string
 		parkFor time.Duration
 		closes  bool
+		edit    func(*Config)
 	}{
-		{"its park time", 1100 * time.Millisecond, false}, // a state is sealed to the second; its seal expires too
-		{"Close", time.Hour, true},                        // its seal still opens: the call is gone
+		{"its park time", 1100 * time.Millisecond, false, overHTTP}, // a state is sealed to the second; its seal expires too
+		{"Close", time.Hour, true, overHTTP},                        // its seal still opens: the call is gone
+		{"its park time, over stdio", 1100 * time.Millisecond, false, overStdio},
+		{"Close, over stdio", time.Hour, true, overStdio},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
 			l := &fakelegacy.Upstream{Ask: "elicitation/create", Burst: true}
-			g := legacyUpGateway(t, clock, l, withParks(t, clock), func(cfg *Config) { cfg.ParkFor, cfg.Parks.PerCaller = c.parkFor, 1 })
-			t.Cleanup(func() { _ = g.Close(context.Background()) })
+			g := legacyUpGateway(t, clock, l, withParks(t, clock), func(cfg *Config) { cfg.ParkFor, cfg.Parks.PerCaller = c.parkFor, 1 }, c.edit)
+			closeIt := func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := g.Close(ctx); err != nil {
+					t.Errorf("Close: %v", err)
+				}
+			}
 			before := readers()
+			defer func() { // the next row counts readers too: none of this one's is left
+				closeIt()
+				waitFor(t, func() bool { return readers() == before })
+			}()
 			state := park(t, g, "tid:oid")
 			if readers() <= before { // else a renamed reader would pass the check below unseen
 				t.Fatalf("%d stream readers while parked, want more than %d", readers(), before)
 			}
 			if c.closes {
-				_ = g.Close(context.Background())
+				closeIt()
 			}
 			endedAtUpstream(t, l)
 			waitFor(t, func() bool { return readers() == before }) // the call's stream reader gone
@@ -611,7 +624,7 @@ func TestAResumedCallItsClientGivesUpOnIsCancelled(t *testing.T) {
 	}()
 	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // the upstream holds the answer
 	cancel()                                                  // the client gives up
-	<-done
+	within(t, func() map[string]any { <-done; return nil })
 	endedAtUpstream(t, l)
 	freed(t, g, clock, l, "s1")
 }

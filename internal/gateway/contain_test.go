@@ -37,16 +37,16 @@ func panics(log interface{ String() string }) int {
 
 // within is what f, a request, answers; it fails the test when f has not in 10 s, as one left hanging by
 // a panic would not.
-func within(t *testing.T, f func() map[string]any) map[string]any {
+func within[T any](t *testing.T, f func() T) T {
 	t.Helper()
-	got := make(chan map[string]any, 1)
+	got := make(chan T, 1)
 	go func() { got <- f() }()
 	select {
 	case out := <-got:
 		return out
 	case <-time.After(10 * time.Second):
 		t.Fatal("the request hangs")
-		return nil
+		panic("unreachable")
 	}
 }
 
