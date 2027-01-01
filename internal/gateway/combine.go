@@ -11,7 +11,8 @@ import (
 // after a write of one that failed.
 const combineFor = time.Second
 
-// combined are the list changes the upstreams sent that wait to be told, so an upstream that sends many
+// combined are the list changes the upstreams sent that wait to be told, and for a shutdown how many of all
+// changes, recoveries included, were not written (tell). The changes wait so an upstream that sends many
 // costs each caller concerned at most one message per stream and one store write, per kind and round
 // (ADR-0036 §10 as amended, #1312). This replica's streams don't wait for the store: a change is first in
 // streams, then in writes.
@@ -22,7 +23,7 @@ type combined struct {
 	loops   sync.WaitGroup  // the goroutines that take them, which Close waits for: each may still publish to the store
 	closing context.Context // ended by stop, once Close began: what waits is told at once
 	stop    context.CancelFunc
-	gaveUp  bool           // a write that began after Close did has failed: no change an upstream sent is written any more
+	gaveUp  bool           // a write that began after Close did has failed: no change is written any more, an upstream's recovery (tell) included
 	dropped map[string]int // by upstream, how many changes were not written and have no log line of their own, once gaveUp; Close logs them
 }
 
@@ -84,7 +85,7 @@ func (c *combined) giveUp(upstream string, more int) {
 	}
 }
 
-// dropIfGivenUp counts a change upstream sent as dropped when no change is written any more, and reports
+// dropIfGivenUp counts a change of upstream's as dropped when no change is written any more, and reports
 // whether it did. combined.mu is held.
 func (c *combined) dropIfGivenUp(upstream string) bool {
 	if c.gaveUp {
@@ -101,13 +102,8 @@ func (g *Gateway) combine(caller, upstream string, k *Kind) {
 	c := g.combined
 	c.mu.Lock()
 	if c.closing.Err() != nil { // no new rounds (as upstreamState.later, once shut): told here, in the upstream's listener, which Close waits for
-		dropped := c.dropIfGivenUp(upstream)
 		c.mu.Unlock()
-		if dropped {
-			g.toStreams(caller, upstream, k)
-		} else if !g.tell(caller, upstream, k) {
-			c.giveUp(upstream, 0)
-		}
+		g.tell(caller, upstream, k)
 		return
 	}
 	defer c.mu.Unlock()
@@ -151,10 +147,7 @@ func (g *Gateway) write(upstream string, l callerList) {
 				return
 			}
 			closing := c.closing.Err() != nil
-			var err error
-			if p := contain(g.c.Lifetime, g.c.Log, upstream, func() { err = g.publish(ls[0].caller, upstream, ls[0].kind) }); p != nil {
-				err = p
-			}
+			err := g.publish(ls[0].caller, upstream, ls[0].kind)
 			if err == nil {
 				g.moreUnpublished(upstream, failed-1)
 				failed = 0

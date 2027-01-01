@@ -140,12 +140,7 @@ func TestEachCallerAnUpstreamWasLeftOutForIsToldWhenItAnswersAgain(t *testing.T)
 				if c.hooks != nil {
 					c.hooks(g, b)
 				}
-				subs := map[string]<-chan ListChange{}
-				for _, who := range []string{"alice", "bob", "carol"} {
-					ch, cancel := g.c.Changes.Subscribe("g", "user\x00"+who)
-					defer cancel()
-					subs[who] = ch
-				}
+				subs := subscribeEach(t, g, "alice", "bob", "carol")
 				postAs(g, "user", "alice", "tools/list", "", time.Time{})
 				postAs(g, "user", "bob", "tools/list", "", time.Time{})
 				b.failNext(0)
