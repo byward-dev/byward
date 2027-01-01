@@ -24,13 +24,13 @@ import (
 // ended, as at a shutdown. Fake time in the bubble.
 func TestTheServerSavesARevocationTheStoreFailed(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		down time.Duration // how long the store goes on failing
-		save func(a *auth, stopBackground func())
-		logs int // the retries' failures in the log
+		name     string
+		stopping bool // the background work has ended before the request
+		save     func(*auth)
+		logs     int // the retries' failures in the log
 	}{
-		{"while it runs", 11 * time.Second, func(*auth, func()) { time.Sleep(5 * time.Second) }, 1}, // two retries fail, the third saves it
-		{"at its last try", 0, func(a *auth, stopBackground func()) { stopBackground(); a.lastRevocations(context.Background()) }, 0},
+		{"while it runs", false, func(*auth) { time.Sleep(5 * time.Second) }, 1}, // two retries failed, the third saves it
+		{"at its last try", true, func(a *auth) { a.lastRevocations(context.Background()) }, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -66,7 +66,10 @@ func TestTheServerSavesARevocationTheStoreFailed(t *testing.T) {
 				if err := errors.Join(st.PutRefreshToken(ctx, first), st.RotateRefreshToken(ctx, store.RotateRequest{Old: hash, Next: second, Now: now})); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(2 * time.Minute) // past the grace: presenting the first again is a reuse
+				time.Sleep(2*time.Minute + time.Second) // past the grace: presenting the first again is a reuse; and between two retries, every 5 s
+				if tc.stopping {
+					stopBackground()
+				}
 
 				st.Fail(errors.New("the store is down"), "RevokeGrant")
 				mux := http.NewServeMux()
@@ -78,9 +81,9 @@ func TestTheServerSavesARevocationTheStoreFailed(t *testing.T) {
 				if _, err := st.Grant(t.Context(), g.ID); err != nil {
 					t.Fatalf("the grant while the store is down: %v, want it kept", err)
 				}
-				time.Sleep(tc.down)
+				time.Sleep(10 * time.Second) // two retries' time
 				st.Fail(nil, "RevokeGrant")
-				tc.save(a, stopBackground)
+				tc.save(a)
 				synctest.Wait()
 				if _, err := st.Grant(t.Context(), g.ID); !errors.Is(err, store.ErrNotFound) {
 					t.Fatalf("the grant after the store is back: %v, want ErrNotFound", err)

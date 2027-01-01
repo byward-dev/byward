@@ -187,6 +187,19 @@ func TestAPassOverAStoreThatHangsEndsAtOneBound(t *testing.T) {
 	})
 }
 
+// failsGrant is a store that fails to revoke the grant id alone.
+type failsGrant struct {
+	store.Store
+	id string
+}
+
+func (s failsGrant) RevokeGrant(ctx context.Context, id string, at time.Time) error {
+	if id == s.id {
+		return errStoreDown
+	}
+	return s.Store.RevokeGrant(ctx, id, at)
+}
+
 // The last try before the store closes saves what it can, going on past a failure, within one store
 // call's bound in all, and logs how many revocations end with the process.
 func TestTheLastTrySavesWhatItCanAndLogsWhatIsLost(t *testing.T) {
@@ -198,6 +211,17 @@ func TestTheLastTrySavesWhatItCanAndLogsWhatIsLost(t *testing.T) {
 		e.b.LastRevocations(t.Context())
 		if got := e.outcomes(t); !e.grantGone(t, grantID) || !slices.Equal(got, []string{"failure", "success"}) || len(e.logRecords(t, lost)) != 0 {
 			t.Fatalf("grant gone %v, outcomes %v; want the grant revoked, recorded and nothing lost", e.grantGone(t, grantID), got)
+		}
+	})
+	t.Run("one grant fails", func(t *testing.T) {
+		e := newEnv(t)
+		grantID, _ := e.reusedWhileDown(t)
+		e.st.Fail(nil, "RevokeGrant")
+		e.b.unsaved.pending = append([]unsavedRevocation{{grantID: "bad"}}, e.b.unsaved.pending...) // tried first
+		e.b.cfg.Store = failsGrant{e.b.cfg.Store, "bad"}
+		e.b.LastRevocations(t.Context())
+		if !e.grantGone(t, grantID) || len(e.logRecords(t, lost)) != 1 {
+			t.Fatalf("grant gone %v, logs %s; want the other grant revoked and one lost", e.grantGone(t, grantID), e.logs.String())
 		}
 	})
 	t.Run("the store hangs", func(t *testing.T) {
