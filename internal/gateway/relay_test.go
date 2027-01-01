@@ -112,16 +112,19 @@ func (quiet) Wakeups(ctx context.Context, _ string) <-chan struct{} {
 	return ch
 }
 
+// sharedRelays are the store relays two replicas share, by how each learns of what the other put.
+var sharedRelays = map[string]func() store.Relay{
+	"with wakeups":     func() store.Relay { return memory.New() },
+	"by polling alone": func() store.Relay { return quiet{memory.New()} },
+}
+
 // The store relay's cases of §17, on two replicas: an answer that reaches the replica not holding
 // its call resumes the call there, over two rounds, with wakeups and by polling alone; a second
 // answer to a round, at either replica, is refused and reaches no upstream. The waiting replica
 // answers its own request: the outcome carries its JSON-RPC id, never the one the replica holding
 // the call answered with.
 func TestAnAnswerAtAnotherReplicaResumesTheCallWhereItIsHeld(t *testing.T) {
-	for name, relay := range map[string]func() store.Relay{
-		"with wakeups":     func() store.Relay { return memory.New() },
-		"by polling alone": func() store.Relay { return quiet{memory.New()} },
-	} {
+	for name, relay := range sharedRelays {
 		t.Run(name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
 			l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2}
@@ -185,7 +188,7 @@ func TestAResourceReadAnsweredAtAnotherReplicaGetsItsLinksPrefixedOnce(t *testin
 }
 
 // When the replica holding the call does not take its answer within PickupWait, it is gone: the
-// answer is taken back, so it never resumes the call later, and the client is told to call again.
+// answer is taken back, so a take after that gives it the round with no answer, and the client is told to call again.
 func TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
@@ -208,8 +211,8 @@ func TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack(t *testing.T) {
 	if waited := clock.Now().Sub(answeredAt); waited < PickupWait || !clock.Now().Before(parkedAt.Add(ParkTime)) {
 		t.Errorf("refused %v after the answer, %v after the call parked; want taken back at PickupWait, %v, within the round", waited, clock.Now().Sub(parkedAt), PickupWait)
 	}
-	if got, err := relay.TakeAnswers(context.Background(), owner.replica, parkedAt.Add(time.Minute), 10); err != nil || len(got) != 0 {
-		t.Errorf("the replica holding the call could still take %d answers (%v), want the answer taken back", len(got), err)
+	if got, err := relay.TakeAnswers(context.Background(), owner.replica, parkedAt.Add(time.Minute), 10); err != nil || len(got) != 1 || len(got[0].Sealed) != 0 {
+		t.Errorf("the replica holding the call could still take %+v (%v), want the round alone, its answer taken back", got, err)
 	}
 	if n := len(l.SentFrom(sent)); n != 0 {
 		t.Errorf("the upstream got %d requests, want none", n)

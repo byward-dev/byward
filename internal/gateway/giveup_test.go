@@ -26,6 +26,16 @@ func notTaken(store.Relay, context.Context, string, time.Time, int) ([]store.Rel
 	return nil, nil
 }
 
+// takenOnce is take for a replica that takes no answer until ready.
+func takenOnce(ready func() bool) func(store.Relay, context.Context, string, time.Time, int) ([]store.RelayAnswer, error) {
+	return func(r store.Relay, ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
+		if !ready() {
+			return nil, nil
+		}
+		return r.TakeAnswers(ctx, owner, now, limit)
+	}
+}
+
 // answeredAt sends the answer to state's round at g, under ctx, and is where its client's answer comes.
 func answeredAt(g *Gateway, ctx context.Context, state string) <-chan map[string]any {
 	out := make(chan map[string]any, 1)
@@ -56,10 +66,7 @@ func wantCancelled(t *testing.T, l *fakelegacy.Upstream) {
 // is free. A client still there is told that the call may have run, and so is one that sends the same
 // requestState again, at either replica; the upstream gets one answer (#1370).
 func TestACallWhoseRelayingReplicaLosesItsRequestIsCancelledWhereItIsHeld(t *testing.T) {
-	for name, relay := range map[string]func() store.Relay{
-		"with wakeups":     func() store.Relay { return memory.New() },
-		"by polling alone": func() store.Relay { return quiet{memory.New()} },
-	} {
+	for name, relay := range sharedRelays {
 		for _, ending := range lifecycle.ContextEndings {
 			t.Run(name+"/"+ending.Ending.String(), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
@@ -99,13 +106,7 @@ func TestACallWhoseRelayingReplicaLosesItsRequestIsCancelledWhereItIsHeld(t *tes
 func TestAnAnswerGivenUpBeforeItIsTakenReachesNoUpstream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var takes atomic.Bool
-		relay := &steered{Relay: memory.New()}
-		relay.take = func(r store.Relay, ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
-			if !takes.Load() {
-				return nil, nil
-			}
-			return r.TakeAnswers(ctx, owner, now, limit)
-		}
+		relay := &steered{Relay: memory.New(), take: takenOnce(takes.Load)}
 		l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 1}
 		g, at, ev := replicasEvents(t, fakeclock.New(time.Now()), l, relay, realTime)
 		defer closeSoon(g, at)
@@ -355,12 +356,96 @@ func TestARequestThatEndsWhileTheStoreIsSlowGivesItsRoundUpNext(t *testing.T) {
 	}
 }
 
-// An answer taken back by a store that then failed to say so is found withdrawn at the next poll: its
-// client is told to call again then, not once the rows expire.
-func TestAnAnswerTakenBackByAStoreThatFailedToSaySoIsFoundAtTheNextPoll(t *testing.T) {
+// A replica holding a call that doesn't respond for longer than PickupWait, and then goes on, ends the call whose
+// answer was taken back meanwhile: its upstream gets one cancellation and no answer, and the call's places are free.
+// The client was told to call again when the answer was taken back (#1414). One that answers the same requestState
+// again before, as or after that, at either replica, is refused without waiting: its round is spent, and the call may have run.
+func TestACallWhoseAnswerWasTakenBackIsCancelledOnceItsReplicaGoesOn(t *testing.T) {
+	for name, shared := range sharedRelays {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var goesOn atomic.Bool
+				relay := &steered{Relay: shared(), take: takenOnce(goesOn.Load)}
+				l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
+				g, at := replicas(t, fakeclock.New(time.Now()), l, relay, realTime)
+				defer closeSoon(g, at)
+				state := park(t, g, "tid:oid")
+				out := answeredAt(at, context.Background(), state)
+				again := func(when string) {
+					t.Helper()
+					for where, replica := range map[string]*Gateway{"the replica holding the call": g, "the other": at} {
+						began := time.Now()
+						wantHint(t, "answered again "+when+", at "+where, answerOf(t, answeredAt(replica, context.Background(), state)), wantMayHaveRun)
+						if took := time.Since(began); took != 0 {
+							t.Errorf("answered again %s, at %s: refused after %v, want at once", when, where, took)
+						}
+					}
+				}
+				time.Sleep(PickupWait - time.Millisecond)
+				again("before the take-back")
+				time.Sleep(time.Millisecond)
+				again("as it is due")
+				wantHint(t, "an answer nobody took", answerOf(t, out), wantCallAgain)
+				again("after it")
+				if cancels, done := l.Cancelled(); len(cancels) != 0 || done {
+					t.Fatalf("cancelled %v, ended %t while its replica did not respond; want the call open", cancels, done)
+				}
+				goesOn.Store(true)
+				again("as its replica goes on")
+				time.Sleep(time.Second) // one poll (realTime)
+				wantCancelled(t, l)
+				again("once the call is cancelled")
+				noneInUse(t, g)
+				if got := l.Answered(); len(got) != 0 {
+					t.Errorf("the upstream got the answers %v, want none", got)
+				}
+			})
+		})
+	}
+}
+
+// An answer taken in time is left alone: a call that runs for longer than PickupWait after it still gives its client
+// the result, though a take-back was tried meanwhile (#1414).
+func TestACallWhoseAnswerWasTakenInTimeGivesItsResultHoweverLongItRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var backs atomic.Int32
-		relay := &steered{Relay: memory.New(), take: notTaken}
+		relay := &steered{Relay: memory.New()}
+		relay.back = func(r store.Relay, ctx context.Context, round store.RelayRound, waiter string, now time.Time) (bool, error) {
+			backs.Add(1)
+			return r.TakeBack(ctx, round, waiter, now)
+		}
+		l := &fakelegacy.Upstream{Ask: "elicitation/create", Working: func() { time.Sleep(PickupWait + 2*time.Second) }}
+		g, at := replicas(t, fakeclock.New(time.Now()), l, relay, realTime)
+		defer closeSoon(g, at)
+		out := answeredAt(at, context.Background(), park(t, g, "tid:oid"))
+		if text := answerText(answerOf(t, out)); !strings.Contains(text, `"content":{"n":1}`) {
+			t.Errorf("answered %s, want the call's result", text)
+		}
+		if n := backs.Load(); n != 1 {
+			t.Errorf("%d take-backs tried, want 1", n)
+		}
+		if cancels, _ := l.Cancelled(); len(cancels) != 0 {
+			t.Errorf("cancelled %v, want none", cancels)
+		}
+	})
+}
+
+// An answer taken back by a store that then failed to say so is found taken back at the next poll, whether the
+// replica holding the call has taken the round since or not, or a poll later when the store fails once more: its client is told to call again then, not once the rows expire.
+func TestAnAnswerTakenBackByAStoreThatFailedToSaySoIsFoundAtTheNextPoll(t *testing.T) {
+	for name, c := range map[string]struct{ comesBack, failsAgain bool }{
+		"its replica stays away":                                {false, false},
+		"its replica takes the round first":                     {true, false},
+		"its replica takes the round first, the store fails on": {true, true},
+	} {
+		t.Run(name, func(t *testing.T) { takenBackUnsaid(t, c.comesBack, c.failsAgain) })
+	}
+}
+
+func takenBackUnsaid(t *testing.T, comesBack, failsAgain bool) {
+	synctest.Test(t, func(t *testing.T) {
+		var backs, failed atomic.Int32
+		relay := &steered{Relay: memory.New(), take: takenOnce(func() bool { return comesBack && backs.Load() != 0 })}
 		relay.back = func(r store.Relay, ctx context.Context, round store.RelayRound, waiter string, now time.Time) (bool, error) {
 			back, err := r.TakeBack(ctx, round, waiter, now)
 			if backs.Add(1) == 1 {
@@ -368,10 +453,20 @@ func TestAnAnswerTakenBackByAStoreThatFailedToSaySoIsFoundAtTheNextPoll(t *testi
 			}
 			return back, err
 		}
+		relay.givenUp = func(r store.Relay, ctx context.Context, owner string, rounds []store.RelayRound, now time.Time) ([]store.RelayRound, error) {
+			if failsAgain && backs.Load() == 2 { // the request's own, after its 2nd take-back, not the other replica's
+				failed.Add(1)
+				return nil, errors.New("the store is down")
+			}
+			return r.GivenUp(ctx, owner, rounds, now)
+		}
 		g, at := replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create"}, relay, realTime)
 		defer closeSoon(g, at)
 		out := answeredAt(at, context.Background(), park(t, g, "tid:oid"))
-		wantHint(t, "an answer taken back", answerOf(t, out), wantCallAgain) // within answerOf's 10 s: PickupWait and a poll
+		wantHint(t, "an answer taken back", answerOf(t, out), wantCallAgain) // within answerOf's 10 s: PickupWait and two polls
+		if n := failed.Load(); n == 0 == failsAgain {
+			t.Errorf("the store failed %d times more, want that only when it fails again: %t", n, failsAgain)
+		}
 	})
 }
 
@@ -387,14 +482,22 @@ func TestATakeBackThatFailedOfATakenAnswerNeverSaysToCallAgain(t *testing.T) {
 			}
 			return r.TakeBack(ctx, round, waiter, now)
 		}
+		var failed atomic.Int32
+		relay.givenUp = func(r store.Relay, ctx context.Context, owner string, rounds []store.RelayRound, now time.Time) ([]store.RelayRound, error) {
+			if backs.Load() == 2 { // the request asks whether the one that failed was done
+				failed.Add(1)
+				return nil, errors.New("the store is down")
+			}
+			return r.GivenUp(ctx, owner, rounds, now)
+		}
 		g, at := replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}, relay, realTime)
 		defer closeSoon(g, at)
 		ctx, end := context.WithCancel(context.Background())
 		defer end()
 		out := answeredAt(at, ctx, park(t, g, "tid:oid"))
 		time.Sleep(PickupWait + 3*time.Second) // two polls after the take-back that failed
-		if n := backs.Load(); n < 2 {
-			t.Fatalf("%d take-backs, want the one that failed and another", n)
+		if n := backs.Load(); n < 3 || failed.Load() == 0 {
+			t.Fatalf("%d take-backs, %d failures to say whether the first was done; want another take-back after each failure", n, failed.Load())
 		}
 		end()
 		wantHint(t, "an answer taken, whose take-back failed", answerOf(t, out), wantMayHaveRun)

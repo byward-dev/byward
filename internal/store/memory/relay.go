@@ -26,7 +26,7 @@ const (
 
 // relayRow is one round the relay holds.
 type relayRow struct {
-	a       store.RelayAnswer // Sealed is the answer while answered, nil once given up
+	a       store.RelayAnswer // Sealed is the answer while answered, nil once given up or taken back
 	n       int64             // the order answers were put in
 	state   relayState
 	outcome []byte // while relayOutcome
@@ -124,7 +124,8 @@ func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, waiter string,
 	if !ok || row.a.Waiter != waiter || row.state != relayAnswered || !row.live(now) {
 		return false, nil
 	}
-	row.a.Sealed, row.state = nil, relayWithdrawn
+	row.a.Sealed = nil // the round stays held, empty, for its owner's take
+	s.wakeLocked(row.a.Owner)
 	return true, nil
 }
 
@@ -208,7 +209,7 @@ func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, waiter stri
 	return out, true, nil
 }
 
-// Wakeups implements store.Relay: put answers and outcomes, and give-ups, signal at once, in process.
+// Wakeups implements store.Relay: put answers and outcomes, take-backs and give-ups signal at once, in process.
 func (s *Store) Wakeups(ctx context.Context, id string) <-chan struct{} {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()
