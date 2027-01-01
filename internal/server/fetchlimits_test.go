@@ -162,6 +162,57 @@ func TestAClientHostThatBlocksBywardDoesNotEndAUsersGrant(t *testing.T) {
 	}
 }
 
+// anyDocument answers every URL with a valid client document.
+type anyDocument struct{}
+
+func (anyDocument) Get(_ context.Context, url string, _ int64) (*ssrfguard.Response, error) {
+	return &ssrfguard.Response{Header: http.Header{"Cache-Control": {"max-age=3600"}}, Body: fmt.Appendf(nil,
+		`{"client_id":%q,"client_name":"App","redirect_uris":["https://app.example/callback"],"token_endpoint_auth_method":"none"}`, url)}, nil
+}
+
+// A sign-in through the wired broker marks the client's document as in use, so that a full cache of
+// clients nobody signed in with does not drop it (#1308).
+func TestASignInKeepsTheClientsDocumentInAFullCache(t *testing.T) {
+	const public, clientID, callback = "https://mcp.example.com", "https://app.example/client.json", "https://app.example/callback"
+	app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{public + "/callback/entra"}}
+	fake := fakeidp.New(t, fakeidp.Entra, fakeidp.WithClient(app))
+	useFakeEntra(t, fake, app)
+	wired := captureBroker(t, nil)
+	orig := newCIMDRegistry
+	newCIMDRegistry = func(c registration.CIMDConfig) *registration.CIMDRegistry { c.Fetch = anyDocument{}; return orig(c) }
+	t.Cleanup(func() { newCIMDRegistry = orig })
+	srv, err := New(context.Background(), loadConfig(t, public+"/mcp"), logging.New(io.Discard, "json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.closeStore() })
+	web := httptest.NewServer(srv.Public.Handler)
+	t.Cleanup(web.Close)
+
+	b := newTestBrowser(t, web.URL, public)
+	page, body, _ := b.consent(url.Values{"client_id": {clientID}, "redirect_uri": {callback}, "state": {"s"}, "scope": {"mcp"}})
+	ret, _ := url.Parse(b.viaIdP(fake, b.allow(page, body)).Header.Get("Location"))
+	res := b.send(http.MethodPost, "/token", url.Values{"grant_type": {"authorization_code"}, "code": {ret.Query().Get("code")}, "client_id": {clientID}, "redirect_uri": {callback}, "code_verifier": {testVerifier}}, nil)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("sign-in: %d", res.StatusCode)
+	}
+
+	const unused = "https://c0.example/client.json"
+	for i := range registration.MaxCIMDEntries { // one more than fit beside it, all looked up later
+		if _, err := wired.Clients.Client(context.Background(), fmt.Sprintf("https://c%d.example/client.json", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := registration.WithoutFetch(context.Background())
+	if _, err := wired.Clients.Client(held, clientID); err != nil {
+		t.Errorf("the client someone signed in with: %v, want its document kept", err)
+	}
+	if _, err := wired.Clients.Client(held, unused); err == nil {
+		t.Error("the oldest unused document was kept: the cache was not full")
+	}
+}
+
 // One slow site holds 2 key-set requests at once, however many clients keep their keys there and
 // whether they are registered or have a client document. The others get 503 at once (#1308).
 func TestASlowKeyHostHoldsFewRequests(t *testing.T) {

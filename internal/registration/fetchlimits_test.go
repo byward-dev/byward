@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,87 +14,119 @@ import (
 	"github.com/byward-dev/byward/internal/idp"
 )
 
-// A lookup refused because the site's slots are taken uses up none of its 60 fetches, and a fetch outside
-// the budget, for a document that is held, still needs a slot.
+// A lookup refused because the site's slots are taken uses up none of its 60 fetches, and a fetch
+// for a document that is held needs a slot too.
 func TestABusySiteKeepsItsBudget(t *testing.T) {
 	l := NewFetchLimits(newClock().Now)
-	first, err1 := l.start("slow.example", true)
-	second, err2 := l.start("slow.example", true)
+	first, err1 := l.start("slow.example", newFetches)
+	second, err2 := l.start("slow.example", newFetches)
 	if err1 != nil || err2 != nil {
 		t.Fatal(err1, err2)
 	}
 	for range 60 {
-		if _, err := l.start("slow.example", true); !errors.Is(err, errFetchesBusy) {
+		if _, err := l.start("slow.example", newFetches); !errors.Is(err, errFetchesBusy) {
 			t.Fatalf("a third fetch at once: %v, want busy", err)
 		}
 	}
-	if _, err := l.start("slow.example", false); !errors.Is(err, errFetchesBusy) {
+	if _, err := l.start("slow.example", heldRefetches); !errors.Is(err, errFetchesBusy) {
 		t.Fatalf("a third fetch at once, for a held document: %v, want busy", err)
 	}
 	first()
 	second()
 	for i := range 58 {
-		done, err := l.start("slow.example", true)
+		done, err := l.start("slow.example", newFetches)
 		if err != nil {
 			t.Fatalf("fetch %d of the minute: %v, want 60 sent", i+3, err)
 		}
 		done()
 	}
-	if _, err := l.start("slow.example", true); !errors.Is(err, errFetchesLimited) {
+	if _, err := l.start("slow.example", newFetches); !errors.Is(err, errFetchesLimited) {
 		t.Fatalf("a 61st fetch: %v, want it limited", err)
 	}
 }
 
-// A client keeps authenticating with the keys byward holds when they are due again while others have used
-// up its key host's budget: a CIMD client whose document was fetched again, and a registered one a
-// minute on. Keys at a jwks_uri the document no longer names are not used.
-func TestAClientKeepsItsKeysWhileItsKeyHostsBudgetIsUsedUp(t *testing.T) {
-	e := newAuthEnv(t)
-	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(publicJWKS(t, e.cert))) }))
-	t.Cleanup(good.Close)
-	at := func(uri string) reply {
-		return reply{cache: "max-age=60", body: doc(map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": uri})}
+// useUp takes n fetches of site from budget, at once.
+func useUp(t *testing.T, l *FetchLimits, site, budget string, n int) {
+	t.Helper()
+	for range n {
+		done, err := l.start(site, budget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done()
 	}
+}
+
+// While both of a key host's budgets are used up, a client keeps authenticating with the keys byward
+// holds until they are an hour old, as docs/reference/outbound-connections.md says, and no longer, or
+// whoever uses the budgets up would keep a withdrawn key in use (#1308). That holds for a key set due
+// again by its own age, with a new document, and as a registered client's each minute. Keys at a
+// jwks_uri the document no longer names are not used.
+func TestKeysHeldBackByALimitAreUsedForAnHourAtMost(t *testing.T) {
+	e := newAuthEnv(t)
 	const uri = "https://keys.example/jwks"
+	cimd := func(cache string, uris ...string) func(*testing.T, *http.Client, func() time.Time) (Registry, string) {
+		return func(_ *testing.T, keys *http.Client, now func() time.Time) (Registry, string) {
+			f := &fakeFetch{replies: map[string][]reply{}}
+			for _, u := range uris {
+				f.replies[cimdID] = append(f.replies[cimdID], reply{cache: cache, body: doc(map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": u})})
+			}
+			return NewCIMDRegistry(CIMDConfig{Fetch: f, KeysClient: keys, JTI: e.jti, Now: now}), cimdID
+		}
+	}
 	for name, tc := range map[string]struct {
-		client func(t *testing.T, keys *http.Client, now func() time.Time) (Registry, string)
+		client func(*testing.T, *http.Client, func() time.Time) (Registry, string)
 		kept   bool
 	}{
-		"CIMD, same jwks_uri": {func(_ *testing.T, keys *http.Client, now func() time.Time) (Registry, string) {
-			return NewCIMDRegistry(CIMDConfig{Fetch: &fakeFetch{replies: map[string][]reply{cimdID: {at(uri)}}}, KeysClient: keys, JTI: e.jti, Now: now}), cimdID
-		}, true},
-		"CIMD, another jwks_uri": {func(_ *testing.T, keys *http.Client, now func() time.Time) (Registry, string) {
-			return NewCIMDRegistry(CIMDConfig{Fetch: &fakeFetch{replies: map[string][]reply{cimdID: {at(uri), at(uri + "/new")}}}, KeysClient: keys, JTI: e.jti, Now: now}), cimdID
-		}, false},
+		"CIMD, one document":                   {cimd("max-age=86400", uri), true},
+		"CIMD, document fetched again":         {cimd("max-age=60", uri), true},
+		"CIMD, new document, another jwks_uri": {cimd("max-age=60", uri, uri+"/new"), false},
 		"registered": {func(t *testing.T, keys *http.Client, now func() time.Time) (Registry, string) {
 			r := e.dcrRegistry(keys, now)
 			return r, registerWithJWKSURI(t, r)
 		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			start := newClock().Now()
-			var age atomic.Int64
-			limits := NewFetchLimits(func() time.Time { return start }) // no budget comes back
-			keys := limits.Client(&http.Client{Transport: rewrite(good.URL)})
-			now := func() time.Time { return start.Add(time.Duration(age.Load())) }
-			r, id := tc.client(t, keys, now)
-			if err := e.authAs(t, r, id, e.cert, now()); err != nil {
+			clock := newClock()
+			limits := NewFetchLimits(newClock().Now) // its clock stands still: no budget comes back
+			r, id := tc.client(t, limits.Client(keyServer(t, func() string { return publicJWKS(t, e.cert) })), clock.Now)
+			if err := e.authAs(t, r, id, e.cert, clock.Now()); err != nil {
 				t.Fatal(err)
 			}
-			for i := range 59 {
-				res, err := limitedGet(t, keys, fmt.Sprintf("https://other%d.keys.example/jwks", i))
-				if err != nil {
-					t.Fatal(err)
-				}
-				_ = res.Body.Close()
-			}
-			for _, at := range []time.Duration{time.Minute, 2 * time.Minute} {
-				age.Store(int64(at))
-				if err := e.authAs(t, r, id, e.cert, now()); (err == nil) != tc.kept || (err != nil && !errors.Is(err, ErrUnavailable)) {
-					t.Fatalf("after %v: %v, want the held keys used %v, else ErrUnavailable", at, err, tc.kept)
+			useUp(t, limits, "keys.example", newFetches, MaxFetchesPerSite-1)
+			useUp(t, limits, "keys.example", heldRefetches, MaxHeldRefetchesPerSite)
+			for _, step := range []struct {
+				after time.Duration
+				kept  bool
+			}{{time.Minute, true}, {time.Minute, true}, {58*time.Minute - time.Second, true}, {time.Second, false}, {12 * time.Hour, false}} {
+				clock.Advance(step.after)
+				if err := e.authAs(t, r, id, e.cert, clock.Now()); (err == nil) != (tc.kept && step.kept) || (err != nil && !errors.Is(err, ErrUnavailable)) {
+					t.Fatalf("%v after the keys were loaded: %v, want them used %v, else ErrUnavailable", clock.Now().Sub(newClock().Now()), err, tc.kept && step.kept)
 				}
 			}
 		})
+	}
+}
+
+// Requests for new key sets do not hold back the reload of one that byward holds: a key withdrawn at a
+// site whose 60 a minute are used up is refused once the set is an hour old (#1308).
+func TestNewKeySetsDoNotHoldBackTheReloadOfAHeldOne(t *testing.T) {
+	e := newAuthEnv(t)
+	clock := newClock()
+	var served atomic.Pointer[string]
+	jwks, none := publicJWKS(t, e.cert), `{"keys":[]}`
+	served.Store(&jwks)
+	limits := NewFetchLimits(newClock().Now)
+	f := &fakeFetch{replies: map[string][]reply{cimdID: {{cache: "max-age=86400", body: doc(map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": "https://keys.example/jwks"})}}}}
+	r := NewCIMDRegistry(CIMDConfig{Fetch: f, KeysClient: limits.Client(keyServer(t, func() string { return *served.Load() })), JTI: e.jti, Now: clock.Now})
+	if err := e.authAs(t, r, cimdID, e.cert, clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	useUp(t, limits, "keys.example", newFetches, MaxFetchesPerSite-1)
+	served.Store(&none)
+	clock.Advance(time.Hour)
+	if err := e.authAs(t, r, cimdID, e.cert, clock.Now()); !errors.Is(err, ErrInvalidClient) || errors.Is(err, ErrUnavailable) {
+		t.Fatalf("the withdrawn key: %v, want it refused by the reloaded set", err)
 	}
 }
 

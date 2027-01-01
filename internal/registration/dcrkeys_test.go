@@ -22,13 +22,9 @@ import (
 func TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire(t *testing.T) {
 	e := newAuthEnv(t)
 	var fetches atomic.Int32
-	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fetches.Add(1)
-		_, _ = w.Write([]byte(publicJWKS(t, e.cert)))
-	}))
-	t.Cleanup(keys.Close)
+	keys := keyServer(t, func() string { fetches.Add(1); return publicJWKS(t, e.cert) })
 	clock := newClock()
-	r := e.dcrRegistry(&http.Client{Transport: rewrite(keys.URL)}, clock.Now)
+	r := e.dcrRegistry(keys, clock.Now)
 	authenticate := func(id string) {
 		t.Helper()
 		if err := e.authAs(t, r, id, e.cert, clock.Now()); err != nil {
@@ -78,12 +74,8 @@ func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 	var served atomic.Pointer[string]
 	jwks := publicJWKS(t, signer)
 	served.Store(&jwks)
-	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(*served.Load()))
-	}))
-	t.Cleanup(keys.Close)
 	clock := newClock()
-	r := e.dcrRegistry(&http.Client{Transport: rewrite(keys.URL)}, clock.Now)
+	r := e.dcrRegistry(keyServer(t, func() string { return *served.Load() }), clock.Now)
 	id := registerWithJWKSURI(t, r)
 	authenticate := func() error { return e.authAs(t, r, id, signer, clock.Now()) }
 	if err := authenticate(); err != nil {
@@ -103,20 +95,15 @@ func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 }
 
 // A CIMD client's key set lives as long as its document, a day at most, but a key the client withdraws
-// is refused once the set is an hour old (#1300). The key server is the second copy of the one in
-// TestARegisteredClientsReplacedKeyVerifiesWithinAMinute.
+// is refused once the set is an hour old (#1300).
 func TestACIMDClientsWithdrawnKeyIsRefusedAfterAnHour(t *testing.T) {
 	e := newAuthEnv(t)
 	var served atomic.Pointer[string]
 	jwks := publicJWKS(t, e.cert)
 	served.Store(&jwks)
-	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(*served.Load()))
-	}))
-	t.Cleanup(keys.Close)
 	clock := newClock()
 	document := &fakeFetch{replies: map[string][]reply{cimdID: {{cache: "max-age=86400", body: doc(map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": "https://keys.example/jwks"})}}}}
-	r := NewCIMDRegistry(CIMDConfig{Fetch: document, KeysClient: &http.Client{Transport: rewrite(keys.URL)}, JTI: e.jti, Now: clock.Now})
+	r := NewCIMDRegistry(CIMDConfig{Fetch: document, KeysClient: keyServer(t, func() string { return *served.Load() }), JTI: e.jti, Now: clock.Now})
 	authenticate := func() error { return e.authAs(t, r, cimdID, e.cert, clock.Now()) }
 	if err := authenticate(); err != nil {
 		t.Fatalf("while the key is listed: %v", err)
@@ -163,6 +150,14 @@ func TestAClientsJWKSURIIsNotRetried(t *testing.T) {
 	}
 }
 
+// keyServer is the client that fetches every jwks_uri, as what jwks returns at the time.
+func keyServer(t *testing.T, jwks func() string) *http.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(jwks())) }))
+	t.Cleanup(srv.Close)
+	return &http.Client{Transport: rewrite(srv.URL)}
+}
+
 // dcrRegistry is a DCR registry on an empty store that fetches each jwks_uri with keys.
 func (e *authEnv) dcrRegistry(keys *http.Client, now func() time.Time) *DCRRegistry {
 	return NewDCRRegistry(DCRConfig{Store: memory.New(), KeysClient: keys, JTI: e.jti, Now: now, Scopes: []string{"mcp"}})
@@ -171,7 +166,7 @@ func (e *authEnv) dcrRegistry(keys *http.Client, now func() time.Time) *DCRRegis
 // registerWithJWKSURI registers a private_key_jwt client whose keys are at a jwks_uri and returns its ID.
 func registerWithJWKSURI(t *testing.T, r *DCRRegistry) string {
 	t.Helper()
-	reg, err := r.Register(context.Background(), []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://keys.example/jwks"}`))
+	reg, err := r.Register(context.Background(), keyedRegistration(`"jwks_uri":"https://keys.example/jwks"`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,18 +183,18 @@ func (u *unavailable) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // The cache holds at most MaxDCRKeySets: a full one drops the expired sets first, then the one used
-// least recently, so registering many clients and authenticating each once cannot push out a client
-// in steady use. A key set is kept per client and jwks_uri.
+// least recently. A key set is kept per client and jwks_uri.
 func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 	if MaxDCRKeySets != 1000 {
 		t.Fatalf("MaxDCRKeySets %d, want the 1,000 docs/reference/outbound-connections.md gives (#1253)", MaxDCRKeySets)
 	}
 	clock := newClock()
+	requests := &http.Client{Transport: &unavailable{}}
 	c := &dcrKeySets{now: clock.Now}
 	const uri = "https://keys.example/jwks"
 	get := func(id, uri string) *idp.KeySet {
 		t.Helper()
-		s, err := c.get(id, uri)
+		s, err := c.get(id, uri, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -209,12 +204,14 @@ func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 	if a1 != a2 || a1 == get("a", "https://keys.example/other") || a1 == get("b", uri) {
 		t.Fatal("want one key set per client and jwks_uri")
 	}
-	c = &dcrKeySets{now: clock.Now}
+	c = &dcrKeySets{client: requests, now: clock.Now}
 	start := clock.Now()
 	first := get("0", uri)
 	for i := 1; i < MaxDCRKeySets; i++ {
 		clock.Advance(time.Millisecond)
-		get(fmt.Sprint(i), uri)
+		if s := get(fmt.Sprint(i), uri); i == 2 {
+			_, _ = s.Key(context.Background(), "k") // the only one whose jwks_uri is requested
+		}
 	}
 	clock.Advance(time.Millisecond)
 	if get("0", uri) != first { // in use again: now the most recently used
@@ -233,10 +230,13 @@ func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 	}
 	clock.Advance(time.Millisecond)
 	get("and another", uri)
-	if s, err := c.get("2", uri); !errors.Is(err, idp.ErrKeysUnavailable) || !keysTransient(err) {
-		t.Fatalf("a key set dropped within a minute of its fetch: %v, %v; want it unavailable for now", s, err)
+	if s, err := c.get("2", uri, false); !errors.Is(err, idp.ErrKeysUnavailable) || !keysTransient(err) {
+		t.Fatalf("a key set dropped within a minute of its request: %v, %v; want it unavailable for now", s, err)
 	}
-	clock.Set(start.Add(2*time.Millisecond + DCRKeysTTL)) // a minute after it was added, not after it was dropped
+	clock.Advance(time.Millisecond)
+	get("yet another", uri)                               // drops 3, whose jwks_uri nobody asked for
+	get("3", uri)                                         // so it is built again at once
+	clock.Set(start.Add(2*time.Millisecond + DCRKeysTTL)) // a minute after its request, not after it was dropped
 	get("2", uri)
 	clock.Advance(DCRKeysTTL)
 	get("after", uri)
@@ -309,5 +309,65 @@ func TestCyclingThroughRegisteredClientsFetchesEachKeySetOnceAMinute(t *testing.
 	cycle()
 	if n := int(fetches.Load()); n != 2*len(ids) {
 		t.Fatalf("%d fetches after another minute, want %d", n, 2*len(ids))
+	}
+}
+
+// Assertions that nobody can verify, naming more registered clients than the cache holds, do not push out
+// the key set of a client that has redeemed a code (#1308).
+func TestMadeUpAssertionsDoNotPushOutTheKeysOfAClientInUse(t *testing.T) {
+	e := newAuthEnv(t)
+	clock := newClock()
+	var fetches atomic.Int32
+	r := e.dcrRegistry(keyServer(t, func() string { fetches.Add(1); return publicJWKS(t, e.cert) }), clock.Now)
+	id := registerWithJWKSURI(t, r)
+	cl, err := r.Client(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.(*dcrClient).RecordUse(context.Background(), clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.authAs(t, r, id, e.cert, clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	form := e.assertion(t, fakeidp.NewCertificate(t), "PS256", nil)
+	for range MaxDCRKeySets {
+		clock.Advance(time.Millisecond)
+		other, err := r.Client(context.Background(), registerWithJWKSURI(t, r))
+		if err != nil {
+			t.Fatal(err)
+		}
+		form.Set("client_id", other.ID())
+		if _, err := other.Authenticate(context.Background(), form, http.Header{}, audience, clock.Now()); err == nil {
+			t.Fatal("a made-up assertion was accepted")
+		}
+	}
+	before := fetches.Load()
+	if err := e.authAs(t, r, id, e.cert, clock.Now()); err != nil || fetches.Load() != before {
+		t.Fatalf("the client in use: %v after %d more fetches, want its kept keys", err, fetches.Load()-before)
+	}
+}
+
+// A registered client's minute runs from the request for its keys, not from when a limit first held one
+// back, so its jwks_uri is never requested twice within a minute (#1308).
+func TestARegisteredClientsMinuteRunsFromItsRequest(t *testing.T) {
+	e := newAuthEnv(t)
+	clock := newClock()
+	var fetches atomic.Int32
+	limits := NewFetchLimits(clock.Now)
+	r := e.dcrRegistry(limits.Client(keyServer(t, func() string { fetches.Add(1); return publicJWKS(t, e.cert) })), clock.Now)
+	id := registerWithJWKSURI(t, r)
+	useUp(t, limits, "keys.example", newFetches, MaxFetchesPerSite)
+	if err := e.authAs(t, r, id, e.cert, clock.Now()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("held back: %v, want ErrUnavailable", err)
+	}
+	for _, step := range []struct {
+		after time.Duration
+		want  int32
+	}{{59 * time.Second, 1}, {time.Second, 1}, {58 * time.Second, 1}, {time.Second, 2}} {
+		clock.Advance(step.after)
+		if err := e.authAs(t, r, id, e.cert, clock.Now()); err != nil || fetches.Load() != step.want {
+			t.Fatalf("%v later: %v after %d requests, want %d", step.after, err, fetches.Load(), step.want)
+		}
 	}
 }

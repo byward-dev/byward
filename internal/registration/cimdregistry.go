@@ -207,10 +207,14 @@ func (r *CIMDRegistry) Client(ctx context.Context, id string) (Client, error) {
 		return nil, fmt.Errorf("%w: fetch attempts for %s are rate-limited", ErrUnavailable, host)
 	}
 	// A lookup past a limit records no attempt: the URL is fetched as soon as the limit allows, not
-	// locked out for MinCIMDRetry by a lookup that never fetched (#1173). A document that is held is
-	// fetched outside the site's budget, so that made-up URLs on a client's site, which use the budget
-	// up, do not keep the client's own document from being refreshed (#1308); MinCIMDRetry bounds it.
-	done, err := r.limits.start(fetchSite(host), e == nil)
+	// locked out for MinCIMDRetry by a lookup that never fetched (#1173). A document that is held has a
+	// budget of its own, so that made-up URLs on a client's site do not keep the client's own
+	// document from being refreshed (#1308).
+	budget := newFetches
+	if e != nil {
+		budget = heldRefetches
+	}
+	done, err := r.limits.start(fetchSite(host), budget)
 	if err != nil {
 		r.mu.Unlock()
 		if errors.Is(err, errFetchesLimited) {
@@ -388,7 +392,8 @@ func (r *CIMDRegistry) pruneAttempts(now time.Time) {
 }
 
 // build is the client m describes. Its key set renews held's, the client's until now (nil for none), when
-// that is at the same jwks_uri: the document is fetched again outside the site's budget, its keys within it.
+// that is at the same jwks_uri: so that it keeps its keys while the limits
+// hold the request for them back.
 func (r *CIMDRegistry) build(id, host string, m *clientMetadata, held *cimdClient) *cimdClient {
 	trust := Domain
 	if r.trusted[host] {

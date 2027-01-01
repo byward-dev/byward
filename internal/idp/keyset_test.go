@@ -353,6 +353,40 @@ func TestKeySetRetriesAtOnceAfterARequestThatWasNotSent(t *testing.T) {
 	}
 }
 
+// A set whose reload was not sent is used until it is an hour old, and not for a day, as after a reload
+// that failed (#1308).
+func TestKeySetPastAnHourIsUnavailableWhileItsReloadIsNotSent(t *testing.T) {
+	f := fakeidp.New(t, fakeidp.Generic)
+	js := newJWKSServer(t, f)
+	limited := &limitedTransport{}
+	fetcher := noBackoff()
+	fetcher.Client = &http.Client{Transport: limited}
+	c := testClock()
+	ks := NewKeySet(fetcher, js.srv.URL, c.Now)
+	kid := jwksKid(t, f)
+	if _, err := ks.Key(context.Background(), kid); err != nil {
+		t.Fatal(err)
+	}
+	limited.refusing.Store(true)
+	c.Advance(time.Hour - time.Nanosecond)
+	if _, err := ks.Key(context.Background(), "other"); !errors.Is(err, ErrKeysUnavailable) { // a reload held back before then
+		t.Fatalf("an unknown key: %v, want unavailable", err)
+	}
+	if _, err := ks.Key(context.Background(), kid); err != nil {
+		t.Fatalf("just under an hour: %v, want the held key", err)
+	}
+	c.Advance(time.Nanosecond)
+	for range 2 {
+		if _, err := ks.Key(context.Background(), kid); !errors.Is(err, ErrKeysUnavailable) {
+			t.Fatalf("at an hour: %v, want unavailable", err)
+		}
+	}
+	limited.refusing.Store(false)
+	if _, err := ks.Key(context.Background(), kid); err != nil {
+		t.Fatalf("once the reload is sent: %v", err)
+	}
+}
+
 // A renewed key set answers with the old set's keys only while its own request is held back, and for an
 // hour after they were loaded (#1308).
 func TestARenewedKeySetUsesTheOldKeysOnlyWhileItsRequestIsNotSent(t *testing.T) {
@@ -403,6 +437,11 @@ func TestARenewedKeySetUsesTheOldKeysOnlyWhileItsRequestIsNotSent(t *testing.T) 
 			c.Advance(MinJWKSRefresh)
 			if _, err := renewed.Key(context.Background(), kid); !errors.Is(err, ErrUnknownKey) {
 				t.Fatalf("once the JWKS is loaded without the key: %v, want it unknown", err)
+			}
+			limited.refusing.Store(true)
+			c.Advance(MinJWKSRefresh)
+			if _, err := renewed.Key(context.Background(), kid); !errors.Is(err, ErrKeysUnavailable) {
+				t.Fatalf("held back again after that: %v, want the withdrawn key still gone", err)
 			}
 		})
 	}

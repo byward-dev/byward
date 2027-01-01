@@ -470,7 +470,7 @@ func TestFetchesInFlightAreCapped(t *testing.T) {
 	}
 }
 
-// One slow host holds at most MaxFetchesInFlightPerSite fetch slots: its further lookups are busy
+// One slow site holds at most MaxFetchesInFlightPerSite fetch slots: its further lookups are busy
 // without a fetch, and another host's client still resolves (#1173). Before the cap, one host's
 // distinct URLs could hold all MaxFetchesInFlight slots.
 func TestOneSlowSiteHoldsAtMostItsShareOfTheFetchSlots(t *testing.T) {
@@ -774,6 +774,41 @@ func TestMadeUpURLsOnASiteAreLimitedAMinute(t *testing.T) {
 	before = f.calls.Load()
 	if _, err := r.Client(context.Background(), "https://app.example/x/89"); f.calls.Load() != before+1 {
 		t.Errorf("a second later: %v with no fetch; want the refused lookup not to have locked its URL out", err)
+	}
+}
+
+// A site's held documents are fetched again 600 times a minute, however many there are. One past that
+// is served from the held copy, and the site's new documents have their own budget (#1308).
+func TestHeldDocumentsOfASiteAreRefetchedALimitedNumberOfTimesAMinute(t *testing.T) {
+	f := &fakeFetch{replies: map[string][]reply{}}
+	ids := docIDsAt(f, 602, "max-age=3600", "https://app.example/c%d.json")
+	c := newClock()
+	r, outcomes := newObservedReg(f, c)
+	lookup := func(id string) {
+		t.Helper()
+		if _, err := r.Client(context.Background(), id); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	held, unseen := ids[:601], ids[601]
+	for _, id := range held {
+		lookup(id)
+		c.Advance(time.Second) // a new document's budget comes back at one a second
+	}
+	c.Advance(time.Hour)
+	before := f.calls.Load()
+	for _, id := range held {
+		lookup(id)
+	}
+	if n := f.calls.Load() - before; n != 600 { // the number outbound-connections.md gives
+		t.Fatalf("%d of %d held documents fetched again at once, want 600", n, len(held))
+	}
+	if o := outcomes(); o[len(o)-1] != FetchRateLimited {
+		t.Errorf("the lookup past the budget counts as %q, want %q", o[len(o)-1], FetchRateLimited)
+	}
+	lookup(unseen)
+	if n := f.calls.Load() - before; n != 601 {
+		t.Errorf("%d fetches, want the site's new document fetched too", n)
 	}
 }
 

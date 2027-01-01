@@ -63,9 +63,11 @@ domain; nobody offers operator-trusted hosts.
    to 60 s–24 h; errors never cached, fetches rate-limited per URL; optional host allowlist, off by
    default. Any failure returns `invalid_client` and never redirects to the client. _Amended by ADR-0032._
    _Amended 2027-01-01 (#1308):_ anyone can have byward fetch a URL they choose, so fetches are also
-   limited per site, a registrable domain or an IP address: 60 a minute for documents not held, and,
-   counted apart, 60 a minute for the `jwks_uri` keys of all clients, with at most 2 in flight from a
-   site and 16 in all for each of the two. A full document cache drops the clients nobody signed in
+   limited per site, a registrable domain or an IP address: 60 a minute for documents not held, 600 for
+   refetches of held ones, whose copy serves on when refused, and the same again for the `jwks_uri` keys
+   of all clients, each counted apart. Keys whose reload a limit holds back are used until they are an
+   hour old, not a day: anyone can use a limit up, and must not keep a withdrawn key in use by it. At most 2 are in flight from a site and 16 in all, for documents and
+   for keys each. A full document cache drops the clients nobody signed in
    with first. A 403 for a document is a temporary failure, like a 5xx: a site answers it to a sender
    it blocks, and a stranger's flood must not end the grants of that site's own clients. The CIMD draft
    (-03, §6.1) names no status codes. A client withdraws with 404 or 410. A 403 for a `jwks_uri` stays

@@ -25,10 +25,13 @@ const (
 	// MaxFetchesPerSite are the fetches a minute from one site, all at once or spread (ratelimit), so
 	// that byward sends no third party a request for each one it gets (#1308). Each replica counts its own.
 	MaxFetchesPerSite = 60
+	// MaxHeldRefetchesPerSite are the same for documents and key sets that are held and fetched again. They
+	// are counted apart, so that made-up URLs on a site do not keep those byward holds from being refreshed.
+	MaxHeldRefetchesPerSite = 600
 	// maxFetchSites bounds the sites counted: past it, new ones share one budget (ratelimit.New).
 	maxFetchSites = 10_000
-	// siteFetches names the budget in FetchLimits.perMinute.
-	siteFetches = "site-fetches"
+	// newFetches and heldRefetches name the two budgets in FetchLimits.perMinute.
+	newFetches, heldRefetches = "new", "held"
 )
 
 var (
@@ -48,12 +51,12 @@ type FetchLimits struct {
 // NewFetchLimits returns limits with nothing in flight.
 func NewFetchLimits(now func() time.Time) *FetchLimits {
 	return &FetchLimits{running: map[string]int{},
-		perMinute: ratelimit.New(map[string]int{siteFetches: MaxFetchesPerSite}, maxFetchSites, now, nil)}
+		perMinute: ratelimit.New(map[string]int{newFetches: MaxFetchesPerSite, heldRefetches: MaxHeldRefetchesPerSite}, maxFetchSites, now, nil)}
 }
 
-// start takes a slot for a fetch from site, which the caller gives back with done, and, when
-// budgeted, one of the site's fetches this minute. A busy answer uses up no budget.
-func (l *FetchLimits) start(site string, budgeted bool) (done func(), err error) {
+// start takes a slot for a fetch from site, which the caller gives back with done, and one of the
+// site's fetches this minute from budget, newFetches or heldRefetches. A busy answer uses up no budget.
+func (l *FetchLimits) start(site, budget string) (done func(), err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	total := 0
@@ -63,12 +66,10 @@ func (l *FetchLimits) start(site string, budgeted bool) (done func(), err error)
 	if total >= MaxFetchesInFlight || l.running[site] >= MaxFetchesInFlightPerSite {
 		return nil, errFetchesBusy
 	}
-	if budgeted {
-		// The site is a valid key: ratelimit.Key leaves a name as it is, and fetchSite has applied it
-		// to an address. Without a shared Counter there is no error.
-		if ok, _, _ := l.perMinute.Allow(context.Background(), siteFetches, site); !ok {
-			return nil, errFetchesLimited
-		}
+	// The site is a valid key: ratelimit.Key leaves a name as it is, and fetchSite has applied it
+	// to an address. Without a shared Counter there is no error.
+	if ok, _, _ := l.perMinute.Allow(context.Background(), budget, site); !ok {
+		return nil, errFetchesLimited
 	}
 	l.running[site]++
 	return func() {
@@ -100,7 +101,11 @@ type limitedTransport struct {
 
 func (t limitedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	// A jwks_uri's host may be Unicode, which the transport maps to ASCII: every spelling is one site.
-	done, err := t.limits.start(fetchSite(host.BrowserName(r.URL.Hostname())), true)
+	budget := newFetches
+	if idp.Reloading(r.Context()) {
+		budget = heldRefetches
+	}
+	done, err := t.limits.start(fetchSite(host.BrowserName(r.URL.Hostname())), budget)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", idp.ErrNotSent, err)
 	}
