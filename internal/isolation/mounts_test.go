@@ -48,6 +48,27 @@ func TestAPathsSecondNamesAreWhereOtherMountsShowIt(t *testing.T) {
 			"140 139 0:80 / /keys ro - tmpfs tmpfs rw",
 			"141 139 0:80 /..2027_01_01 /opt ro - tmpfs tmpfs rw",
 		}, []SecondName{{Path: "/opt", Mount: "/opt", Part: true}}},
+		{"another file system inside it, mounted again", "/keys", []string{
+			"140 139 254:1 /vol/keys /keys rw - ext4 /dev/vda1 rw",
+			"141 140 0:80 / /keys/part rw - tmpfs tmpfs rw",
+			"142 139 0:80 / /data rw - tmpfs tmpfs rw",
+		}, []SecondName{{Path: "/data", Mount: "/data", Part: true}}},
+		{"another file system inside it, mounted again inside it", "/keys", []string{
+			"140 139 254:1 /vol/keys /keys rw - ext4 /dev/vda1 rw",
+			"141 140 0:80 / /keys/a rw - tmpfs tmpfs rw",
+			"142 140 0:80 / /keys/b rw - tmpfs tmpfs rw",
+		}, nil},
+		{"another file system inside it, hidden, and mounted again", "/keys", []string{
+			"140 139 254:1 /vol/keys /keys rw - ext4 /dev/vda1 rw",
+			"141 140 0:80 / /keys/part rw - tmpfs tmpfs rw",
+			"142 141 0:81 / /keys/part rw - tmpfs tmpfs rw",
+			"143 139 0:80 / /data rw - tmpfs tmpfs rw",
+		}, nil},
+		{"another file system beside it, mounted again", "/keys", []string{
+			"140 139 254:1 /vol/keys /keys rw - ext4 /dev/vda1 rw",
+			"141 139 0:80 / /models rw - tmpfs tmpfs rw",
+			"142 139 0:80 / /data rw - tmpfs tmpfs rw",
+		}, nil},
 		{"a bind mount of the root's own directory", "/var/keys", []string{"140 139 0:63 /var/keys /data/keys rw - overlay overlay rw"},
 			[]SecondName{{Path: "/data/keys", Mount: "/data/keys"}}},
 		{"two subpaths of one volume", "/keys", []string{

@@ -197,9 +197,9 @@ func entryNames(m isolation.Mounts, p string) []isolation.SecondName {
 	return out
 }
 
-// insideSecond reports whether dir holds one of names whole.
+// insideSecond reports whether dir holds one of names.
 func insideSecond(dir string, names []isolation.SecondName) bool {
-	return slices.ContainsFunc(names, func(n isolation.SecondName) bool { return !n.Part && inside(dir, n.Path) })
+	return slices.ContainsFunc(names, func(n isolation.SecondName) bool { return inside(dir, n.Path) })
 }
 
 // heldBy is o as dir holds it: under its own name, a second one, or by identity alone, as a hard link. In

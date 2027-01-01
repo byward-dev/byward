@@ -56,19 +56,24 @@ func TestIntegrationCheckFindsASecondMountOfBywardsKeys(t *testing.T) {
 	const onDefault = "BYWARD_STDIO_ISOLATION is on, but /keys (the sealing keys, BYWARD_KEYS_DIR; "
 	const extra = "BYWARD_STDIO_ISOLATION_PATHS: /data overlaps /keys (the sealing keys, BYWARD_KEYS_DIR; "
 	for _, c := range []struct {
-		name, mount, mode, paths string
-		want                     string // in the output
-		ok                       bool   // the configuration is accepted
+		name, mounts, mode, paths string
+		want                      string // in the output
+		ok                        bool   // the configuration is accepted
 	}{
 		{"below an extra path", "vol/keys:/data/keys", "auto", "/data", extra + "also mounted at /data/keys)", false},
 		{"above byward's own", "vol:/data", "on", "/data", extra + "also at /data/keys, through the mount at /data)", false},
 		{"below a default path, on", "vol/keys:/opt/keys", "on", "", onDefault + "also mounted at /opt/keys)", false},
 		{"below a default path, auto", "vol/keys:/opt/keys", "auto", "", "every isolated upstream process can read /keys (the sealing keys, BYWARD_KEYS_DIR; also mounted at /opt/keys)", true},
 		{"a part of the keys at a default path", "vol/keys/part:/opt", "on", "", onDefault + "part of it is also mounted at /opt)", false},
+		{"another volume inside them", "vol/models:/keys/part vol/models:/data", "on", "/data", extra + "part of it is also mounted at /data)", false},
+		{"at a default path itself", "vol/keys:/opt", "on", "", "remove the mount at /opt", false},
 		{"another directory of the volume", "vol/models:/models", "on", "/models:rw", "configuration OK", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			mounts := []string{d + "/vol/keys:/keys", d + "/secret:/secret", d + "/" + c.mount}
+			mounts := []string{d + "/vol/keys:/keys", d + "/secret:/secret"}
+			for _, m := range strings.Fields(c.mounts) {
+				mounts = append(mounts, d+"/"+m)
+			}
 			env := []string{"PATH=/usr/bin", "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_IDP=oidc", "BYWARD_OIDC_ISSUER=https://idp.example.com",
 				"BYWARD_OIDC_CLIENT_ID=app", "BYWARD_OIDC_CLIENT_SECRET_FILE=/secret/oidc", "BYWARD_GATE_ALLOW_EMPTY=true", "BYWARD_KEYS_DIR=/keys", "BYWARD_STORE_DIR=/state",
 				"BYWARD_STDIO_ISOLATION=" + c.mode, "BYWARD_STDIO_ISOLATION_PATHS=" + c.paths}

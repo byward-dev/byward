@@ -257,13 +257,15 @@ in the issue's Evidence section.
 
      _Amended 2027-01-01 (#1381):_ an own path also counts at each other place a mount shows it, or a
      part of it. byward reads `/proc/self/mountinfo` at startup, turns each own path into its
-     file system and the path inside it, and finds every visible mount that shows that place. The
+     file system and the path inside it, and finds every visible mount that shows that place. What is mounted
+     inside an own directory is a part of it. The
      rules above then apply to each of those names. This covers own files mounted again below an
      allowed path, and an allowed path that mounts a directory above them which byward sees only
      through a narrower mount. The rules on code inside a `:rw` path (#1198) and on an extra path nested in
-     one (#1165) use the same lookup; a mount point can't be replaced, so it is not nested through one. A table that can't be read or understood is a warning, not a refusal: the
+     one (#1165) use the same lookup; no upstream process can replace a mount point, so that is not nested through one. A table that can't be read or understood is a warning, not a refusal: the
      comparison by name and identity still holds. Not recognised: a mount made after startup, a hard link, as no table lists a file's
-     names, and one directory seen as two file systems (an overlay's layers, some network shares).
+     names, and one directory seen as two file systems (an overlay's layers, some network shares). NFS and btrfs
+     subvolumes were tried on real mounts; SMB, CephFS and FUSE were not.
    - **An extra path that overlaps one of them is refused in every mode**, naming the setting and
      the entry (Q4). The operator chose that path, and dropping it fixes the overlap.
    - **A default path that contains one of them** depends on the mode. Examples: a secret under

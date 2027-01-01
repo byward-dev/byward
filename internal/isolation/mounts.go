@@ -107,10 +107,27 @@ func (m Mounts) at(p string) mount {
 	return cur
 }
 
-// SecondNames are the other paths at which the resolved path p, or a part of it, can be reached. p
-// need not exist. Only the same file system is recognised: not a directory of an overlay's layers, nor a
-// network share mounted twice as two file systems. A hard link is not found either: no table lists it.
+// SecondNames are the other paths at which the resolved path p, or a part of it, can be reached. What is
+// mounted inside p is a part of it. p need not exist. Only the same file system is recognised: not a directory
+// of an overlay's layers, nor a network share mounted twice as two file systems. A hard link is not found
+// either: no table lists it.
 func (m Mounts) SecondNames(p string) []SecondName {
+	out := m.shownAt(p)
+	for _, c := range m.all {
+		if c.point == p || !fspath.Within(p, c.point) || m.at(c.point).id != c.id {
+			continue
+		}
+		for _, n := range m.shownAt(c.point) {
+			if n.Part = true; !fspath.Within(p, n.Path) {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// shownAt are the other paths at which mounts show p, or a part of it, from the file system p is on.
+func (m Mounts) shownAt(p string) []SecondName {
 	own := m.at(p)
 	inFS := filepath.Join(own.root, below(own.point, p))
 	var out []SecondName
