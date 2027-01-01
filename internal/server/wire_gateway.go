@@ -68,12 +68,12 @@ func noAuthSeals(o Observability) (gatewaySeals, error) {
 		parks: gateway.Parks{Box: state, PerCaller: MaxParkedPerCaller}}, nil // as wire.go's unit, without a relay
 }
 
-// sessionRejected audits a gateway session ID refused, as mcpsession audits a direct resource's
-// (invariant 13): the client sees 404 only.
+// sessionRejected audits a session ID refused, a gateway resource's or a direct one's (invariant 13):
+// the client sees 404 only.
 func sessionRejected(a *audit.Log) func(*http.Request, string) {
 	return func(r *http.Request, reason string) {
-		user, _ := signedInUser(r)
-		a.Record(r, audit.Event{Name: audit.SessionRejected, Outcome: audit.Failure, Reason: reason, UserKey: user})
+		id, _ := resource.IdentityFrom(r.Context())
+		a.Record(r, audit.Event{Name: audit.SessionRejected, Outcome: audit.Failure, Reason: reason, UserKey: id.Subject})
 	}
 }
 
@@ -99,12 +99,12 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 		},
 		Contended: func(upstream string) { o.Metrics.ListenerContended(metrics.Upstream{Resource: r.Name, Name: upstream}) },
 		AskRefused: func(req *http.Request, upstream, method, reason string) {
-			user, _ := signedInUser(req)
+			id, _ := resource.IdentityFrom(req.Context())
 			from := req
 			if gateway.Own(req.Context()) { // heard on a session's GET stream: no client request, so no remote_ip of one (#1089)
 				from = nil
 			}
-			o.Audit.Record(from, audit.Event{Name: audit.UpstreamRequestRefused, Outcome: audit.Failure, Reason: reason, UserKey: user, Resource: r.Name, Upstream: upstream, MCPMethod: method})
+			o.Audit.Record(from, audit.Event{Name: audit.UpstreamRequestRefused, Outcome: audit.Failure, Reason: reason, UserKey: id.Subject, Resource: r.Name, Upstream: upstream, MCPMethod: method})
 			o.Metrics.UpstreamRequestRefused(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
 		},
 		Hidden: func(k *gateway.Kind, upstream, name string) {

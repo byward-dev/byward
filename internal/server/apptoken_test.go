@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
@@ -342,7 +343,8 @@ func TestRevokeUserCutsAnAppOffAtOnce(t *testing.T) {
 }
 
 // A user and an app with the same tid:oid never share an MCP session: the session ID the user's
-// initialize got is refused for the app (invariant 13).
+// initialize got is refused for the app (invariant 13). The audit names each by that tid:oid all the same,
+// the key revoke-user takes, not by what the binding compares (#1338).
 func TestAnAppCannotResumeAUsersSessionWithTheSameSubject(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set(mcpsession.Header, "upstream-session-1")
@@ -364,5 +366,18 @@ func TestAnAppCannotResumeAUsersSessionWithTheSameSubject(t *testing.T) {
 	}
 	if res, _ := mcpPost(t, p.srv, app, session, `{"jsonrpc":"2.0","id":1,"method":"ping"}`); res.StatusCode != http.StatusNotFound {
 		t.Fatalf("the app resuming the user's session: %d, want 404", res.StatusCode)
+	}
+	if res, _ := mcpPost(t, p.srv, user, session+"x", `{"jsonrpc":"2.0","id":1,"method":"ping"}`); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("the user with a tampered session: %d, want 404", res.StatusCode)
+	}
+	reasons := []string{"session of another user", "invalid or expired session ID"} // the app's, then the user's
+	rejected := auditRecords(t, p.logs.String(), audit.SessionRejected)
+	if len(rejected) != len(reasons) {
+		t.Fatalf("session_rejected records %v, want the app's and the user's", rejected)
+	}
+	for i, r := range rejected {
+		if r["user_key"] != key || r["outcome"] != "failure" || r["reason"] != reasons[i] {
+			t.Errorf("session_rejected record %v, want a failure with user_key %s and reason %q", r, key, reasons[i])
+		}
 	}
 }

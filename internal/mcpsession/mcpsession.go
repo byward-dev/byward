@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -32,11 +31,13 @@ type Config struct {
 	// Upstream identifies the upstream the sessions belong to, so a session ID cannot be replayed
 	// against another upstream.
 	Upstream string
-	// User returns the signed-in user of an authenticated request (the access token's subject).
+	// User returns what a session is bound to: the signed-in user of an authenticated request (the
+	// access token's subject), marked for any other principal. It is no audit user_key (#1338).
 	User     func(*http.Request) (string, bool)
 	Lifetime time.Duration
 	Now      func() time.Time
-	Audit    *audit.Log
+	// Rejected is told of each session ID refused, and why: the audit's session_rejected (invariant 13).
+	Rejected func(r *http.Request, reason string)
 	Log      *slog.Logger
 }
 
@@ -60,6 +61,9 @@ func Bind(c Config, next http.Handler) http.Handler {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
+	if c.Rejected == nil {
+		c.Rejected = func(*http.Request, string) {}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := c.User(r)
 		if !ok {
@@ -74,7 +78,7 @@ func Bind(c Config, next http.Handler) http.Handler {
 			}
 			session, reason := c.open(ids[0], user)
 			if reason != "" {
-				c.Audit.Record(r, audit.Event{Name: audit.SessionRejected, Outcome: audit.Failure, Reason: reason, UserKey: user})
+				c.Rejected(r, reason)
 				http.Error(w, "session not found", http.StatusNotFound)
 				return
 			}
