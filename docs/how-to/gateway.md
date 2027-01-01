@@ -62,8 +62,8 @@ with it.
   in a session of the caller's own, held in memory at the replica and never given to the client:
   for a 2026-07-28 client, for an upstream that had not answered by then, one whose session ID is
   over 256 characters or not visible ASCII, or one that ended the sealed session. That session is
-  ended with a `DELETE` once it has gone unused for 10 minutes (at the next request to that
-  upstream), when it is the least recently used of 1000, and at shutdown. Such an upstream is
+  ended with a `DELETE` once it has gone unused for 10 minutes (where byward holds no `GET` stream in
+  it, below, at the next request to that upstream), when it is the least recently used of 1000, and at shutdown. Such an upstream is
   offered no roots or sampling, and elicitation only for a client that declares it: a 2026-07-28
   client's call parks, and a 2025-11-25 client gets it passed on in a sealed session (both below).
   An `elicitation/create` it was not offered gets `-32602`, and a `ping` its empty result (a stdio
@@ -74,7 +74,8 @@ with it.
   others get `409`, counted in `byward_gateway_listener_contended_total`, and ask again every 30 s,
   so one of them takes over when the holder stops. A `GET` that fails, one refused with `401` or `403`
   or for want of a downstream token among them, is asked again after 1 s, then up to 30 s apart. The stream ends when the session goes unused for
-  10 minutes, at shutdown, or once the caller's token has expired or is revoked. A request the
+  10 minutes, at shutdown, or once the caller's token is refused for its age or, within 15 s (from v0.11; before, only at the
+  session's 10 minutes), is revoked. A request the
   upstream sends on that stream is answered in the session: a `ping` with its empty result, an
   `elicitation/create` with `-32602`, since no call waits on that stream to route it to, and any other
   request with `-32601`.
@@ -222,8 +223,9 @@ store staying where they are.
   splitting a name.
 - **Resource URIs inside results, prefixed** when the caller's resources list holds them, so the
   client can read them back: a `resources/read`'s `contents[].uri`, and a resource link's or an
-  embedded resource's URI in a tool's or a prompt's result. Any other URI is left as the upstream
-  gave it (see [Known gaps](#known-gaps)).
+  embedded resource's URI in a tool's or a prompt's result. A URI that already names another upstream's
+  resource there, such as `other+file:///x`, gets this upstream's name in front (from v0.11), so it reads nothing at the
+  other. Any other URI is left as the upstream gave it (see [Known gaps](#known-gaps)).
 - **Hidden names.** A tool or prompt whose prefixed name is over 128 characters, or outside
   `A`–`Z`, `a`–`z`, `0`–`9`, `_`, `-` and `.`, and a resource whose URI is not absolute, is never
   listed, and a call to it is unknown (`-32602`). byward logs a WARN and writes a `tool_hidden`,
@@ -494,3 +496,9 @@ resource, not one per team.
   link reads the caller's resources list first, so when an upstream's list is slow, that call waits
   up to the 10 s list timeout, at most once per caller per minute at each replica (sooner after an
   upstream's `list_changed`).
+- **A link can name another upstream's resource before the caller's list holds it.** A URI such as
+  `other+file:///new` in one upstream's result gets that upstream's name in front only when the caller's
+  resources list holds it at that moment. If `other` lists the resource later, or its list could not be
+  fetched, a client that follows the link reads it at `other`, as the caller, who may read it there anyway.
+  byward can't tell such a URI by its form: `git+https://…` is an ordinary URI too
+  ([#1321](https://github.com/byward-dev/byward/issues/1321)).

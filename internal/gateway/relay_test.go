@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -737,18 +738,55 @@ func TestARequestSentDuringACallThatBywardAnswersFailsNoCall(t *testing.T) {
 	l := &fakelegacy.Upstream{Ask: "ping"}
 	var marked atomic.Int32
 	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(l, func(_ http.ResponseWriter, r *http.Request, body []byte) bool {
-		if !bytes.Contains(body, []byte(`"method"`)) || bytes.Contains(body, []byte(`"notifications/initialized"`)) {
+		if !bytes.Contains(body, []byte(`"method"`)) {
 			marked.Add(1)
 			answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
 		}
 		return false
 	}))
-	if out := served(g, "tid:oid", Tools.call, `"name":"l_x"`); out["result"] == nil || marked.Load() < 2 {
-		t.Fatalf("answered %v with %d requests marked; want the call's result, and the initialized notification and the ping's answer marked", out, marked.Load())
+	if out := served(g, "tid:oid", Tools.call, `"name":"l_x"`); out["result"] == nil || marked.Load() < 1 {
+		t.Fatalf("answered %v with %d requests marked; want the call's result, and the ping's answer marked", out, marked.Load())
 	}
 	if failed := ev.recorded(&ev.failed); len(failed) != 0 {
 		t.Errorf("Failed was told %q, want nothing", failed)
 	}
+}
+
+// An answer byward wrote itself is not the upstream's word on a session (#1321): a notifications/initialized it answered
+// leaves the session unopened, so the next request opens another, and a DELETE it answered is logged as not done.
+func TestAnAnswerBywardWroteNeitherOpensNorEndsASession(t *testing.T) {
+	l := &fakelegacy.Upstream{}
+	var refuse atomic.Bool
+	refuse.Store(true)
+	var logs bytes.Buffer
+	clock := fakeclock.New(time.Now())
+	g := legacyUpGateway(t, clock, bywardAnswers(l, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		if !refuse.Load() || r.Method != http.MethodDelete && !bytes.Contains(body, []byte(`"notifications/initialized"`)) {
+			return false
+		}
+		answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusMethodNotAllowed) // as the relay answers a non-POST the upstream refused
+		} else {
+			w.WriteHeader(http.StatusAccepted) // as it answers a notification
+		}
+		return true
+	}), func(c *Config) { c.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+	if out := served(g, "tid:oid", Tools.call, `"name":"l_x"`); out["result"] != nil {
+		t.Fatalf("answered %v in a session whose initialized notification never arrived", out)
+	}
+	if !strings.Contains(logs.String(), "gateway upstream session not ended") {
+		t.Errorf("no warning that the session was not ended:\n%s", logs.String())
+	}
+	refuse.Store(false)
+	clock.Advance(g.c.CacheFor) // the upstream was left out of the caller's list until then
+	if out := served(g, "tid:oid", Tools.call, `"name":"l_x"`); out["result"] == nil {
+		t.Errorf("answered %v once byward no longer answers for the upstream, want the call's result", out)
+	}
+	if l.Lock(); len(l.Inits) != 2 {
+		t.Errorf("%d sessions opened, want a second", len(l.Inits))
+	}
+	l.Unlock()
 }
 
 // A store that spends a round and then fails to say so leaves the call unavailable, and its round

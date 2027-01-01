@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,7 +70,7 @@ type upstreamState struct {
 	maxSessions     int
 	now             func() time.Time
 	// Of the sessions' GET listeners (listener.go): what they hear goes to heard; they back off from
-	// retryFirst up to retryMax, end with lifetime, and stop for a caller revoked by now; contended is
+	// retryFirst up to retryMax, end with lifetime, and ask for no GET while their caller's token is refused; contended is
 	// told each GET the upstream refused because another replica holds it.
 	heard                func(caller string, k *Kind)
 	contended            func(upstream string)
@@ -90,7 +91,7 @@ type upstreamState struct {
 	listeners            sync.WaitGroup                               // the sessions' GET listeners, each stopped when its session ends, and the upstream listens
 	// Of a 2026-07-28 upstream's listens (upstreamlisten.go): each caller's, by caller; detach drops
 	// from a listen's context what belongs to the stream that started it (Config.Detach); keepAlive is
-	// how often an open one asks the deny list.
+	// how often an open one, or a session's open GET stream (endWith), asks the deny list.
 	listens   map[string]*upstreamListen
 	detach    func(context.Context) context.Context
 	keepAlive time.Duration
@@ -137,7 +138,7 @@ type legacySession struct {
 	identity *resource.Identity // the caller's sign-in the upstream answered last (usedBy), for a DELETE and a GET outside its requests; holds no credential
 	key      string             // its key in upstreamState.sessions: the caller's, and whether it declared elicitation
 	elicit   bool               // it declared elicitation: its client answers one, and a routed call may park on it (park.go)
-	url      string
+	url      url.URL            // of the request that opened or adopted it, as host and remote are
 	host     string
 	remote   string
 	// adopted is a session sealed into a 2025-11-25 client's session (§10): any replica may be using
@@ -252,13 +253,9 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 	// The caller's query stays off the probe: it is not the caller's request, and an upstream may
 	// refuse a query, which would make it 2025-11-25 for every caller (#1205).
 	sub.URL.RawQuery, sub.URL.ForceQuery = "", false // ForceQuery is a bare "?"
-	ctx, byward := answer.WatchProxyAnswer(own(sub.Context()))
-	w, err := c.captured(sub.WithContext(ctx), maxControlBytes)
-	if err != nil {
+	w, err := c.asked(sub.WithContext(own(sub.Context())))
+	if err != nil { // errProxyAnswered too, a refusal of its caller's, the upstream's own 401 or 403 among them, or a timeout: nothing that tells its era
 		return eraUnknown, fmt.Errorf("its era is unknown: %w", err)
-	}
-	if byward() { // a refusal of its caller's, the upstream's own 401 or 403 among them, or a timeout: nothing that tells its era
-		return eraUnknown, fmt.Errorf("its era is unknown: %w", errProxyAnswered)
 	}
 	switch {
 	case w.status == http.StatusOK:
@@ -407,7 +404,7 @@ func (st *upstreamState) adopt(req request, id string) (*legacySession, error) {
 	s := st.sessions[key]
 	if s == nil {
 		s = &legacySession{opening: make(chan struct{}, 1), key: key, open: true, id: id, adopted: true, idPrefix: randomID() + ".",
-			url: req.r.URL.String(), host: req.r.Host, remote: req.r.RemoteAddr}
+			url: *req.r.URL, host: req.r.Host, remote: req.r.RemoteAddr}
 		st.sessions[key] = s
 		if len(st.sessions) > st.maxSessions {
 			ended = append(ended, st.evict(s)...)
@@ -548,7 +545,7 @@ func (st *upstreamState) forget(s *legacySession) {
 // calls parking on it (§3 as amended). An upstream that answers another version is unavailable.
 // An answer a 2026-07-28 server gives 2025-11-25's initialize drops the era verdict (dropLegacyVerdict).
 func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps map[string]json.RawMessage) error {
-	s.url, s.host, s.remote = req.r.URL.String(), req.r.Host, req.r.RemoteAddr
+	s.url, s.host, s.remote = *req.r.URL, req.r.Host, req.r.RemoteAddr
 	if caps == nil {
 		caps = map[string]json.RawMessage{}
 		if s.elicit {
@@ -557,13 +554,9 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	}
 	init := map[string]any{"protocolVersion": LegacyVersion, "capabilities": caps, "clientInfo": gatewayInfo}
 	id := s.nextID()
-	ctx, byward := answer.WatchProxyAnswer(req.r.Context())
-	w, err := st.post(c, ctx, s, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "initialize", "params": init}))
-	if err != nil {
-		return err
-	}
-	if byward() { // as the probe's: nothing that tells the upstream refused a 2025-11-25 initialize as such
-		return fmt.Errorf("initialize: %w", errProxyAnswered)
+	w, err := st.post(c, req.r.Context(), s, nil, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "initialize", "params": init}))
+	if err != nil { // errProxyAnswered too, as the probe's: nothing that tells the upstream refused a 2025-11-25 initialize as such
+		return fmt.Errorf("initialize: %w", err)
 	}
 	if w.status != http.StatusOK {
 		if refusedOutsideSession(w.status) {
@@ -598,7 +591,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 		}
 	}
 	if err == nil {
-		if err = st.postAck(c, req.r.Context(), s, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); err != nil {
+		if err = st.postAck(c, req.r.Context(), s, nil, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); err != nil {
 			err = fmt.Errorf("notifications/initialized: %w", err)
 		}
 	}
@@ -679,6 +672,7 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 		cancel()
 		return response{}, false, err
 	}
+	sentFor(sub, req.r)
 	watched, failure := answer.WatchFailure(sub.Context()) // this request's own, never one sent on its way (postAck)
 	sub = sub.WithContext(watched)
 	x := &exchange{st: st, failure: failure, c: c, s: s, id: id, method: method, caller: req.caller, r: req.r, ctx: ctx, cancel: cancel, client: req.r.Context(), unbind: func() bool { return false },
@@ -734,7 +728,7 @@ type exchange struct {
 	id      string                                  // the call's request ID in s
 	method  string                                  // the call's method
 	caller  string                                  // its caller (callerOf), whose parked calls are capped (Parks.PerCaller)
-	r       *http.Request                           // the request bound to it now, for the record of a request of the upstream's refused
+	r       *http.Request                           // the request bound to it now: its client's answer carries its query and address, and a request of the upstream's refused is recorded with it
 	relay   func(upstream string, msg []byte) error // passes an elicitation on to the client, in a sealed session (req.relay); nil in one of the replica's own
 	parked  bool                                    // it waits for its client's answer, parked or passed on, counted in st.parked; under st.mu
 	ctx     context.Context                         // the call's: it ends with the request bound to it (unbind), or when the call ends
@@ -843,7 +837,7 @@ func (x *exchange) next() event { return <-x.events }
 // reader go on.
 func (x *exchange) answer(id, result json.RawMessage) error {
 	x.st.endPark(x)
-	err := x.st.postAck(x.c, withinCall(x.ctx), x.s, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result}))
+	err := x.st.postAck(x.c, withinCall(x.ctx), x.s, x.r, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result}))
 	if err == nil {
 		x.resume <- struct{}{}
 	}
@@ -940,8 +934,8 @@ func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r
 	if reason != "" && why == AskNoCall {
 		c.log.WarnContext(ctx, "gateway upstream's request on its GET stream refused: no call waits on that stream", "upstream", c.u.Name, "method", method)
 	}
-	if err := st.postAck(c, ctx, s, body); err != nil {
-		c.log.WarnContext(ctx, "gateway upstream refused the answer to its request", "upstream", c.u.Name, "method", method, "error", err)
+	if err := st.postAck(c, ctx, s, nil, body); err != nil {
+		c.log.WarnContext(ctx, "gateway upstream did not take the answer to its request", "upstream", c.u.Name, "method", method, "error", err)
 	}
 }
 
@@ -955,27 +949,33 @@ const (
 )
 
 // postAck sends one message of the adapter's own in s that the upstream acknowledges (a notification,
-// or an answer to its request): an answer other than HTTP 202 or 200 is an error.
-func (st *upstreamState) postAck(c conn, ctx context.Context, s *legacySession, body []byte) error {
-	w, err := st.post(c, ctx, s, body)
+// or an answer to its request): an answer other than HTTP 202 or 200 is an error, and so is one byward wrote itself
+// (errProxyAnswered), such as the relay's 202 for a notification the upstream refused or never got (#1321).
+// client is the request that brought the client's answer it sends (sentFor), or, for an answer another replica
+// relayed without it (relay.go), the last one bound to the call here; nil for a message of byward's own.
+func (st *upstreamState) postAck(c conn, ctx context.Context, s *legacySession, client *http.Request, body []byte) error {
+	w, err := st.post(c, ctx, s, client, body)
 	if err == nil && w.status != http.StatusAccepted && w.status != http.StatusOK {
 		err = fmt.Errorf("it answered HTTP %d", w.status)
 	}
 	return err
 }
 
-// post sends one message of the adapter's own in s and reads the whole answer.
-func (st *upstreamState) post(c conn, ctx context.Context, s *legacySession, body []byte) (*capture, error) {
+// post sends one message of the adapter's own in s and reads the whole answer, as conn.asked does. client is postAck's.
+func (st *upstreamState) post(c conn, ctx context.Context, s *legacySession, client *http.Request, body []byte) (*capture, error) {
 	sub, err := legacyRequest(own(ctx), s, http.MethodPost, body)
 	if err != nil {
 		return nil, err
 	}
-	return c.captured(sub, maxControlBytes)
+	if client != nil {
+		sentFor(sub, client)
+	}
+	return c.asked(sub)
 }
 
 // end sends s's DELETE, in ctx with the caller's identity, so it carries what the caller's requests
 // carry (§3 as amended: sessions get a DELETE). A session without an ID has nothing to end, and an
-// upstream that does not allow a DELETE (405) is no failure. An adopted session is never ended:
+// upstream that does not allow a DELETE (its own 405) is no failure. An adopted session is never ended:
 // another replica may be using it, and the upstream expires it (P5-5).
 func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
 	st.unlisten(s, nil)
@@ -992,7 +992,7 @@ func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
 	sub, err := legacyRequest(own(answer.Unwatched(ctx)), s, http.MethodDelete, nil)
 	var w *capture
 	if err == nil {
-		w, err = c.captured(sub, maxControlBytes)
+		w, err = c.asked(sub) // the relay's 405 for a refusal is not the upstream's (#1321)
 	}
 	if err == nil && w.status >= 300 && w.status != http.StatusMethodNotAllowed && w.status != http.StatusNotFound {
 		err = fmt.Errorf("it answered HTTP %d", w.status)
@@ -1017,7 +1017,7 @@ func (st *upstreamState) cancelLater(c conn, ctx context.Context, s *legacySessi
 	}
 	st.later(func() {
 		defer cancel()
-		if _, err := c.captured(sub, maxControlBytes); err != nil {
+		if _, err := c.asked(sub); err != nil {
 			c.log.WarnContext(ctx, "gateway upstream not told of a cancelled request", "upstream", c.u.Name, "error", err)
 		}
 	})
@@ -1145,11 +1145,12 @@ func Own(ctx context.Context) bool {
 // legacyRequest is a request in s: the LegacyVersion header and the session's ID, and no MCP header
 // of the client's (invariant 1). Mcp-Method and Mcp-Name are Version's, so it sends neither.
 func legacyRequest(ctx context.Context, s *legacySession, method string, body []byte) (*http.Request, error) {
-	sub, err := http.NewRequestWithContext(subContext(ctx), method, s.url, bytes.NewReader(body))
+	sub, err := http.NewRequestWithContext(subContext(ctx), method, "", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	sub.Host, sub.RemoteAddr = s.host, s.remote
+	u := s.url // copied, never parsed again: that would cut its query at a "#" (#1321), as conn.request does
+	sub.URL, sub.Host, sub.RemoteAddr = &u, s.host, s.remote
 	if body != nil {
 		sub.Header.Set("Content-Type", "application/json")
 	}
@@ -1159,6 +1160,13 @@ func legacyRequest(ctx context.Context, s *legacySession, method string, body []
 		sub.Header.Set(mcpsession.Header, s.id)
 	}
 	return sub, nil
+}
+
+// sentFor gives sub, a request in a session, the query and address of client, the client's request it is sent for, and not
+// those of the one that opened or adopted the session, which can be another client's of the same user (#1321).
+// byward's own requests in the session keep the opening one's.
+func sentFor(sub, client *http.Request) {
+	sub.URL.RawQuery, sub.URL.ForceQuery, sub.RemoteAddr = client.URL.RawQuery, client.URL.ForceQuery, client.RemoteAddr
 }
 
 // legacyParams is params without the _meta keys of Version (io.modelcontextprotocol/...): the

@@ -325,8 +325,8 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 // failed it or its next round could not be parked, for its caller to answer unavailable. failed is
 // why the call failed, when it did, with an answer or without (route's reasons). ctx is the call's now: the resuming request's,
 // or at the replica holding a call whose answer came through the store relay, the round's
-// (relay.go); r is the request it is bound to, for the record of a request of the upstream's
-// refused. links prefixes the result's resource links for the caller's request (links.go); nil
+// (relay.go); r is the request it is bound to, whose query and address the answer carries, and with
+// which a request of the upstream's refused is recorded. links prefixes the result's resource links for the caller's request (links.go); nil
 // leaves them for the replica the request reached, which has it.
 func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, result, id json.RawMessage, links func(response) response) (out []byte, failed string) {
 	x := p.x

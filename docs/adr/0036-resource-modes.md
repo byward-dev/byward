@@ -534,6 +534,10 @@ decides something):
      permissions hide (§4), so the prefixed form is shown only for what the caller may read, and one
      of a resource the upstream does not list. The spec says a tool's resource links need not appear
      in `resources/list`, so such a link cannot be followed through byward: a known gap.
+     _Amended 2026-12-30 (#1321):_ a URI that is another upstream's resource as the caller's catalogue names it,
+     `<other>+<uri>`, gets the answering upstream's name in front, so following it reads nothing at the other.
+     One the catalogue does not hold yet is left as it is, a known gap: prefixing every URI that starts with an
+     upstream's name and `+` would break ordinary ones, such as `git+https://…` beside an upstream named `git`.
      _Rejected for now:_ prefixing every absolute URI and routing a `resources/read` of an unlisted
      `<upstream>+<uri>` by its prefix, which would route by splitting a name and read URIs no list
      held; and leaving results as they are, which leaves every link unfollowable.
@@ -676,8 +680,8 @@ decides something):
         opens, so a caller holds no more upstream listens than client streams; started by the first
         stream and stopped with the last or at shutdown. Each listen carries a token of the caller's
         streams there that byward still acts for, asked before each listen, keeps it when that stream
-        closes while another is open, and ends at the keep-alive after that token expires or is
-        revoked; while there is none, none is open, and it is asked again after the backoff, or
+        closes while another is open, and ends once that token is refused for its age, or at
+        the keep-alive after it is revoked; while there is none, none is open, and it is asked again after the backoff, or
         once a stream joins. It is the caller's request, with byward's own `_meta` and every list
         kind, and counts against the upstream's stream cap (§15). One that ends or fails is opened
         again after the retries' backoff (§5). A token whose request byward answers itself, as

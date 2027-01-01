@@ -647,3 +647,284 @@ func TestCloseEndsTheListeners(t *testing.T) {
 }
 
 var _ http.Handler = (*fakelegacy.Upstream)(nil)
+
+// A session's open GET stream ends at the next keep-alive after its caller's token is revoked, not only at the
+// session's idle time, and none is opened after it (#1321). An unrevoked one stays open past many of them.
+func TestAnOpenGETEndsOnceItsCallerIsRevoked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		var revoked atomic.Bool
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes, c.RetryFirst, c.RetryMax = time.Now, 0, NewHub(), time.Second, 30*time.Second // SessionIdle 0: the default, 10 minutes
+			c.Revoked = func(resource.Identity) bool { return revoked.Load() }
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(time.Hour))
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		if _, tries, open := getState(l); open != 1 || tries != 1 {
+			t.Fatalf("after 5 minutes: %d GET streams open of %d asked for, want the first still open", open, tries)
+		}
+		revoked.Store(true)
+		time.Sleep(16 * time.Second) // one keep-alive is 15 s
+		synctest.Wait()
+		if _, _, open := getState(l); open != 0 {
+			t.Fatal("the GET stream is still open 16 s after the revocation")
+		}
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		if _, tries, _ := getState(l); tries != 1 {
+			t.Errorf("%d GETs asked for, want none after the revocation", tries)
+		}
+	})
+}
+
+// A deny list that can't be read for a moment ends a session's GET stream, as a revocation does, but byward opens
+// another once the list says the token still stands, with no request of the caller's (#1321).
+func TestAGETEndedByADenyListUnreadableForAMomentIsOpenedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		var stale atomic.Bool
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes, c.RetryFirst, c.RetryMax = time.Now, 0, NewHub(), time.Second, 30*time.Second
+			c.Revoked = func(resource.Identity) bool { return stale.Load() }
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		call := func() { postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(time.Hour)) }
+		call()
+		time.Sleep(time.Minute)
+		stale.Store(true)
+		time.Sleep(16 * time.Second) // one keep-alive is 15 s
+		synctest.Wait()
+		if _, _, open := getState(l); open != 0 {
+			t.Fatal("the GET stream is still open 16 s after the deny list could not be read")
+		}
+		stale.Store(false)
+		time.Sleep(31 * time.Second) // it asks again each RetryMax
+		synctest.Wait()
+		if _, tries, open := getState(l); tries != 2 || open != 1 {
+			t.Fatalf("31 s after the deny list could be read again: %d GETs asked for, %d open; want a second one, open", tries, open)
+		}
+		call()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if _, tries, open := getState(l); tries != 2 || open != 1 {
+			t.Errorf("after the next request: %d GETs asked for, %d open; want the second still open", tries, open)
+		}
+		time.Sleep(11 * time.Minute)
+		synctest.Wait()
+		if _, deletes, _ := l.Record(); len(deletes) != 1 {
+			t.Errorf("DELETEs %v once the session is idle, want one", deletes)
+		}
+	})
+}
+
+// An open GET stream ends with the token it was opened with, and is opened again with a newer one of its caller's:
+// revoking one client of a user leaves the other's changes heard (#1321).
+func TestAnOpenGETWhoseTokenIsRevokedIsOpenedAgainWithANewerOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		first, newer := time.Now().Add(time.Hour), time.Now().Add(2*time.Hour)
+		var revoked atomic.Bool
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub()
+			c.Revoked = func(id resource.Identity) bool { return revoked.Load() && id.ExpiresAt.Equal(first) }
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, first)
+		synctest.Wait()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, newer)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if _, tries, open := getState(l); tries != 1 || open != 1 {
+			t.Fatalf("before the revocation: %d GETs asked for, %d open; want the first still open", tries, open)
+		}
+		revoked.Store(true)
+		time.Sleep(16 * time.Second)
+		synctest.Wait()
+		if _, tries, open := getState(l); tries != 2 || open != 1 {
+			t.Errorf("after it: %d GETs asked for, %d open; want one more", tries, open)
+		}
+	})
+}
+
+// A session whose caller's token ended, by revocation or expiry, still gets its DELETE once it is idle, though no
+// request follows; one that a newer token uses meanwhile is listened in again at once, and kept (#1321).
+func TestASessionWhoseCallersTokenEndedIsStillEndedOnceIdle(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		exp   time.Duration // of the first token
+		again bool          // a request with a newer token follows
+	}{{"revoked", time.Hour, false}, {"expired", time.Minute, false}, {"revoked, then a newer token", time.Hour, true}, {"expired, then a newer token", time.Minute, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := &fakelegacy.Upstream{Notices: make(chan string)}
+				first := time.Now().Add(c.exp)
+				var revoked atomic.Bool
+				g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cf *Config) {
+					cf.Now, cf.SessionIdle, cf.Changes = time.Now, 0, NewHub() // 0: the default, 10 minutes
+					cf.Revoked = func(id resource.Identity) bool { return revoked.Load() && id.ExpiresAt.Equal(first) }
+				})
+				defer func() { _ = g.Close(context.Background()) }()
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, first)
+				synctest.Wait() // its GET is open
+				revoked.Store(c.exp == time.Hour)
+				time.Sleep(2 * time.Minute)
+				synctest.Wait()
+				if _, _, open := getState(l); open != 0 {
+					t.Fatalf("%d GET streams open after the token ended, want none", open)
+				}
+				if c.again {
+					postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(24*time.Hour))
+					synctest.Wait()
+					if _, _, open := getState(l); open != 1 {
+						t.Fatalf("%d GET streams open after a request with a newer token, want one", open)
+					}
+				}
+				time.Sleep(8*time.Minute + time.Second) // 10 minutes after the first request
+				synctest.Wait()
+				if _, tries, _ := getState(l); c.again && tries != 2 {
+					t.Errorf("%d GETs asked for, want the first token's and the newer one's, and none of the listener that waited", tries)
+				}
+				if _, deletes, _ := l.Record(); len(deletes) == 0 != c.again {
+					t.Errorf("DELETEs %v once the first request is 10 minutes old; want one: %v", deletes, !c.again)
+				}
+				time.Sleep(3 * time.Minute)
+				synctest.Wait()
+				if _, deletes, _ := l.Record(); len(deletes) != 1 {
+					t.Errorf("DELETEs %v once every request is over 10 minutes old, want one", deletes)
+				}
+			})
+		})
+	}
+}
+
+// A request with a newer token that arrives as the listener finds its token revoked is not missed: the listener goes
+// on with it, and the session is ended once idle (#1321).
+func TestARequestThatArrivesAsItsCallersOlderTokenEndsIsListenedFor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		first := time.Now().Add(time.Hour)
+		var g *Gateway
+		var revoked atomic.Bool
+		var asked atomic.Int64
+		g = legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub()
+			c.Revoked = func(id resource.Identity) bool {
+				if !revoked.Load() || !id.ExpiresAt.Equal(first) {
+					return false
+				}
+				if asked.Add(1) == 2 { // the open GET's check asked first, now the listener's own
+					postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(24*time.Hour))
+				}
+				return true
+			}
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, first)
+		synctest.Wait() // its GET is open
+		revoked.Store(true)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if _, tries, open := getState(l); asked.Load() < 2 || tries != 2 || open != 1 {
+			t.Fatalf("the older token was asked about %d times; %d GETs asked for, %d open; want at least 2, then a second GET, open", asked.Load(), tries, open)
+		}
+		time.Sleep(11 * time.Minute)
+		synctest.Wait()
+		if _, deletes, _ := l.Record(); len(deletes) != 1 {
+			t.Errorf("DELETEs %v once the session is idle, want one", deletes)
+		}
+	})
+}
+
+// A session whose sign-in ended, so its listener only waits, is listened in again with the next of the caller's
+// sign-ins the upstream answers, in one GET; one it refuses opens none (#1310, #1321).
+func TestAWaitingListenerGoesOnOnlyWithASignInTheUpstreamAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		var mu sync.Mutex
+		var gets []string // the sign-in of each GET
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id, _ := resource.IdentityFrom(r.Context())
+			if r.Method == http.MethodGet {
+				mu.Lock()
+				gets = append(gets, id.GrantID)
+				mu.Unlock()
+			}
+			if id.GrantID == "refused" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			l.ServeHTTP(w, r)
+		}), func(c *Config) { c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub() })
+		defer func() { _ = g.Close(context.Background()) }()
+		first := time.Now().Add(time.Minute)
+		for _, step := range []struct {
+			grant string
+			exp   time.Time
+			wait  time.Duration
+			gets  []string
+			open  int
+		}{
+			{"one", first, 0, []string{"one"}, 1},
+			{"", first, 2 * time.Minute, []string{"one"}, 0}, // no request: one's token expires, and the listener waits
+			{"refused", first.Add(time.Hour), time.Minute, []string{"one"}, 0},
+			{"two", first.Add(time.Hour), time.Minute, []string{"one", "two"}, 1},
+		} {
+			if step.grant != "" {
+				postID(g, resource.Identity{PrincipalType: "user", Subject: "u1", GrantID: step.grant, ExpiresAt: step.exp}, "tools/call", `"name":"l_x"`)
+			}
+			time.Sleep(step.wait)
+			synctest.Wait()
+			mu.Lock()
+			got := slices.Clone(gets)
+			mu.Unlock()
+			if _, _, open := getState(l); !slices.Equal(got, step.gets) || open != step.open {
+				t.Fatalf("after %q: GETs as %q, %d open; want %q, %d open", step.grant, got, open, step.gets, step.open)
+			}
+		}
+	})
+}
+
+// A listener that waited for its session to be idle, and goes on since a request came whose client had given up, is a
+// listener like any other: the next request leaves its GET stream open (#1321).
+func TestAListenerThatGoesOnIsNotReplacedByTheNextRequest(t *testing.T) {
+	met := false // the request that was given up on took the session without starting a listener: select's choice, one time in two
+	for range 30 {
+		synctest.Test(t, func(t *testing.T) {
+			l := &fakelegacy.Upstream{Notices: make(chan string)}
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub() })
+			defer func() { _ = g.Close(context.Background()) }()
+			newer := time.Now().Add(24 * time.Hour)
+			call := func(exp time.Time, edit ...func(*http.Request)) {
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, exp, edit...)
+			}
+			gets := func() (tries, open int) {
+				synctest.Wait()
+				_, tries, open = getState(l)
+				return tries, open
+			}
+			call(time.Now().Add(time.Minute))
+			time.Sleep(5 * time.Minute) // its token has expired: the listener waits until the 10th
+			givenUp, cancel := context.WithCancel(context.Background())
+			cancel()
+			call(newer, func(r *http.Request) {
+				*r = *r.WithContext(resource.WithIdentity(givenUp, resource.Identity{Subject: "u1", PrincipalType: "user", ExpiresAt: newer}))
+			})
+			tries, _ := gets()
+			met = met || tries == 1
+			time.Sleep(6 * time.Minute)
+			if tries, open := gets(); tries != 2 || open != 1 {
+				t.Fatalf("%d GETs asked for, %d open; want a second one, open", tries, open)
+			}
+			call(newer)
+			time.Sleep(time.Second)
+			if tries, open := gets(); tries != 2 || open != 1 {
+				t.Errorf("after the next request: %d GETs asked for, %d open; want the second still open", tries, open)
+			}
+		})
+	}
+	if !met {
+		t.Error("no request that was given up on left the listener waiting: this test showed nothing")
+	}
+}

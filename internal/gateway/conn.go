@@ -115,11 +115,12 @@ func errorStatus(code int) int {
 // it; a fan-out (name "") sends neither (#917 G1).
 func (c conn) request(req request, method string, params map[string]json.RawMessage, name string) (*http.Request, error) {
 	body := answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(subID), "method": method, "params": params})
-	sub, err := http.NewRequestWithContext(subContext(req.r.Context()), http.MethodPost, req.r.URL.String(), bytes.NewReader(body))
+	sub, err := http.NewRequestWithContext(subContext(req.r.Context()), http.MethodPost, "", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	sub.Host, sub.RemoteAddr = req.r.Host, req.r.RemoteAddr
+	u := *req.r.URL // copied, never parsed again: that would cut its query at a "#", which HTTP/2 lets through (#1321)
+	sub.URL, sub.Host, sub.RemoteAddr = &u, req.r.Host, req.r.RemoteAddr
 	sub.Header.Set("Content-Type", "application/json")
 	sub.Header.Set("Accept", "application/json, text/event-stream")
 	sub.Header.Set(mcpheader.ProtocolVersion, req.version)
@@ -146,6 +147,17 @@ func (c conn) captured(sub *http.Request, limit int64) (*capture, error) {
 		return nil, fmt.Errorf("%w: its answer is over %d bytes", errOverLimit, limit)
 	}
 	return w, nil
+}
+
+// asked is captured for a request of the gateway's own, whose answer must be the upstream's: one byward wrote itself
+// (answer.WatchProxyAnswer) is errProxyAnswered.
+func (c conn) asked(sub *http.Request) (*capture, error) {
+	ctx, byward := answer.WatchProxyAnswer(sub.Context())
+	w, err := c.captured(sub.WithContext(ctx), maxControlBytes)
+	if err == nil && byward() {
+		return nil, errProxyAnswered
+	}
+	return w, err
 }
 
 // serve runs c's handler for sub into w. A panic in it is the upstream being unavailable (contain).

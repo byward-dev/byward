@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -21,6 +22,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -1496,19 +1498,25 @@ func TestALegacyUpstreamsAnswersAreBounded(t *testing.T) {
 	}
 }
 
-// A call its caller gave up on is cancelled at the upstream: under 2025-11-25 a closed stream is no
-// cancellation, so byward sends notifications/cancelled for the call's request ID in its session.
-func TestACallItsCallerGaveUpOnIsCancelledAtTheUpstream(t *testing.T) {
+// giveUpOnACall calls l_x at g, with edit, and gives up on it once l holds it; it returns once byward has told l, or tried to.
+func giveUpOnACall(t *testing.T, g *Gateway, l *fakelegacy.Upstream, edit ...func(*http.Request)) {
+	t.Helper()
 	hold, entered := make(chan struct{}), make(chan string, 1)
 	t.Cleanup(func() { close(hold) })
-	l := &fakelegacy.Upstream{Own: Own}
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
-	post(g, "tools/list", "", time.Time{}) // s1 opens: initialize is request 1, tools/list 2
 	l.Lock()
 	l.Hold, l.HoldOn, l.Entered = hold, "tools/call", entered
 	l.Unlock()
-	post(g, "tools/call", `"name":"l_x"`, time.Time{}, givenUpOnce(entered)) // the cached list resolves it: request 3
+	post(g, "tools/call", `"name":"l_x"`, time.Time{}, append(edit, givenUpOnce(entered))...)
 	g.states["l"].closing.Wait()
+}
+
+// A call its caller gave up on is cancelled at the upstream: under 2025-11-25 a closed stream is no
+// cancellation, so byward sends notifications/cancelled for the call's request ID in its session.
+func TestACallItsCallerGaveUpOnIsCancelledAtTheUpstream(t *testing.T) {
+	l := &fakelegacy.Upstream{Own: Own}
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
+	post(g, "tools/list", "", time.Time{}) // s1 opens: initialize is request 1, tools/list 2
+	giveUpOnACall(t, g, l)                 // the cached list resolves it: request 3
 	l.Lock()
 	cancels, owns := slices.Clone(l.Cancels), slices.Clone(l.Owns)
 	l.Unlock()
@@ -1517,6 +1525,25 @@ func TestACallItsCallerGaveUpOnIsCancelledAtTheUpstream(t *testing.T) {
 	}
 	if !slices.Contains(owns, "notifications/cancelled") { // so the call's audit record keeps its own assertion (§15)
 		t.Errorf("marked its own: %v, want the cancellation among them", owns)
+	}
+}
+
+// A cancellation byward answered itself did not reach the upstream, and is logged so (#1321).
+func TestACancellationBywardAnsweredIsLoggedAsNotSent(t *testing.T) {
+	l := &fakelegacy.Upstream{}
+	logs := &logsink.Buffer{}
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), bywardAnswers(l, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		if !bytes.Contains(body, []byte(`"notifications/cancelled"`)) {
+			return false
+		}
+		answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
+		w.WriteHeader(http.StatusAccepted)
+		return true
+	}), func(c *Config) { c.Log = slog.New(slog.NewTextHandler(logs, nil)) })
+	post(g, "tools/list", "", time.Time{})
+	giveUpOnACall(t, g, l)
+	if !strings.Contains(logs.String(), "gateway upstream not told of a cancelled request") {
+		t.Errorf("no warning that the upstream was not told:\n%s", logs)
 	}
 }
 
@@ -1593,5 +1620,97 @@ func TestTheGatewaysOwnRequestsAreMarkedItsOwn(t *testing.T) {
 	l.Unlock()
 	if want := []string{"server/discover", "initialize", "notifications/initialized", "answer", http.MethodDelete}; !slices.Equal(owns, want) {
 		t.Errorf("marked its own: %v, want %v", owns, want)
+	}
+}
+
+// Each call in the session a caller's clients share carries its own client's query and address (#1321).
+func TestACallInASharedSessionCarriesItsOwnQueryAndAddress(t *testing.T) {
+	l := &fakelegacy.Upstream{}
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
+	for _, c := range []struct {
+		query, remote string
+		bare          bool // a "?" with nothing after it
+	}{{"a=1", "192.0.2.1:1000", false}, {"b=2", "192.0.2.2:2000", false}, {"", "192.0.2.1:3000", true}, {"", "192.0.2.1:3000", false}} {
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}, func(r *http.Request) { r.URL.RawQuery, r.URL.ForceQuery, r.RemoteAddr = c.query, c.bare, c.remote })
+		l.Lock()
+		got := l.Calls[len(l.Calls)-1]
+		l.Unlock()
+		if got.URL.RawQuery != c.query || got.URL.ForceQuery != c.bare || got.RemoteAddr != c.remote {
+			t.Errorf("a call with %q (bare ? %v) from %s reached the upstream with %q (%v) from %s", c.query, c.bare, c.remote, got.URL.RawQuery, got.URL.ForceQuery, got.RemoteAddr)
+		}
+	}
+	if l.Lock(); len(l.Inits) != 1 {
+		t.Errorf("%d sessions opened, want one shared by every call", len(l.Inits))
+	}
+	l.Unlock()
+}
+
+// sentFrom is a request edit: the request has query, and comes from remote.
+func sentFrom(query, remote string) func(*http.Request) {
+	return func(r *http.Request) { r.URL.RawQuery, r.RemoteAddr = query, remote }
+}
+
+// byward's own requests in a session keep the query and address of the request that opened or adopted it, the query
+// whole past a "#" too, and never take a later call's, which can be another client's of the same user (#1321).
+func TestASessionsOwnRequestsKeepTheOpenersQueryAndAddress(t *testing.T) {
+	opener, later := sentFrom("a=1#b&c=2", "192.0.2.1:1000"), sentFrom("d=4", "192.0.2.2:2000")
+	for _, c := range []struct {
+		name, own string // own is in the body of byward's request
+		run       func(t *testing.T, l *fakelegacy.Upstream)
+	}{
+		{"initialized", `"notifications/initialized"`, func(t *testing.T, l *fakelegacy.Upstream) {
+			post(legacyUpGateway(t, fakeclock.New(time.Now()), l), "tools/list", "", time.Time{}, opener)
+		}},
+		{"the cancellation of a later call", `"notifications/cancelled"`, func(t *testing.T, l *fakelegacy.Upstream) {
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
+			post(g, "tools/list", "", time.Time{}, opener)
+			giveUpOnACall(t, g, l, later)
+		}},
+		{"the refusal of what the upstream asks in a later call", `"error"`, func(t *testing.T, l *fakelegacy.Upstream) {
+			l.Ask = "roots/list"
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
+			post(g, "tools/list", "", time.Time{}, opener)
+			post(g, "tools/call", `"name":"l_x"`, time.Time{}, later)
+		}},
+		{"the same refusal in a session another replica opened", `"error"`, func(t *testing.T, l *fakelegacy.Upstream) {
+			l.Ask = "roots/list"
+			g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l)
+			sid := legacyPost(g, "tid:oid", "", initializeBody, later).Header().Get("Mcp-Session-Id")
+			replica := New(g.c)
+			legacyPost(replica, "tid:oid", sid, `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`, opener) // adopts it
+			<-askedCall(replica, "tid:oid", sid, later)
+			l.Lock()
+			defer l.Unlock()
+			if len(l.Inits) != 1 {
+				t.Errorf("%d sessions opened, want the one the replica adopts", len(l.Inits))
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := &fakelegacy.Upstream{}
+			c.run(t, l)
+			l.Lock()
+			defer l.Unlock()
+			i := slices.IndexFunc(l.Bodies, func(b string) bool { return strings.Contains(b, c.own) })
+			if i < 0 {
+				t.Fatalf("byward sent nothing with %s: %q", c.own, l.Bodies)
+			}
+			if got := l.Calls[i]; got.URL.RawQuery != "a=1#b&c=2" || got.URL.Fragment != "" || got.RemoteAddr != "192.0.2.1:1000" {
+				t.Errorf("it has the query %q, the fragment %q and the address %s, want the opener's", got.URL.RawQuery, got.URL.Fragment, got.RemoteAddr)
+			}
+		})
+	}
+}
+
+// A "#" in a call's query, which an HTTP/2 client can send, does not cut the query a 2026-07-28 upstream gets, as it
+// does not at a direct resource (#1321).
+func TestACallKeepsItsWholeQueryAndItsClientsAddress(t *testing.T) {
+	a := &fakeUpstream{name: "a", tools: []string{"x"}}
+	g, _ := newGateway(t, time.Now, a, &fakeUpstream{name: "b", tools: []string{"y"}})
+	postAs(g, "user", "u1", "tools/call", `"name":"a_x"`, time.Time{}, sentFrom("a=1#b&c=2", "192.0.2.1:1000"))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if got := a.got[len(a.got)-1]; got.URL.RawQuery != "a=1#b&c=2" || got.URL.Fragment != "" || got.RemoteAddr != "192.0.2.1:1000" {
+		t.Errorf("the upstream got the query %q, the fragment %q and the address %s, want the client's query whole and its address", got.URL.RawQuery, got.URL.Fragment, got.RemoteAddr)
 	}
 }
