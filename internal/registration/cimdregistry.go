@@ -392,8 +392,8 @@ func (r *CIMDRegistry) pruneAttempts(now time.Time) {
 }
 
 // build is the client m describes. Its key set renews held's, the client's until now (nil for none), when
-// that is at the same jwks_uri: so that it keeps its keys while the limits
-// hold the request for them back.
+// that is at the same jwks_uri: so that it keeps its keys while the limits hold the request for them
+// back.
 func (r *CIMDRegistry) build(id, host string, m *clientMetadata, held *cimdClient) *cimdClient {
 	trust := Domain
 	if r.trusted[host] {

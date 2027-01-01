@@ -61,8 +61,9 @@ func (s *dcrKeySet) expired(now time.Time) bool {
 }
 
 // dropsBefore is cimdEntry.dropsBefore for key sets: an assertion nobody can verify names a client too,
-// so one that never redeemed a code goes first, however recently it was named (#1308). Having verified
-// an assertion would not do: anyone can register clients and sign for them, while a code takes a user's sign-in.
+// so one that never redeemed a code goes first, however recently it was named (#1308). Having verified an
+// assertion would not do: anyone can register clients and sign for them, while a code takes a user's
+// sign-in.
 func (s *dcrKeySet) dropsBefore(o *dcrKeySet) bool {
 	if s.inUse != o.inUse {
 		return !s.inUse
@@ -90,12 +91,12 @@ func (s dcrKeySource) Key(ctx context.Context, kid string) (*jose.JSONWebKey, er
 	return keys.Key(ctx, kid)
 }
 
-// get returns the client's key set for uri, building it on a miss or once it has expired. A
-// full cache first drops the expired sets of clients not in use, then the one used least recently among theirs,
-// or among all when there is none (CIMDRegistry.evictOne is the CIMD cache's rule). An expired set of a client in
-// use stays: its next request then counts as a held set's (idp.KeySet.Renewed), not as a stranger's.
-// A set dropped that way is not built again within DCRKeysTTL of its last request: until then the client's
-// keys are unavailable.
+// get returns the client's key set for uri, building it on a miss or once it has expired. A full cache
+// first drops the expired sets of clients not in use, then the one used least recently among theirs, or
+// among all when there is none (CIMDRegistry.evictOne is the CIMD cache's rule). An expired set of a
+// client in use stays: its next request then counts as a held set's (idp.KeySet.Renewed), not as a
+// stranger's. A set dropped that way is not built again within DCRKeysTTL of its last request: until then
+// the client's keys are unavailable.
 func (c *dcrKeySets) get(id, uri string, inUse bool) (*idp.KeySet, error) {
 	key := id + "\x00" + uri
 	now := c.now()
@@ -142,8 +143,8 @@ func (c *dcrKeySets) get(id, uri string, inUse bool) (*idp.KeySet, error) {
 	return keys, nil
 }
 
-// remember keeps when a dropped set's jwks_uri was last requested. A full record first forgets those DCRKeysTTL old, then
-// the oldest. Callers hold c.mu.
+// remember keeps when a dropped set's jwks_uri was last requested. A full record first forgets those
+// DCRKeysTTL old, then the oldest. Callers hold c.mu.
 func (c *dcrKeySets) remember(key string, requested, now time.Time) {
 	if len(c.dropped) >= maxDroppedKeySets {
 		oldest := ""
