@@ -16,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/denylist"
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -275,4 +276,26 @@ func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A background job's pass that the stop itself cuts off is not logged as a failure.
+func TestAPassCutOffByTheStopIsNotLoggedAsAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs logsink.Buffer
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			repeat(ctx, time.Second, slog.New(slog.NewTextHandler(&logs, nil)), "the pass failed", func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			})
+		}()
+		synctest.Wait() // in its first pass
+		stop()
+		<-done
+		if got := logs.String(); got != "" {
+			t.Fatalf("logged %s", got)
+		}
+	})
 }

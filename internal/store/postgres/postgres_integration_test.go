@@ -49,6 +49,7 @@ func TestIntegrationPostgres(t *testing.T) {
 		fn   func(*testing.T, *server)
 	}{
 		{"RevocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant", revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant},
+		{"RevocationRacingRememberConsentAcrossReplicasLeavesNoCoveredConsent", revocationRacingRememberConsentAcrossReplicasLeavesNoCoveredConsent},
 		{"CreateGrantsRacingAtTheCapAcrossReplicasNeverExceedIt", createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt},
 		{"RedemptionsRacingAtTheCapAcrossReplicasNeverExceedIt", redemptionsRacingAtTheCapAcrossReplicasNeverExceedIt},
 		{"AClientMarkedUsedWhileARegistrationWaitsToDropItStays", aClientMarkedUsedWhileARegistrationWaitsToDropItStays},
@@ -200,6 +201,37 @@ func revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant(t *testing.T,
 				t.Fatalf("a grant the cut-off covers was stored: %v", err)
 			}
 		})
+	}
+}
+
+// The same write skew for a remembered consent (#1319): A's RememberConsent has checked for a cut-off
+// and waits to insert while B's cut-off commits. A's retry sees the cut-off and refuses.
+func revocationRacingRememberConsentAcrossReplicasLeavesNoCoveredConsent(t *testing.T, srv *server) {
+	a, db := srv.open(t)
+	b := srv.openOn(t, db)
+	holder, watch := srv.conn(t, db), srv.conn(t, db)
+	tx, err := holder.Begin(ctx)
+	must(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	k := aConsent.Key
+	_, err = tx.Exec(ctx, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, '{}', $6, $7)`, k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, t0, t0.Add(time.Hour))
+	must(t, err)
+
+	done := make(chan error, 1)
+	go func() { done <- a.RememberConsent(ctx, aConsent) }()
+	waitFor(t, watch, "A's insert to wait", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO consents%')`)
+	cutOff := t0.Add(time.Hour)
+	_, err = b.RevokeSubject(ctx, k.Subject, cutOff, cutOff)
+	must(t, err)
+	must(t, tx.Rollback(ctx))
+
+	if err := <-done; !errors.Is(err, store.ErrRevoked) {
+		t.Fatalf("RememberConsent = %v, want ErrRevoked after its retry", err)
+	}
+	if _, err := b.Consent(ctx, k); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a consent the cut-off covers was stored: %v", err)
 	}
 }
 

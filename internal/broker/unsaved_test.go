@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/store"
 )
 
@@ -107,6 +108,70 @@ func TestAGrantWaitsForItsRetryOnce(t *testing.T) {
 	}
 	if err := e.b.RetryRevocations(t.Context()); err != nil || !slices.Equal(e.outcomes(t), []string{"failure", "success"}) {
 		t.Fatalf("a pass with nothing held: %v, outcomes %v; want the client's own revocation recorded once", err, e.outcomes(t))
+	}
+}
+
+// The failure record and the retry's success record both name the resource of the request that
+// found the grant to be revoked.
+func TestARetriedRevocationNamesItsRequestsResource(t *testing.T) {
+	e := newEnv(t)
+	e.offline(t)
+	r := formRequest("/token", nil)
+	e.st.Fail(errStoreDown, "RevokeGrant")
+	e.b.revoke(r.WithContext(logging.WithResource(r.Context(), "files")), clientID, lastGrant(e.st), e.now, reasonRefreshReused)
+	e.st.Fail(nil, "RevokeGrant")
+	if err := e.b.RetryRevocations(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	recs := e.auditEvents(t, "grant_revoked")
+	if len(recs) != 2 {
+		t.Fatalf("%d grant_revoked records, want the failure and then the success: %v", len(recs), recs)
+	}
+	for _, rec := range recs {
+		wantFields(t, "grant_revoked", rec, map[string]any{"resource": "files"})
+	}
+}
+
+// A request that revokes the grant while its retry is under way records the success, and the retry
+// adds no second one.
+func TestARevocationSavedDuringItsRetryIsRecordedOnce(t *testing.T) {
+	e := newEnv(t)
+	grantID, _ := e.reusedWhileDown(t)
+	e.st.Fail(nil, "RevokeGrant")
+	var once bool
+	e.st.AfterCall("RevokeGrant", func(context.Context) {
+		if !once {
+			once = true
+			e.b.revoke(formRequest("/token", nil), clientID, grantID, e.now, reasonRefreshReused)
+		}
+	})
+	if err := e.b.RetryRevocations(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.outcomes(t); !once || !slices.Equal(got, []string{"failure", "success"}) {
+		t.Fatalf("outcomes %v, want one success", got)
+	}
+}
+
+// Every held grant stays denied here while the store is down, those a pass never reached included.
+func TestAPassKeepsEveryHeldGrantDenied(t *testing.T) {
+	e := newEnv(t)
+	ids := []string{"g1", "g2"}
+	e.st.Fail(errStoreDown, "RevokeGrant")
+	for _, id := range ids {
+		e.b.revoke(formRequest("/token", nil), clientID, id, e.now, reasonRefreshReused)
+	}
+	e.now = e.now.Add(store.GrantRevocationRetention + time.Minute) // longer than the deny list keeps its own entry
+	if err := e.b.RetryRevocations(t.Context()); !errors.Is(err, errStoreDown) {
+		t.Fatalf("the pass: %v, want the store's error", err)
+	}
+	if err := e.b.Deny().Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if denied, err := e.b.Deny().Denied(id, "", e.now); err != nil || !denied {
+			t.Errorf("%s: denied %v, %v; want it denied", id, denied, err)
+		}
 	}
 }
 
@@ -239,6 +304,20 @@ func TestTheLastTrySavesWhatItCanAndLogsWhatIsLost(t *testing.T) {
 		if got := e.logRecords(t, strings.Replace(lost, ": 1;", ": 2;", 1)); len(got) != 1 || got[0]["level"] != "ERROR" {
 			t.Fatalf("log records %v, want one error", got)
 		}
+	})
+	t.Run("the shutdown has less time left", func(t *testing.T) {
+		e := newEnv(t)
+		synctest.Test(t, func(t *testing.T) {
+			e.st.Hang("RevokeGrant")
+			e.b.unsaved.add(unsavedRevocation{grantID: "g1"})
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			start := time.Now()
+			e.b.LastRevocations(ctx)
+			if took := time.Since(start); took != time.Second {
+				t.Errorf("took %v, want the caller's 1 s", took)
+			}
+		})
 	})
 	t.Run("nothing is held", func(t *testing.T) {
 		e := newEnv(t)

@@ -83,7 +83,7 @@ func TestADegradedSharedBudgetIsCountedPerRequestAndAuditedOnceAMinute(t *testin
 	}
 }
 
-// The shared budgets are swept every second, and a failing sweep is logged once per run of failures:
+// The shared budgets are swept at once and then every second, and a failing sweep is logged once per run of failures:
 // failing, then sweeping again, then failing is logged twice. A store that shares nothing gets no
 // sweep (#902).
 func TestTheSharedBudgetsAreSweptEverySecond(t *testing.T) {
@@ -109,8 +109,8 @@ func TestTheSharedBudgetsAreSweptEverySecond(t *testing.T) {
 		time.Sleep(10*time.Second + 500*time.Millisecond)
 		stop()
 		<-done
-		if st.swept != 10 {
-			t.Errorf("%d sweeps in 10.5 s; want 10, one a second", st.swept)
+		if st.swept != 11 {
+			t.Errorf("%d sweeps in 10.5 s; want 11, one at once and one a second", st.swept)
 		}
 		if n := strings.Count(logs.String(), "sweeping the shared rate limits failed"); n != 2 {
 			t.Errorf("%d failure logs for two runs of failures; want 2\n%s", n, logs.String())
