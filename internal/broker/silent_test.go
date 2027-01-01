@@ -227,7 +227,7 @@ func TestPromptNoneAnswersTheIdPsFailureAtTheRedirect(t *testing.T) {
 			if tc.redeem == nil {
 				unconfirmed = true
 			}
-			e.oneAuditEvent(t, "consent_silent", map[string]any{"outcome": "failure", "reason": tc.want, "client_id": clientID, "unconfirmed": unconfirmed})
+			e.oneAuditEvent(t, "consent_silent", map[string]any{"outcome": "failure", "reason": tc.want, "client_id": clientID, "idp": "entra", "unconfirmed": unconfirmed})
 			if got := counted.list()[len(before):]; !slices.Equal(got, []string{" silent_refused"}) {
 				t.Fatalf("consent outcomes %v, want only a silent refusal with no trust", got)
 			}
