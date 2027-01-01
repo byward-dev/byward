@@ -222,6 +222,74 @@ func TestALegacyUpstreamsResultThatAsksForInputIsRefused(t *testing.T) {
 	}
 }
 
+// One member that says so is enough for the refusal, whichever others the result has and however another
+// spelling of it reads, and the log names those it has (#1389).
+func TestALegacyUpstreamsResultIsRefusedByItsResultTypeAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		members map[string]any
+		logged  string // the members named; "" for a result that stands
+	}{
+		"resultType alone":              {map[string]any{"resultType": "input_required"}, "resultType"},
+		"with a requestState":           {map[string]any{"resultType": "input_required", "requestState": "theirs"}, "resultType, requestState"},
+		"beside one that says complete": {map[string]any{"resultType": "complete", "resulttype": "input_required"}, "resultType"},
+		"no resultType":                 {map[string]any{"inputRequests": map[string]any{}, "requestState": "theirs"}, ""},
+		"the word in another case":      {map[string]any{"resultType": "INPUT_REQUIRED"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs logsink.Buffer
+			g, ev := sealingGatewayEvents(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: tc.members},
+				func(c *Config) { c.Log = logging.New(&logs, "json") })
+			_, out := post(g, "tools/call", `"name":"l_x"`, time.Time{})
+			res, _ := out["result"].(map[string]any)
+			refused := len(ev.recorded(&ev.refused))
+			if want := tc.logged != ""; res == nil || (res["isError"] == true) != want || (refused == 1) != want || refused > 1 {
+				t.Errorf("answered %v with %d refusals told, want a refusal: %v", out, refused, want)
+			}
+			if want := `"reason":"` + tc.logged + `"`; strings.Contains(logs.String(), want) != (tc.logged != "") {
+				t.Errorf("the log has %s: %v, want %v: %s", want, tc.logged == "", tc.logged != "", logs.String())
+			}
+		})
+	}
+}
+
+// A refused result keeps why its call failed: an upstream that sent it with a 401 or 403, which the relay
+// marks, is recorded as one that refused the call (#1389).
+func TestALegacyUpstreamsRefusedResultKeepsWhyItsCallFailed(t *testing.T) {
+	up := &fakelegacy.Upstream{Members: map[string]any{"resultType": "input_required"}}
+	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(up, func(_ http.ResponseWriter, r *http.Request, body []byte) bool {
+		if strings.Contains(string(body), `"tools/call"`) {
+			answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
+		}
+		return false
+	}))
+	out := served(g, "tid:oid", "tools/call", `"name":"l_x"`)
+	if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + answer.FailedRefused}) {
+		t.Errorf("the failures told are %q, want upstream_refused; answered %v", failed, out)
+	}
+}
+
+// A list whose answer says it asks for input is refused alike: its upstream is left out of the caller's
+// list, as one that answered with an error (#1389).
+func TestALegacyUpstreamsListThatAsksForInputLeavesItOut(t *testing.T) {
+	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(&fakelegacy.Upstream{}, func(w http.ResponseWriter, _ *http.Request, body []byte) bool {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(body, &req) != nil || req.Method != "tools/list" {
+			return false
+		}
+		writeJSON(w, http.StatusOK, []byte(`{"jsonrpc":"2.0","id":`+string(req.ID)+`,"result":{"resultType":"input_required","tools":[{"name":"x","inputSchema":{"type":"object"}}]}}`))
+		return true
+	}))
+	if got := listed(t, Tools, served(g, "tid:oid", "tools/list", "")); !slices.Equal(got, []string{"a_x"}) {
+		t.Errorf("listed %v, want the other upstream's tool alone", got)
+	}
+	if omitted, refused := ev.recorded(&ev.omitted), ev.recorded(&ev.refused); !slices.Equal(omitted, []string{"l: " + OmittedError}) || !slices.Equal(refused, []string{"l  not_declared"}) {
+		t.Errorf("omissions told %q and refusals %q, want one of each", omitted, refused)
+	}
+}
+
 // A 2025-11-25 upstream's result that has those members but does not say it asks for input stands, as
 // complete and without them, in any case, and nothing is refused (#1389).
 func TestALegacyUpstreamsResultLosesTheMembersThatAskForInput(t *testing.T) {

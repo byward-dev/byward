@@ -856,7 +856,9 @@ func (x *exchange) finish(ev event) (response, error) {
 		return res, ev.err
 	}
 	if asked := asksInResult(res.Result); asked != nil {
-		return x.refuseResult(asked), nil
+		refused := x.refuseResult(asked)
+		refused.failed = res.failed // the upstream may have sent it with a 401 or 403
+		return refused, nil
 	}
 	if res.Result != nil {
 		res.Result = complete(x.method, res.Result)
@@ -1243,9 +1245,9 @@ func asksInResult(result json.RawMessage) (members []string) {
 
 // complete is a legacy result of method in Version's terms: with resultType "complete", which
 // 2025-11-25 has no word for, and none of inputMembers the upstream sent, which a client could act on
-// (invariant 27, #1389); one that says it asks for input is refused before (asksInResult). A resources/read also gets the caching hints
-// Version requires of it (2026-07-28 caching), as a result not to be cached or shared between
-// callers: they replace any the upstream sent, since 2025-11-25 gives them no meaning, and a "public"
+// (invariant 27, #1389); one that says it asks for input is refused before (asksInResult). A
+// resources/read also gets the caching hints Version requires of it (2026-07-28 caching), as a result
+// not to be cached or shared between callers: they replace any the upstream sent, since 2025-11-25 gives them no meaning, and a "public"
 // read made as one user could be served to another. What is replaced goes in any case, as a client
 // may read it in any. A result that is not an object is left as it is.
 func complete(method string, result json.RawMessage) json.RawMessage {
