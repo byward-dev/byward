@@ -138,10 +138,7 @@ func (client) AuthMethods() []registration.AuthMethod {
 	return []registration.AuthMethod{registration.None}
 }
 func (c client) RedirectAllowed(u string) error {
-	if u != c.redirect {
-		return errors.New("registered " + c.redirect + ", sent " + u)
-	}
-	return nil
+	return registration.MatchRedirect([]string{c.redirect}, u)
 }
 func (client) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) (registration.AudForm, error) {
 	return "", errors.New("stub client: no token endpoint")

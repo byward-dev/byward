@@ -61,7 +61,7 @@ type Client interface {
 	// offline_access (ADR-0006, amendment 2026-11-14; draft-ietf-oauth-client-id-metadata-document-03 §6).
 	AllowsGrantType(grant string) bool
 	// RedirectAllowed applies ADR-0009 to a redirect URI sent at /authorize or /token. The error
-	// says "registered X, sent Y" and is safe to show on the error page.
+	// is a *RedirectError, "registered X, sent Y"; the error page shows it through its Text.
 	RedirectAllowed(redirectURI string) error
 	// Authenticate checks the client's credentials in a /token or /revoke request (constant-time
 	// for secrets; private_key_jwt: an aud the Audience accepts, short exp, jti replay check). For an

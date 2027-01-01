@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -115,11 +116,17 @@ func ownName(client registration.Client) (name string, own bool) {
 	case client.Trust() == registration.Verified:
 		return name, false
 	}
-	return quotationMarks.Replace(name), true
+	return quotationMarks.ReplaceAllString(name, "'"), true
 }
 
-// quotationMarks makes every character that looks like a double quotation mark a single one.
-var quotationMarks = strings.NewReplacer("\"", "'", "“", "'", "”", "'", "„", "'", "‟", "'", "″", "'", "‶", "'", "〝", "'", "〞", "'", "〟", "'", "＂", "'")
+// quotationMarks matches what can look like a double quotation mark, to be made a single one: each such
+// character we know of, and two or more single marks in a row. One single mark, as in O’Brien, stays.
+var quotationMarks = regexp.MustCompile("[" + singleMarks + "]*[" + doubleMarks + "][" + singleMarks + doubleMarks + "]*|[" + singleMarks + "]{2,}")
+
+const (
+	doubleMarks = "\"“”„‟″‴‶‷⁗〃〝〞〟＂ʺ˝ˮ״❝❞❠🙶🙷🙸"
+	singleMarks = "'‘’‚‛′‵`´ʹʻʼʽˈ׳＇❛❜❟"
+)
 
 // maxShownURI is how many characters of a redirect URI the error page shows.
 const maxShownURI = 200

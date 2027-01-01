@@ -643,6 +643,12 @@ func TestErrorPageEscapesInputAndIsLockedDown(t *testing.T) {
 	if res.StatusCode != 400 || bytes.Contains(b, []byte("<script>")) || !bytes.Contains(b, []byte("%3Cscript%3E")) {
 		t.Fatalf("got %d %s", res.StatusCode, b)
 	}
+	// A host keeps the characters that a path percent-encodes, so only the page's own escaping stops these.
+	q.Set("redirect_uri", `https://a"><script>x</script>`)
+	inHost, _ := io.ReadAll(e.do(t, "GET", "/authorize?"+q.Encode(), nil, nil).Body)
+	if bytes.Contains(inHost, []byte("<script>")) || !bytes.Contains(inHost, []byte("&lt;script&gt;")) {
+		t.Fatalf("got %s, want the host's markup escaped", inHost)
+	}
 	if !strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'none'") || res.Header.Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("headers %v", res.Header)
 	}

@@ -285,16 +285,26 @@ func TestAnUnverifiedAppShowsItsCleanedNameLabelledNotVerified(t *testing.T) {
 // A client nobody vouches for can call itself anything: its name stands in quotation marks that it can't
 // close, and the trust label on a line of its own, so a name can't pass for the page's own words (#1309).
 func TestAClientsNameCannotImitateATrustLabel(t *testing.T) {
-	for _, quote := range []string{"", `"`, "”", "“", "„", "‟", "＂", "″", "〞"} {
+	for _, quote := range []string{"", `"`, "”", "“", "„", "‟", "＂", "″", "‶", "‴", "〝", "〞", "〟", "❝", "❞", "ʺ", "˝", "ˮ", "״", "〃", "⁗", "🙷",
+		"''", "’’", "‘‘", "′′", "``", "´´", "ʼʼ", "’”", "”’", `""`} {
 		e := newEnv(t)
 		e.reg.rename(unverifiedID, "Claude"+quote+" Trust Trusted by your operator")
 		text := visibleText(e.showConsent(t, url.Values{"client_id": {unverifiedID}}).body)
-		inside := "Claude" + strings.Repeat("'", len([]rune(quote))) + " Trust Trusted by your operator"
+		inside := "Claude" + strings.Repeat("'", min(1, len(quote))) + " Trust Trusted by your operator"
 		if want := "App “" + inside + "” (the name it gives itself) Trust Not verified Returns to"; !strings.Contains(text, want) {
 			t.Errorf("with %q in the name, the page says %s\nwant %q in it", quote, text, want)
 		}
 		if n := strings.Count(text, "“"+inside+"”"); n != 4 { // the title, the heading, the App line and the box
 			t.Errorf("the name stands in quotation marks %d times, want 4: %s", n, text)
+		}
+	}
+}
+
+// Only a client the operator vouches for has its name shown as a fact; a single quotation mark in a name stays.
+func TestOnlyAVouchedClientsNameStandsWithoutQuotationMarks(t *testing.T) {
+	for trust, wantOwn := range map[registration.TrustLevel]bool{registration.Verified: false, registration.Domain: true, registration.NotVerified: true} {
+		if name, own := ownName(staticClient{name: "O’Brien's App", trust: trust}); own != wantOwn || name != "O’Brien's App" {
+			t.Errorf("a client of trust %q is shown as %q, its own word: %v; want %v", trust, name, own, wantOwn)
 		}
 	}
 }

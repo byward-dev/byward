@@ -1,6 +1,6 @@
 # ADR-0010: Consent screen — before the IdP, per client, remembered only for trusted clients
 
-- Status: Accepted; clarified 2026-11-06 (#90), 2026-11-07 (#126), 2026-11-14 (#287, #363), 2026-11-28 (#722); amended 2026-11-06 (slices 1.4, 2.1), 2026-12-27 (#1178)
+- Status: Accepted; clarified 2026-11-06 (#90), 2026-11-07 (#126), 2026-11-14 (#287, #363), 2026-11-28 (#722); amended 2026-11-06 (slices 1.4, 2.1), 2026-12-27 (#1178), 2027-01-01 (#1309)
 - Date: 2026-11-05
 - Issue: #8 (F7)
 
@@ -99,7 +99,7 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
    public suffix), still warns. Hosts without a registrable domain (an IP address) are compared
    exactly. A loopback redirect gets only the loopback warning.
    _Amended 2027-01-01 (#1309):_ the name of a client the operator doesn't vouch for (any trust level but "Trusted by
-   your operator") stands in quotation marks that it can't close, followed by "the name it gives itself", and the
+   your operator") stands in quotation marks, with whatever in it looks like a double one made a single one, then "the name it gives itself", and the
    trust level has a line of its own: a client called "X (Trusted by your operator)" could pass for a trusted one.
    Characters that show as blank count as spaces.
 5. **CSRF:** exactly one `Origin` equal to our configured public URL (never the `Host` header);
