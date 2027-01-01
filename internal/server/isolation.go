@@ -111,10 +111,14 @@ func landlockCause(goos string, err error) string {
 // its path belongs would be: messages name it by what it is only (security invariant 2, #461).
 // readable marks one a process may read but not change: byward's program, a certificate, or a
 // symbolic link byward reaches another own path through, which a process could point elsewhere (#1315).
-// inDir marks a file inside another own path, its directory, which a default path is reported for.
+// passed marks a directory byward's path leaves again, with a .. or through a link: byward's own only as
+// an entry, which a process could replace with a link. Nothing in it is byward's.
 type ownPath struct {
-	what, path              string
-	hidden, readable, inDir bool
+	what, path               string
+	hidden, readable, passed bool
+	// within is the own directory a file is in, "" for any other own path: a default path that holds
+	// both is reported for the directory alone.
+	within string
 	// given is the path as byward was given it, or as it found it in a directory it was given, when a
 	// symbolic link leads from there to path; "" otherwise.
 	given string
@@ -213,7 +217,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	findings = append(findings, addFindings...)
 	for _, d := range defaults {
 		for _, o := range own {
-			if o.readable || o.inDir || !inside(d.Path, o.path) {
+			if o.readable || !inside(d.Path, o.path) || o.within != "" && inside(d.Path, o.within) {
 				continue
 			}
 			if u.StdioIsolation == "on" {
@@ -631,7 +635,9 @@ func linkedFiles(dir ownPath, list func(string) ([]string, error)) []ownPath {
 		f := dir
 		f.path = filepath.Join(dir.path, name) // as what reads the directory joins it
 		_, end := reachedEntries(absolute(f.path))
-		f.inDir = inside(root, end)
+		if inside(root, end) {
+			f.within = root
+		}
 		out = append(out, f)
 	}
 	return out
@@ -654,18 +660,21 @@ func reached(o ownPath) []ownPath {
 	return out
 }
 
-// reachedFrom is o at the absolute path p, resolved, then each symbolic link on the way.
+// reachedFrom is o at the absolute path p, resolved, then each symbolic link on the way, then
+// each directory the path leaves again. One it leaves through a link holds that link, which is named first.
 func reachedFrom(o ownPath, p string) []ownPath {
 	entries, end := reachedEntries(p)
-	own := ownPath{what: o.what, path: end, hidden: o.hidden, readable: o.readable, inDir: o.inDir}
-	var links []ownPath
+	own := ownPath{what: o.what, path: end, hidden: o.hidden, readable: o.readable, within: o.within}
+	var links, passed []ownPath
 	for _, e := range entries {
 		if fi, err := os.Lstat(e); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 			own.given = o.path
 			links = append(links, ownPath{what: "a symbolic link byward follows to " + o.what, path: e, hidden: o.hidden, readable: true})
+		} else if !fspath.Within(e, end) {
+			passed = append(passed, ownPath{what: "a directory byward passes through to " + o.what, path: e, hidden: o.hidden, readable: true, passed: true})
 		}
 	}
-	return append([]ownPath{own}, links...)
+	return slices.Concat([]ownPath{own}, links, passed)
 }
 
 // absolute is fspath.Absolute, or p itself without a working directory.
@@ -677,10 +686,16 @@ func absolute(p string) string {
 }
 
 // overlapping is the first of own that p contains or sits inside; the readable ones count only when p
-// is read-write.
+// is read-write, and a passed one only when p holds its entry, which a process could then replace.
 func overlapping(p string, write bool, own []ownPath) (ownPath, bool) {
 	for _, o := range own {
 		if o.readable && !write {
+			continue
+		}
+		if o.passed {
+			if inside(p, filepath.Dir(o.path)) {
+				return o, true
+			}
 			continue
 		}
 		if inside(p, o.path) || inside(o.path, p) {
@@ -714,7 +729,9 @@ func inside(dir, p string) bool {
 	}
 }
 
-// covered reports whether a rule allows reading p: a device file's rule allows that file alone.
+// covered reports whether a rule allows reading p: a device file's rule allows that file alone. By name
+// only: a path under a rule's second name is taken as not covered, so its directory is checked and
+// reported like any other.
 func covered(p string, rules []isolation.Rule) bool {
 	for _, r := range rules {
 		if p == r.Path || r.Access != isolation.ReadWriteFile && fspath.Within(r.Path, p) {

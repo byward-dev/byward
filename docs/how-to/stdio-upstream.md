@@ -399,7 +399,8 @@ client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace e
 - A key file or store file that is a symbolic link counts where it leads, and so does any other of
   these paths. A Kubernetes Secret volume holds its files as links inside the volume, so it counts as
   the volume.
-- A `:rw` path is also refused when it holds one of those links, or a file every process may read but
+- A `:rw` path is also refused when it holds one of those links, a directory that one of these paths
+  steps out of again with `..`, or a file every process may read but
   none may change: byward's own program, its TLS certificate, an upstream's CA file, and what
   `SSL_CERT_FILE` and `SSL_CERT_DIR` name, the files a certificate directory links to included. An
   upstream's client certificate is a secret file, as it holds the private key.

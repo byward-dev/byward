@@ -233,6 +233,12 @@ func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
 		{"the second link of a chain to a key", "%d/x (a symbolic link byward follows to the sealing keys, BYWARD_KEYS_DIR)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
 			link(t, link(t, fileIn(t, t.TempDir(), "k1"), filepath.Join(d, "x")), filepath.Join(c.KeysDir, "k1"))
 		}},
+		{"a directory the TLS key's path steps out of again", "%d/x (a directory byward passes through to the TLS key, BYWARD_TLS_KEY_FILE)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
+			if err := os.Mkdir(filepath.Join(d, "x"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			c.TLSKeyFile = d + "/x/../../" + filepath.Base(fileIn(t, filepath.Dir(d), "tls.key"))
+		}},
 		{"a link to a file no message may name", "a symbolic link byward follows to static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
 			secret := link(t, fileIn(t, t.TempDir(), "real"), filepath.Join(d, "pasted-S3CRET"))
 			c.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`"}]}`, 0o600)
@@ -282,6 +288,38 @@ func TestAReadWritePathHoldingASecretBesideAFileBywardTrustsIsToldToGo(t *testin
 				t.Errorf("%s, write %t: %v, want a refusal ending %q", name, write, err, want)
 			}
 		}
+	}
+}
+
+// A directory a path steps out of again is byward's only as an entry: a process that can write in that
+// directory, or beside it in another, can't change where the path leads.
+func TestAReadWritePathThatAnOwnPathStepsOutOfIsPlanned(t *testing.T) {
+	cfg, d := isolationCfg(t, "on"), resolved(t, t.TempDir())
+	inner := filepath.Join(d, "shared", "inner")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fileIn(t, d, "tls.key")
+	cfg.TLSKeyFile = d + "/shared/../tls.key"
+	for _, p := range []string{filepath.Join(d, "shared"), inner} {
+		if err := planned(cfg, testHost(t, 9), p, true); err != nil {
+			t.Errorf("%s: %v, want it planned", p, err)
+		}
+	}
+}
+
+// A key whose link leads under a default path is reported though it is in the keys directory too,
+// when that directory is not under the default path itself: here the default path is inside it.
+func TestAKeyUnderADefaultPathIsReportedWhenItsDirectoryIsNot(t *testing.T) {
+	cfg, h := isolationCfg(t, "on"), testHost(t, 9)
+	hop := filepath.Join(cfg.KeysDir, "opt")
+	if err := os.Mkdir(hop, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link(t, fileIn(t, hop, "real"), filepath.Join(cfg.KeysDir, "k1"))
+	h.resolve = resolvingTo(map[string]string{"/opt": resolved(t, hop)})
+	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.Contains(err.Error(), "BYWARD_KEYS_DIR) is under "+resolved(t, hop)) {
+		t.Errorf("%v, want a refusal naming the key", err)
 	}
 }
 
