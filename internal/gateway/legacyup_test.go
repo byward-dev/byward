@@ -223,7 +223,7 @@ func TestALegacyUpstreamsResultThatAsksForInputIsRefused(t *testing.T) {
 }
 
 // One member that says so is enough for the refusal, whichever others the result has and however another
-// spelling of it reads, and the log names those it has (#1389).
+// spelling of it reads, and the log names those it has. Without it the result stands, and loses them (#1389).
 func TestALegacyUpstreamsResultIsRefusedByItsResultTypeAlone(t *testing.T) {
 	for name, tc := range map[string]struct {
 		members map[string]any
@@ -244,6 +244,9 @@ func TestALegacyUpstreamsResultIsRefusedByItsResultTypeAlone(t *testing.T) {
 			refused := len(ev.recorded(&ev.refused))
 			if want := tc.logged != ""; res == nil || (res["isError"] == true) != want || (refused == 1) != want || refused > 1 {
 				t.Errorf("answered %v with %d refusals told, want a refusal: %v", out, refused, want)
+			}
+			if tc.logged == "" && (res["inputRequests"] != nil || res["requestState"] != nil) {
+				t.Errorf("answered %v, want neither inputRequests nor requestState", out)
 			}
 			if want := `"reason":"` + tc.logged + `"`; strings.Contains(logs.String(), want) != (tc.logged != "") {
 				t.Errorf("the log has %s: %v, want %v: %s", want, tc.logged == "", tc.logged != "", logs.String())
