@@ -4,7 +4,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
@@ -74,19 +72,9 @@ func TestIntegrationAModernUpstreamsRequestForInputIsAnsweredThroughAnotherRepli
 	}
 	one, two := startReplica(t, cfg), startReplica(t, cfg)
 	for _, r := range []*replica{one, two} {
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := r.s.closeUpstream(ctx); err != nil {
-				t.Error(err)
-			}
-		})
+		r.closeAtEnd(t)
 	}
-	code, body := postRefresh(t, two.s, seedSignedInUserAs(t, one.wired, "g-ann", signedInSubject, time.Now()))
-	access, _ := body["access_token"].(string)
-	if code != http.StatusOK || access == "" {
-		t.Fatalf("refresh: %d %v", code, body)
-	}
+	access := two.accessAs(t, "g-ann", signedInSubject)
 	const target = replicaPublic + "/mcp"
 	call := func(r *replica, extra map[string]any) map[string]any {
 		t.Helper()

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -37,8 +38,9 @@ type Parks struct {
 // expired.
 const ParkTime = 10 * time.Minute
 
-// statePrefix starts a requestState byward issued. One without it is an upstream's own, and passes
-// through untouched.
+// statePrefix starts a requestState byward issued. An upstream's own without it passes through
+// untouched; one with it, as another byward's gateway resource gives, is carried in one of this
+// gateway's (carryState).
 const statePrefix = "byw_rs_"
 
 // inputKey is the key of the one input request a parked call asks its client for (MRTR: inputRequests
@@ -66,7 +68,9 @@ const (
 // call, the upstream and the item's own name there, and when the round expires. Every gateway
 // resource seals with the same box, so the resource is what keeps one resource's state from resuming
 // at another (invariant 27, as invariant 21 binds a session to its resource). Any replica the answer reaches decides the tool permissions
-// and audits from them, without the replica holding the call (§11, invariant 26).
+// and audits from them, without the replica holding the call (§11, invariant 26). One that carries an
+// upstream's own state (Theirs) names no park, round or replica: no call waits here, so any replica
+// sends the retry on.
 type stateClaims struct {
 	Resource string `json:"g"`
 	Park     string `json:"p"`
@@ -78,6 +82,7 @@ type stateClaims struct {
 	Upstream string `json:"u"`
 	Original string `json:"o"`
 	Expires  int64  `json:"e"` // Unix seconds, as the box's own expiry
+	Theirs   string `json:"t,omitempty"`
 }
 
 // round is the store relay's name for the round c resumes.
@@ -169,8 +174,8 @@ func parkable(method string) bool {
 	return method == Tools.call || method == Prompts.call || method == Resources.call
 }
 
-// stateOf is the requestState of byward's that req carries, without its prefix; false when it carries
-// none, or one without the prefix, which is an upstream's own.
+// stateOf is the requestState of byward's that a request's params or an upstream's result carries,
+// without its prefix; false when it carries none, or one without the prefix, which is an upstream's own.
 func stateOf(params map[string]json.RawMessage) (string, bool) {
 	var s string
 	if json.Unmarshal(params["requestState"], &s) != nil {
@@ -234,12 +239,39 @@ func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMe
 	})}.withID(id), true
 }
 
+// carryState is res, the answer to a call of e by the name the client called, with a requestState in
+// the form of byward's own replaced by one of this gateway's that carries it (#1207): the upstream may
+// be another byward's gateway resource, and its state would be refused here as unreadable. The retry
+// gives the upstream its own back (resume), whoever issued it. It expires a park time from now, so
+// never before that of a call parked behind it. Any other answer stays as it is. hold seals a parked
+// call's; this is the 2nd copy.
+func (g *Gateway) carryState(req request, k *Kind, e *entry, name string, res response) (response, error) {
+	var top map[string]json.RawMessage
+	if g.c.Parks.Box == nil || json.Unmarshal(res.Result, &top) != nil {
+		return res, nil
+	}
+	if _, ok := stateOf(top); !ok {
+		return res, nil
+	}
+	exp := g.c.Now().Add(g.c.ParkFor)
+	c := stateClaims{Resource: g.c.Resource, Caller: req.caller, Method: k.call, Name: name, Upstream: e.upstream, Original: e.original, Expires: exp.Unix()}
+	_ = json.Unmarshal(top["requestState"], &c.Theirs) // stateOf read it as a string
+	sealed, err := g.c.Parks.Box.SealJSON(c, exp)
+	if err != nil {
+		return response{}, err
+	}
+	top["requestState"] = answer.Encode(statePrefix + sealed)
+	res.Result = answer.Encode(top)
+	return res, nil
+}
+
 // resume answers req, a call that carries a requestState of byward's, sealed: the client's answer
 // to the parked call it names, which then goes on to its result or its next round. A state that does
 // not open or names another gateway resource (unreadable: it is not this resource's), names another
 // caller or another call, or names no call parked here, gets -32602 with data.reason and reaches no
 // upstream (§3 as amended, design D). Another resource's state is refused before its tool
-// permissions, a withdrawal or the relay: this resource's permissions do not govern that call.
+// permissions, a withdrawal or the relay: this resource's permissions do not govern that call. A
+// state that carries an upstream's own goes on to that upstream as a call.
 func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, sealed string) {
 	var c stateClaims
 	if g.c.Parks.Box == nil {
@@ -258,6 +290,12 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 		return
 	case c.Method != k.call || c.Name != name:
 		g.refuseState(w, req, k, StateOtherCall, hintCallAgain)
+		return
+	}
+	if c.Theirs != "" {
+		req.params = maps.Clone(req.params)
+		req.params["requestState"] = answer.Encode(c.Theirs)
+		g.forward(w, req, k, name, &c)
 		return
 	}
 	var responses map[string]json.RawMessage

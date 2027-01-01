@@ -404,10 +404,7 @@ func TestARelayedAnswerOfAnotherGatewayResourceIsNotTaken(t *testing.T) {
 	for _, put := range []*Gateway{other, unnamed} {
 		before, _ := l.Cancelled()
 		state := park(t, owner, "tid:oid")
-		var c stateClaims
-		if err := owner.c.Parks.Box.OpenJSON(strings.TrimPrefix(state, statePrefix), &c); err != nil {
-			t.Fatal(err)
-		}
+		c := claimsOf(t, owner, state)
 		if err := put.putRelayed(t.Context(), c, "w", relayAnswer{Result: json.RawMessage(`{"action":"accept","content":{"n":1}}`)}); err != nil {
 			t.Fatal(err)
 		}

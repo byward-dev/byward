@@ -43,7 +43,12 @@ with it.
   - a 2025-11-25 client's `subscriptions/listen` gets `-32601`: its session's `GET` stream listens;
   - a 2026-07-28 upstream's answer that asks the client for input (`input_required`) reaches the
     client as the upstream gave it, and the client's retry, at any replica, reaches the upstream with
-    the upstream's `requestState` untouched.
+    the upstream's `requestState` untouched. A `requestState` that starts with `byw_rs_`, as that of
+    another byward's gateway resource does, reaches the client inside one of this gateway's: the retry
+    must then come from the same caller, for the same tool, prompt or resource, within 10 minutes.
+    Without authentication, it must also reach the replica that gave the state. The retry needs the
+    upstream's list, as any call does: if that list has expired and can't be fetched again, the answer
+    doesn't reach the upstream, and the client is told to try again later.
 - **2026-07-28 and 2025-11-25 HTTP upstreams,** to clients of either version. byward asks each
   upstream `server/discover` before its first request and keeps the answer for 10 minutes, for every
   caller (a [stdio upstream's](stdio-upstream.md) is kept for each caller, as a process serves one user). An
@@ -441,10 +446,6 @@ resource, not one per team.
   ([parked gateway calls](postgres.md#parked-gateway-calls)). In v0.10 such a call also runs on when its client just leaves
   or the first replica is shut down, and a client that then calls the tool again can run it twice
   ([#1370](https://github.com/byward-dev/byward/issues/1370)).
-- **A gateway resource in front of another byward's gateway resource refuses its parked calls'
-  states.** That one's `requestState` starts with `byw_rs_`, as this one's own does, so the client's
-  answer is refused as `-32602` here and the call ends without the user's input
-  ([security posture](../security-posture.md#known-gaps), [#1207](https://github.com/byward-dev/byward/issues/1207)).
 - **A 2025-11-25 stdio upstream's question can show under another call of the same user** when several
   of that user's calls are in flight, since its messages don't say which call they belong to. The answer
   still reaches the question it answers ([security posture](../security-posture.md#known-gaps),
