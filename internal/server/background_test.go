@@ -214,7 +214,7 @@ func TestBackgroundWorkStopsWhenServingEndsOnItsOwn(t *testing.T) {
 }
 
 // Run releases the store when it returns, after the background work has stopped and the last try of the
-// failed revocations (#1319), which shares the shutdown's deadline, and also when the server never listened, so a failed start does not leak it.
+// failed revocations (#1319), which does not wait for the upstream's stop, and also when the server never listened, so a failed start does not leak it.
 func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -231,7 +231,7 @@ func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var events []string // Run's goroutine appends after the background work has ended
-			started := make(chan struct{})
+			started, tried := make(chan struct{}), make(chan struct{})
 			s := &Servers{Public: &http.Server{Addr: tc.addr, Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}, Health: health.New(discard),
 				background: func(ctx context.Context) {
 					close(started)
@@ -243,6 +243,15 @@ func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 						t.Errorf("the last revocations' deadline %v (%v), want the shutdown's own, still ahead", end, ctx.Err())
 					}
 					events = append(events, "last revocations")
+					close(tried)
+				},
+				closeUpstream: func(ctx context.Context) error { // one that takes all the time it is given
+					select {
+					case <-tried:
+					case <-ctx.Done():
+						t.Error("the last revocations waited for the upstream's stop")
+					}
+					return nil
 				},
 				closeStore: func() error { events = append(events, "store closed"); return nil }}
 			ctx, cancel := context.WithCancel(context.Background())

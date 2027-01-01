@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,7 +83,7 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 	var steps []string
 	step := func(s string) { mu.Lock(); steps = append(steps, s); mu.Unlock() }
 	inRequest := make(chan struct{})
-	upstreamCtx := make(chan context.Context, 1)
+	upstreamCtx, revocationsCtx := make(chan context.Context, 1), make(chan context.Context, 1)
 	storeClosed := make(chan struct{})
 	s := &Servers{
 		Public: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -101,7 +102,8 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 			step("upstream given up")
 			return ctx.Err()
 		},
-		closeStore: func() error { step("store closed"); close(storeClosed); return nil },
+		lastRevocations: func(ctx context.Context) { revocationsCtx <- ctx },
+		closeStore:      func() error { step("store closed"); close(storeClosed); return nil },
 	}
 	logs := newTLSLog()
 	p := startRun(t, s, logs)
@@ -137,17 +139,15 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 	if d, ok := ctx.Deadline(); !ok || d.After(start.Add(budget+100*time.Millisecond)) {
 		t.Errorf("the upstream's stop has deadline %v (set %v), want the shutdown's, by %v", d, ok, start.Add(budget))
 	}
+	want, _ := ctx.Deadline()
+	if d, ok := (<-revocationsCtx).Deadline(); !ok || !d.Equal(want) {
+		t.Errorf("the last revocations have deadline %v (set %v), want the upstream's stop's, %v", d, ok, want)
+	}
 	<-storeClosed // past the deadline Run starts the close and does not wait for it
 	mu.Lock()
 	defer mu.Unlock()
-	want := []string{"upstream stopping", "request finished", "upstream given up", "store closed"}
-	if len(steps) != len(want) {
+	if want := []string{"upstream stopping", "request finished", "upstream given up", "store closed"}; !slices.Equal(steps, want) {
 		t.Fatalf("steps %q, want %q", steps, want)
-	}
-	for i := range want {
-		if steps[i] != want[i] {
-			t.Fatalf("steps %q, want %q", steps, want)
-		}
 	}
 }
 

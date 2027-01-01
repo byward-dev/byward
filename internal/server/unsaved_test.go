@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/memstore"
@@ -23,6 +24,12 @@ import (
 // runs, every 5 s, and the last try before the store closes saves one a request left after the background work
 // ended, as at a shutdown. Fake time in the bubble.
 func TestTheServerSavesARevocationTheStoreFailed(t *testing.T) {
+	if broker.RetryRevocationsEvery != 5*time.Second { // documented (observability.md)
+		t.Fatalf("broker.RetryRevocationsEvery = %v, want 5s", broker.RetryRevocationsEvery)
+	}
+	if s := started(t, loadConfig(t, "https://mcp.example.com/mcp"), discard); s.lastRevocations == nil {
+		t.Fatal("New gives Run no last try")
+	}
 	for _, tc := range []struct {
 		name     string
 		stopping bool // the background work has ended before the request

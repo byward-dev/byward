@@ -126,9 +126,6 @@ func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 			}
 		}()
 	}
-	if s.lastRevocations != nil {
-		defer func() { s.lastRevocations(exit.context()) }() // runs before closeStore, once the handlers have returned
-	}
 	stopUpstream := func() {}
 	if s.closeUpstream != nil {
 		var once sync.Once
@@ -144,6 +141,11 @@ func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 			})
 		}
 		defer func() { stopUpstream(); <-stopped }() // runs before closeStore
+	}
+	if s.lastRevocations != nil {
+		// Runs once the handlers have returned and the background work has stopped, before the wait for the
+		// upstream, which can take all the time that is left.
+		defer func() { s.lastRevocations(exit.context()) }()
 	}
 	listening := func() {}
 	if s.background != nil {

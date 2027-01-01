@@ -229,13 +229,14 @@ func TestTheLastTrySavesWhatItCanAndLogsWhatIsLost(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e.st.Hang("RevokeGrant")
 			e.b.unsaved.add(unsavedRevocation{grantID: "g1"})
+			e.b.unsaved.add(unsavedRevocation{grantID: "g2"})
 			start := time.Now()
 			e.b.LastRevocations(t.Context())
 			if took := time.Since(start); took != 5*time.Second {
-				t.Errorf("took %v, want one store call's bound, 5 s", took)
+				t.Errorf("took %v, want one store call's bound, 5 s, for both", took)
 			}
 		})
-		if got := e.logRecords(t, lost); len(got) != 1 || got[0]["level"] != "ERROR" {
+		if got := e.logRecords(t, strings.Replace(lost, ": 1;", ": 2;", 1)); len(got) != 1 || got[0]["level"] != "ERROR" {
 			t.Fatalf("log records %v, want one error", got)
 		}
 	})
@@ -264,10 +265,14 @@ func TestARefreshPastMaxRotationsEndsTheGrant(t *testing.T) {
 	if err := e.st.Store.PutRefreshToken(t.Context(), rotated(0)); err != nil {
 		t.Fatal(err)
 	}
-	for n := range MaxRotationsPerGrant {
+	for n := range MaxRotationsPerGrant - 1 {
 		if err := e.st.Store.RotateRefreshToken(t.Context(), store.RotateRequest{Old: rotated(n).Hash, Next: rotated(n + 1), Now: e.now}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	res, body := e.refresh(t, body["refresh_token"].(string), "")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("the last rotation below the limit: %d %v, want 200", res.StatusCode, body)
 	}
 	res, out := e.refresh(t, body["refresh_token"].(string), "")
 	wantOAuthError(t, res, out, http.StatusBadRequest, "invalid_grant")
