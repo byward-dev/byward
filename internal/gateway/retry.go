@@ -113,21 +113,8 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 		if !ok {
 			return
 		}
-		items, err := g.listDetached(req, k, u)
-		now := g.c.Now()
+		err := g.retryOnce(req, k, u)
 		if err == nil {
-			// req.caller's list is stored only by the list that saw u answer first (#1096). When a
-			// client's list did, its notice runs on its own and may read the failed lists after this
-			// answer: req.caller's must still be among them for it to be told, and is fetched anew.
-			first := g.answered(k, u.Name, now)
-			if first {
-				g.lists.put(listKey{req.caller, u.Name, k}, &upstreamList{at: now, items: items, ok: true})
-			}
-			g.listed(k, u.Name, items)
-			g.c.Log.Info("a left-out upstream answered a list again", "upstream", u.Name, "method", k.list)
-			if first {
-				g.recovered(req.caller, u.Name, k)
-			}
 			return
 		}
 		reason := OmittedUnavailable // as omitted (catalogue.go) maps it; this is the 2nd copy
@@ -136,6 +123,32 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 		}
 		g.c.Log.Info("a background retry of a left-out upstream's list failed", "upstream", u.Name, "method", k.list, "reason", reason, "error", err.Error())
 	}
+}
+
+// retryOnce lists u's k once for req's caller, caches the list, and announces that u answered again. Its error is why
+// u did not.
+func (g *Gateway) retryOnce(req request, k *Kind, u Upstream) error {
+	key := listKey{req.caller, u.Name, k}
+	l := g.lists.begin(key)
+	defer g.lists.end(l)
+	items, err := g.listDetached(req, k, u)
+	if err != nil {
+		return err
+	}
+	l.at, l.items, l.ok = g.c.Now(), items, true
+	// req.caller's list is stored only by the list that saw u answer first (#1096). When a
+	// client's list did, its notice runs on its own and may read the failed lists after this
+	// answer: req.caller's must still be among them for it to be told, and is fetched anew.
+	first := g.answered(k, u.Name, l.at)
+	if first {
+		g.lists.put(key, l)
+	}
+	g.listed(k, u.Name, items)
+	g.c.Log.Info("a left-out upstream answered a list again", "upstream", u.Name, "method", k.list)
+	if first {
+		g.recovered(req.caller, u.Name, k)
+	}
+	return nil
 }
 
 // recovered announces that upstream answered a list of k again (§5: byward sends list_changed when
