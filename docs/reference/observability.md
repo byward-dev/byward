@@ -236,7 +236,7 @@ standard variables, e.g. `OTEL_TRACES_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_ENDPOI
   way, by what was being parsed (e.g. `parse headers`, `parse url`), never by its value: a header can be a
   credential and an endpoint can carry userinfo. An SDK setting it rejects is logged by its name (e.g.
   `invalid OTEL_RESOURCE_ATTRIBUTES`, `invalid OTEL_TRACES_SAMPLER or OTEL_TRACES_SAMPLER_ARG`), never by its
-  value. A failed export is logged with its cause, such as the HTTP status or gRPC code, and the
+  value. From v0.11 a failed export is logged with its cause, such as the HTTP status or gRPC code, and the
   collector's scheme and host where the exporter names it: never the endpoint's path, nor what the collector or an environment proxy answered. One exception, a [known gap](../security-posture.md#known-gaps): a span limit setting such as
   `OTEL_ATTRIBUTE_COUNT_LIMIT` that is not a number is printed to stderr with its value at start, even with tracing
   off.
