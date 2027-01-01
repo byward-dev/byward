@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183), 2026-12-28 (#1255), 2026-12-31 (#1323) and 2026-12-31 (#1315); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183), 2026-12-28 (#1255), 2026-12-31 (#1323), 2026-12-31 (#1315) and 2027-01-01 (#1381); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -245,9 +245,7 @@ in the issue's Evidence section.
 
      _Amended 2026-12-31 (#1315):_ each of these paths counts where its symbolic links lead, and so
      does each key file and store file inside its directory. Paths are compared by name and by
-     identity on disk, going up from each path. That misses byward's own files mounted a second time
-     below an allowed path, and an allowed path that mounts a directory above them which byward sees
-     only through a narrower mount (#1381). A path with a `..` is checked both as the kernel takes it and cleaned, since
+     identity on disk, going up from each path. A path with a `..` is checked both as the kernel takes it and cleaned, since
      byward cleans some of its own when it joins a name to them. Two kinds of path a process may
      read but not change, so only a `:rw` extra path that holds one is refused: each link byward
      follows to one of its own paths, with each directory such a path steps out of again with `..`,
@@ -256,6 +254,20 @@ in the issue's Evidence section.
      directory included). Startup makes the check before it opens the store, which replaces a
      counter file that is a link. A command path runs as written, not cleaned, so the checked
      program is the one that runs.
+
+     _Amended 2027-01-01 (#1381):_ an own path also counts at each other place a mount shows it, or a
+     part of it. byward reads `/proc/self/mountinfo` at startup, turns each own path into its
+     file system and the path inside it, and finds every visible mount that shows that place. What is mounted
+     inside an own directory is a part of it, except in the temporary directory, where byward makes its session
+     directories at the top only. A directory above an own path counts as an entry a `:rw` path must not hold
+     through another mount, since replacing it takes along an own path mounted in it. The
+     rules above then apply to each of those names. This covers own files mounted again below an
+     allowed path, and an allowed path that mounts a directory above them which byward sees only
+     through a narrower mount. The rules on code inside a `:rw` path (#1198) and on an extra path nested in
+     one (#1165) use the same lookup; no upstream process can replace a mount point, so that is not nested through one. A table that can't be read or understood is a warning, not a refusal: the
+     comparison by name and identity still holds. Not recognised: a mount made after startup, a hard link, as no table lists a file's
+     names, and one directory seen as two file systems (an overlay's layers, some network shares). NFS and btrfs
+     subvolumes were tried on real mounts; SMB, CephFS and FUSE were not.
    - **An extra path that overlaps one of them is refused in every mode**, naming the setting and
      the entry (Q4). The operator chose that path, and dropping it fixes the overlap.
    - **A default path that contains one of them** depends on the mode. Examples: a secret under

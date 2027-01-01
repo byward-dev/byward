@@ -3,10 +3,12 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/isolation"
 )
 
 // A path is inside a directory that has a second name (#1315). /proc/self/root is one for every
@@ -63,5 +65,35 @@ func TestEveryIsolationRuleHoldsUnderADirectorysSecondName(t *testing.T) {
 		if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want a refusal containing %q", c.name, err, c.want)
 		}
+	}
+}
+
+// The plan of the running host reads the real mount table (#1381). Another process may mount something
+// between two reads, so a difference counts only when it stays.
+func TestTheRunningHostsMountTableIsTheSystems(t *testing.T) {
+	var got, want isolation.Mounts
+	for range 10 {
+		var err, gotErr error
+		want, err = isolation.ReadMounts()
+		got, gotErr = hostIsolation().mounts()
+		if err != nil || gotErr != nil {
+			t.Fatalf("reading the mount table: %v; through the host: %v", err, gotErr)
+		}
+		if reflect.DeepEqual(got, want) {
+			return
+		}
+	}
+	t.Errorf("mount table %+v, want the system's, %+v", got, want)
+}
+
+// A second mount at a default path itself is the same directory on disk, and still the mount to remove
+// (#1381). /proc/self/root stands for it, as above.
+func TestASecondMountAtADefaultPathIsTheOneToRemove(t *testing.T) {
+	d, cfg, h := mountedKeys(t, "on")
+	second := "/proc/self/root" + d + "/keys"
+	h.mounts = mountTable(rootMount, "2 1 8:2 /vol/keys "+inTable(d)+"/keys rw - ext4 /dev/sdb1 rw", "3 1 8:2 /vol/keys "+inTable(second)+" rw - ext4 /dev/sdb1 rw")
+	h.resolve = resolvingTo(map[string]string{"/opt": second, "/proc": filepath.Join(d, "data")}) // /proc holds second here
+	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.HasSuffix(err.Error(), "remove the mount at "+second) {
+		t.Errorf("%v, want a refusal that says to remove the mount at the default path", err)
 	}
 }

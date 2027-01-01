@@ -74,6 +74,28 @@ func answerOf(t *testing.T, line string) (token, expires, code string) {
 	return a.AccessToken, a.ExpiresAt, a.Error
 }
 
+// The isolation plan accepts a second mount of what lies deeper in the temporary directory, because all
+// byward makes there is session directories at its top, each with its token socket (#1381).
+func TestTheTemporaryDirectoryHoldsSessionDirectoriesAtItsTopOnly(t *testing.T) {
+	var tmp string
+	h := newHarness(t, func(c *Config) {
+		c.DownstreamToken = (&tokens{}).answer
+		tmp = faketokensocket.Dir(t)
+		c.TempDir = tmp
+	})
+	h.get(t, "a1", alice)
+	top, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(top) != 1 || !strings.HasPrefix(top[0].Name(), "byward-session-") {
+		t.Fatalf("the temporary directory holds %v, want one session directory", top)
+	}
+	if _, err := os.Lstat(filepath.Join(tmp, top[0].Name(), tokensocket.FileName)); err != nil {
+		t.Errorf("the token socket is not in the session directory: %v", err)
+	}
+}
+
 func TestAProcessAsksItsSocketForAFreshTokenEachTimeWithoutARestart(t *testing.T) {
 	k := &tokens{}
 	h := tokenHarness(t, k)

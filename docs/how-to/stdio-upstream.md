@@ -369,7 +369,9 @@ upstream or inside one, under `auto` and `on`, such as `/srv/data:rw,/srv/data/m
 a symbolic link, and the next process would be allowed whatever it points to. The `:rw` path already
 allows reading everything inside it, so drop the inner entry; to keep the inner directory read-only,
 list it beside the writable one instead, for example `/srv/models,/srv/data:rw`. An extra path reached
-through a link inside a `:rw` path is refused too: a process could point the link elsewhere. Each extra path,
+through a link inside a `:rw` path is refused too: a process could point the link elsewhere. An entry counts
+as inside when the `:rw` path holds it through another mount too, unless it is a mount point itself, which no
+upstream process can replace. Each extra path,
 and each directory `auto` adds for the command, is opened without following symbolic links: a
 process start whose path has become a link fails, naming the path. Startup does not compare the
 paths of different upstreams, so don't list one upstream's path, or a directory its command names,
@@ -385,7 +387,8 @@ Under `on`, startup refuses. Files the server reads only once it runs are not ch
 stdio upstream, one with isolation `off` included, inside any isolated upstream's `:rw` extra path,
 another resource's included, such as
 `node /srv/shared/tools/server.js` with `/srv/shared:rw`: one upstream process could rewrite the
-file, and the next process, another user's, would run what it wrote. An argument is code when it is
+file, and the next process, another user's, would run what it wrote. That includes code the `:rw` path holds through
+another mount, such as `/app/server.js` with one volume at `/srv/shared` and its `app` directory at `/app`. An argument is code when it is
 executable or ends in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar`, `.wasm`, `.dll`, `.tsx` or `.jsx`, in any case. An argument counts as a path when it is absolute, relative to byward's working
 directory, which the process inherits (`node server.js`), or the value of a `--flag=value`
 argument, absolute or relative (`--script=/srv/shared/x.js`, `--require=./hook.js`); a command
@@ -426,16 +429,25 @@ From v0.11, links and second names count too ([upgrading](upgrade.md#v011-stdio-
   none may change: byward's own program, its TLS certificate, an upstream's CA file, and what
   `SSL_CERT_FILE` and `SSL_CERT_DIR` name, the files a certificate directory links to included. An
   upstream's client certificate is a secret file, as it holds the private key.
-- Paths are compared by name and by identity on disk. So another spelling of a directory is
-  recognised, and so is a second mount of one of these paths, of one key or store file, or of a
-  directory they are in, when you list that mount or a path inside it.
-- Two layouts with a second mount are **not** recognised
-  ([#1381](https://github.com/byward-dev/byward/issues/1381)), so don't list such a path:
-  - one with byward's own files mounted again somewhere *below* it, such as `/data` with the keys
-    mounted at `/keys` and at `/data/keys`;
-  - a mount of a directory *above* byward's own, which byward sees only through a narrower mount: with
-    the host's `/srv` mounted at `/data` and `/srv/keys` at `/keys`, byward can't tell that `/data`
-    holds the keys.
+- Paths are compared by name and by identity on disk, so another spelling of a directory is
+  recognised.
+- A second mount of byward's own files counts too ([upgrading](upgrade.md#v011-a-second-mount-of-bywards-own-files-stops-startup)). byward reads the mount table
+  (`/proc/self/mountinfo`) at startup, and refuses `/data` when the keys are mounted at `/keys` and
+  again at `/data/keys`, or when the host's `/srv` is mounted at `/data` and `/srv/keys` at `/keys`.
+  A part of byward's own directories counts as well, and so does a volume mounted inside one of them: with one
+  at `/keys/part` and again at `/data`, `/data` is refused. The temporary directory is the exception: what was
+  mounted inside it before byward started holds no session directory.
+  A `:rw` path is also refused when it shows a directory above byward's own files through another mount, as
+  with a volume at `/data`, its directory `app` also at `/app`, and the store on its own volume at
+  `/app/conf/state`: a process could replace `/data/app/conf`, and the store with it.
+  The message names the mount. Two separate directories of one volume, such as two Kubernetes
+  `subPath` mounts, are fine. If byward can't read the table, it warns at every start.
+- These second names are **not** recognised, so keep them out of the paths you list:
+  - a hard link to one of byward's files, in a directory you list or under `/etc`, `/opt` or `/usr`;
+  - a mount made after byward started;
+  - the same files on what the kernel sees as another file system: a container's files reached through
+    a mount of the host's image storage, or a network share mounted twice as two file systems. NFS (versions 3 and 4) and
+    btrfs subvolumes were tried; SMB, CephFS and FUSE file systems were not.
 
 Keep byward's keys, store, secret files and temporary directory out of `/etc`, `/opt` and
 `/usr` too: a file there is readable by every process. Under `auto` byward then isolates anyway and

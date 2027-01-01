@@ -30,7 +30,26 @@ func testHost(t *testing.T, abi int) isolationHost {
 				return "/usr/bin:/bin", true
 			}
 			return "", false
-		}, goos: "linux"}
+		}, goos: "linux", mounts: mountTable(rootMount)}
+}
+
+// setEnv sets variables in h's environment.
+func setEnv(h *isolationHost, env map[string]string) {
+	host := h.lookup
+	h.lookup = func(k string) (string, bool) {
+		if v, ok := env[k]; ok {
+			return v, true
+		}
+		return host(k)
+	}
+}
+
+// rootMount is the mount table line of /, whose ID is 1.
+const rootMount = "1 0 8:1 / / rw - ext4 /dev/sda1 rw"
+
+// mountTable is an isolationHost's mounts for a mountinfo of these lines, rootMount among them.
+func mountTable(lines ...string) func() (isolation.Mounts, error) {
+	return func() (isolation.Mounts, error) { return isolation.ParseMounts(strings.Join(lines, "\n")+"\n", 1) }
 }
 
 // resolvingTo is an isolationHost's resolve that takes each path in to for the one given there, as if it
@@ -699,13 +718,7 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 		{"the OTLP client key", "the OTLP client key, OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY", true, func(t *testing.T, _ *config.Config, h *isolationHost) string {
 			d := t.TempDir()
 			key := fileIn(t, d, "pasted-S3CRET")
-			host := h.lookup
-			h.lookup = func(k string) (string, bool) {
-				if v, ok := map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY": key}[k]; ok {
-					return v, true
-				}
-				return host(k)
-			}
+			setEnv(h, map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY": key})
 			return d
 		}},
 		{"a secret file", "a secret file, BYWARD_ENTRA_CLIENT_SECRET_FILE", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
