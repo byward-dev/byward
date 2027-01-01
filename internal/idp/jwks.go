@@ -193,7 +193,8 @@ func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) 
 // It does when no reload has failed since the set became due, or none was tried for JWKSReloadAge, so
 // that the first token after a quiet time is not checked against the old set. After a failure it does
 // not, so an outage of the JWKS costs busy callers one wait, not one per try. After a reload that was not
-// sent it does again: that is no outage, and found then refuses the key. Caller holds k.mu.
+// sent it does again: that is no outage, and found then refuses the key. Lookups between a failed reload and the
+// end of the next one still get the key, as no one knows yet that a limit holds that one back. Caller holds k.mu.
 func (k *KeySet) awaitReload(now time.Time) bool {
 	return k.lastErr == nil || errors.Is(k.lastErr, ErrNotSent) || k.tried.Before(k.due) || now.Sub(k.tried) >= JWKSReloadAge
 }
