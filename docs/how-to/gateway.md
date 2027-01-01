@@ -5,6 +5,12 @@ How to put several MCP servers behind one byward URL, as one MCP server: one sig
 list of tools, prompts and resources. Background: [ADR-0036](../adr/0036-resource-modes.md). Terms:
 [CONTEXT.md](../../CONTEXT.md) (**gateway mode**, **direct mode**).
 
+**Real clients:** only Claude Code has used gateway mode so far: 2.1.311 on v0.10.0-rc.2, on 2027-01-01,
+with Microsoft Entra ID and two HTTP upstreams, one for each MCP version below. It signed in once, called
+tools of both, answered a form question from each, picked up a new tool by itself, and kept working while
+one upstream was down. Claude.ai, VS Code and the other [clients](connect-a-client.md) have not been run
+with it.
+
 ## What gateway mode serves
 
 - **2026-07-28 and 2025-11-25 clients.** A 2025-11-25 client initializes and gets a session of the
