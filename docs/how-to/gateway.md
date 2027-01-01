@@ -358,10 +358,15 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   still reaches the question it answers ([security posture](../security-posture.md#known-gaps),
   [#1271](https://github.com/byward-dev/byward/issues/1271)).
 - **Some list changes are not announced.** A 2026-07-28 client then sees the change once its list's
-  `ttlMs` has passed; a 2025-11-25 client, whose lists carry no `ttlMs`, when it next lists. byward
-  does not hear a change that:
-  - a 2025-11-25 upstream makes once the caller has sent it no request for 10 minutes, even while the
-    client's own stream is open: byward's session with it, or its `GET` stream there, has ended;
+  `ttlMs` has passed; a 2025-11-25 client, whose lists carry no `ttlMs`, when it next lists. The
+  client is not told of a change that:
+  - any upstream makes while the client has no stream open, such as between its token's expiry and its
+    reconnect ([#1349](https://github.com/byward-dev/byward/issues/1349));
+  - a 2025-11-25 upstream makes once the caller's token has expired, or once the caller has sent it no
+    request for 10 minutes, even while the client's own stream is open: byward's session with it, or its `GET`
+    stream there, has ended. The caller's next request there starts it again; a client that only opens its
+    own stream again does not ([#1349](https://github.com/byward-dev/byward/issues/1349));
+  - a 2025-11-25 upstream makes while byward waits to ask again for a `GET` stream that failed there, up to 30 s;
   - a 2025-11-25 upstream sends while one replica takes over its `GET` stream from another that
     stopped: up to 30 s, or longer after a host or network failure
     ([security posture](../security-posture.md#known-gaps));

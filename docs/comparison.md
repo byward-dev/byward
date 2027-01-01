@@ -128,7 +128,7 @@ What others do and byward does not. The first three are out of scope by design
 - **stdio across replicas.** byward runs stdio processes on one replica only
   ([stdio upstream](how-to/stdio-upstream.md)); several replicas need HTTP upstreams and PostgreSQL.
 - **Parts of MCP in gateway mode.** Not served: resource templates (the list is empty), resource
-  subscriptions, argument completion, log levels and, from a 2025-11-25 server, sampling and roots. Progress and log notifications
+  subscriptions, argument completion, log levels, and sampling and roots, except from a 2026-07-28 server to a 2026-07-28 client. Progress and log notifications
   during a call are not passed on. Some servers' list-change notices are not heard, so the client sees
   the change only when it lists again, and some servers' questions to the user never reach the client
   ([gateway mode](how-to/gateway.md), its first section and [known gaps](how-to/gateway.md#known-gaps)).
