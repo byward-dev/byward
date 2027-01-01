@@ -77,7 +77,7 @@ type Bridge struct {
 	mu       sync.Mutex
 	sessions map[string]*session  // legacy era, by session ID
 	users    map[string]*userConn // modern era, by user
-	cap      capability           // whether the upstream speaks the modern era
+	eras     eras                 // whether each user's processes speak the modern era
 	next     atomic.Uint64        // proxy ids and tokens, unique across every userConn
 
 	probeTimeout time.Duration // bounds the server/discover probe; tests shorten it
@@ -91,8 +91,23 @@ func NewBridge(c BridgeConfig) *Bridge {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Bridge{c: c, sessions: map[string]*session{}, users: map[string]*userConn{},
-		cap: capability{clock: c.Manager.cfg.Clock}, probeTimeout: defaultProbeTimeout, draining: make(chan struct{})}
+	b := &Bridge{c: c, sessions: map[string]*session{}, users: map[string]*userConn{},
+		probeTimeout: defaultProbeTimeout, draining: make(chan struct{})}
+	b.eras = eras{clock: c.Manager.cfg.Clock, inSession: b.inSession, byUser: map[string]eraVerdict{}}
+	return b
+}
+
+// inSession reports whether user (Identity.user) has a live legacy-era MCP session. eras calls it with
+// its own lock held, so nothing that holds b.mu may call eras.
+func (b *Bridge) inSession(user string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, s := range b.sessions {
+		if s.user == user {
+			return true
+		}
+	}
+	return false
 }
 
 // Drain tells open streams that byward is shutting down: each subscriptions/listen ends with its
@@ -272,7 +287,7 @@ func (b *Bridge) start(w http.ResponseWriter, r *http.Request, id Identity) (*se
 		b.startFailed(w, r, id, err)
 		return nil, nil
 	}
-	s := &session{key: key, p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, byToken: map[string]*stream{}, timeout: b.c.RequestTimeout, answerPings: b.c.AnswerPings}
+	s := &session{key: key, user: id.user(), p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, byToken: map[string]*stream{}, timeout: b.c.RequestTimeout, answerPings: b.c.AnswerPings}
 	b.mu.Lock()
 	b.sessions[key] = s
 	b.mu.Unlock()
@@ -361,6 +376,7 @@ func (s *session) recordVersion(result json.RawMessage) {
 // session is one MCP session: its process and the HTTP streams its messages go out on.
 type session struct {
 	key         string
+	user        string // Identity.user
 	p           *Process
 	log         *slog.Logger
 	timeout     time.Duration // the request timeout: how long a request waits for its first answer

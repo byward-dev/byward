@@ -714,20 +714,20 @@ func modernRequestMatrix() map[lifecycle.Cell]lifecycle.Case {
 	bigEcho := modernBody(`1`, "echo", "", `"pad":"`+strings.Repeat("a", 512<<10)+`"`)
 	for _, end := range []lifecycle.Ending{lifecycle.ClientGone, lifecycle.Shutdown} {
 		m[at(end, lifecycle.NotStarted)] = lifecycle.Pinned(func(t *testing.T) {
-			t.Run("the upstream's era not yet known", func(t *testing.T) {
+			t.Run("the user's era not yet known", func(t *testing.T) {
 				r := newModernRig(t, nil, "-modern")
 				ctx, stop := endedAs(end).Start(context.Background())
 				stop()
 				w, done := r.modernStart(ctx, echo)
 				r.check(t, w, done, endedCell(end, false))
 			})
-			t.Run("the upstream already known to be legacy", func(t *testing.T) { // not legacyFallback's 400 (modernPost's cached verdict)
+			t.Run("the user's process already found legacy", func(t *testing.T) { // not legacyFallback's 400 (modernPost's cached verdict)
 				r := newModernRig(t, nil, "-mcp")
 				if res := r.modern(t, "alice", echo); res.StatusCode != http.StatusBadRequest {
 					t.Fatalf("the first modern request to a legacy upstream: status %d, want 400", res.StatusCode)
 				}
 				eventually(t, "the legacy process to stop", func() bool { return r.held() == held{} })
-				if !r.bridge.cap.legacy() {
+				if !r.bridge.eras.legacy(alice.user()) {
 					t.Fatal("the legacy verdict was not kept: the cell would not reach modernPost's cached verdict")
 				}
 				r.log.setAside()

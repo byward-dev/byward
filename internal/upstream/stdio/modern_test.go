@@ -240,6 +240,155 @@ func TestModernRequestsToALegacyOnlyUpstreamGetTheFallback400AfterOneProbe(t *te
 	}
 }
 
+// One user's process decides the era for that user alone (#1323): a process answers what its user
+// makes it answer, so another user's is asked for itself, whichever way the first one answered, and
+// the first user keeps their own verdict.
+func TestAUsersProcessDecidesTheEraForThatUserOnly(t *testing.T) {
+	const fallback, served = http.StatusBadRequest, http.StatusOK
+	for _, tc := range []struct {
+		name, server, other string // other is whose process answers as the other era
+		alice, app, bob     int
+	}{
+		{"a modern server, alice's processes answer as a legacy one", "-modern", alice.Subject, fallback, fallback, served},
+		{"a legacy server, alice's processes answer as a modern one", "-mcp", alice.Subject, served, served, fallback},
+		{"a modern server, the process of an app with alice's subject answers as a legacy one", "-modern", alice.Subject + " client", served, fallback, served},
+		{"a legacy server, the process of an app with alice's subject answers as a modern one", "-mcp", alice.Subject + " client", fallback, served, fallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBridge(t, func(c *Config) { c.Command = []string{fakeBin, "-otherera=" + tc.other, tc.server} })
+			for range 2 {
+				for _, r := range []struct {
+					user string
+					want int
+				}{{"alice", tc.alice}, {"app", tc.app}, {"bob", tc.bob}} {
+					res := b.modern(t, r.user, modernBody(`1`, "echo", "", ""))
+					body, _ := io.ReadAll(res.Body)
+					if res.StatusCode != r.want {
+						t.Fatalf("%s: status %d, body %s; want %d", r.user, res.StatusCode, body, r.want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// While a user has a live legacy-era session, their "not modern" verdict holds past its time, also as
+// another user's is set: a probe's process counts against the user's cap, and would evict one of
+// their idle sessions every legacyVerdictTTL. Once the last session has ended, the next request probes.
+func TestAUserWithALiveLegacySessionIsNotProbedAgain(t *testing.T) {
+	b := newBridge(t, func(c *Config) { c.Pool, c.IdleTimeout = NewPool(64, 2), 100*legacyVerdictTTL })
+	ask := func(user string) {
+		t.Helper()
+		if res := b.modern(t, user, modernBody(`1`, "tools/list", "", "")); res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s's modern request: status %d, want the fallback 400", user, res.StatusCode)
+		}
+	}
+	ask("alice")
+	eventually(t, "the probed process to be stopped", func() bool { return b.m.Len() == 0 })
+	sessions := []string{b.initialize(t, "alice"), b.initialize(t, "alice")} // at the cap
+	for range 2 {
+		b.clk.Advance(legacyVerdictTTL)
+		ask("bob") // sets his own verdict, which drops those that no longer hold
+		ask("alice")
+	}
+	for i, s := range sessions {
+		if res := b.post(t, "alice", s, `{"jsonrpc":"2.0","id":9,"method":"ping"}`); res.StatusCode != http.StatusOK {
+			t.Errorf("alice's session %d: status %d, want it still live", i+1, res.StatusCode)
+		}
+	}
+	if got := b.stops("not_modern"); got != 3 {
+		t.Errorf("%d probed processes stopped, want 3: alice's first and bob's two, as he has no session", got)
+	}
+	for _, s := range sessions {
+		b.endSession(t, s)
+	}
+	eventually(t, "alice's sessions to end", func() bool { return !b.bridge.inSession(alice.user()) })
+	ask("alice")
+	if got := b.stops("not_modern"); got != 4 {
+		t.Errorf("%d probed processes stopped once alice's sessions had ended, want 4", got)
+	}
+}
+
+// Among other users' sessions, one live session of the user's own keeps their "not modern" verdict; an
+// app-only caller with the same subject is another principal, whose verdict it does not keep. A modern
+// verdict expires in its time, session or not.
+func TestOnlyTheUsersOwnSessionKeepsOnlyTheirNotModernVerdict(t *testing.T) {
+	b := newBridge(t, func(c *Config) { c.Pool, c.IdleTimeout = NewPool(64, 64), 100*modernVerdictTTL })
+	e, app := &b.bridge.eras, alice
+	app.PrincipalType = "client"
+	for range 8 {
+		b.initialize(t, "bob")
+	}
+	b.initialize(t, "alice")
+	e.set(alice.user(), false)
+	e.set(app.user(), false)
+	b.clk.Advance(legacyVerdictTTL)
+	for range 20 { // the sessions come in random order
+		if !e.legacy(alice.user()) {
+			t.Fatal("alice's verdict expired while she has a session")
+		}
+	}
+	if e.legacy(app.user()) {
+		t.Error("alice's session kept the verdict of an app with her subject")
+	}
+	e.set(alice.user(), true)
+	b.clk.Advance(modernVerdictTTL)
+	if _, known := e.of(alice.user()); known {
+		t.Error("alice's session kept her modern verdict past its time")
+	}
+}
+
+// A user's modern verdict outlives the process that gave it, so their next process, which may be slow
+// to start, is not asked again; past modernVerdictTTL it is. The process in use is asked once in its life.
+func TestAUsersNextProcessKeepsTheirModernVerdictUntilItExpires(t *testing.T) {
+	b := newModernBridge(t, func(c *Config) { c.IdleTimeout = 100 * modernVerdictTTL })
+	probes := func() string {
+		t.Helper()
+		_, got := lastResult(t, readEvents(t, b.modern(t, "alice", modernBody(`1`, "discovers", "", ""))))
+		return string(got)
+	}
+	restart := func() {
+		t.Helper()
+		p, release := b.lease(t, userProcessKey(alice), alice)
+		release()
+		p.stop(stopIdle)
+		eventually(t, "the process to end", func() bool { return b.m.Len() == 0 })
+	}
+	if got := probes(); got != "1" {
+		t.Fatalf("the first process answered %s probes, want 1", got)
+	}
+	b.clk.Advance(modernVerdictTTL)
+	if got := probes(); got != "1" {
+		t.Errorf("the same process past the verdict's time answered %s probes, want still 1", got)
+	}
+	restart()
+	if got := probes(); got != "1" { // the verdict had expired
+		t.Errorf("a new process with no fresh verdict answered %s probes, want 1", got)
+	}
+	restart()
+	if got := probes(); got != "0" {
+		t.Errorf("a new process within the verdict's time answered %s probes, want none", got)
+	}
+}
+
+// The verdicts of users who have stopped coming are dropped as another user's is set.
+func TestExpiredEraVerdictsAreDropped(t *testing.T) {
+	b := newModernBridge(t, nil)
+	e := &b.bridge.eras
+	e.set("legacy", false)
+	e.set("modern", true)
+	b.clk.Advance(legacyVerdictTTL)
+	e.set("another", true)
+	if _, kept := e.byUser["modern"]; !kept || len(e.byUser) != 2 {
+		t.Errorf("kept %v, want modern and another", e.byUser)
+	}
+	b.clk.Advance(modernVerdictTTL)
+	e.set("last", false)
+	if len(e.byUser) != 1 {
+		t.Errorf("kept %v, want last alone", e.byUser)
+	}
+}
+
 func TestLegacyVerdictExpiresAndTheUpstreamIsProbedAgain(t *testing.T) {
 	b := newBridge(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp"} })
 	b.modern(t, "alice", modernBody(`1`, "tools/list", "", ""))
@@ -250,15 +399,15 @@ func TestLegacyVerdictExpiresAndTheUpstreamIsProbedAgain(t *testing.T) {
 }
 
 // Only a server/discover probe that the process answers, or does not answer in time, decides the
-// upstream's era: answered as a modern server, modern for every user; answered otherwise (the
+// era of its user's processes: answered as a modern server, modern; answered otherwise (the
 // official SDKs answer an unknown request with a JSON-RPC error) or not in time, not modern, that
-// process is stopped (not_modern) and every user gets the fallback 400 until the verdict expires. A
-// probe that cannot be written to the process, or whose process exits before answering, says
-// nothing about the server (#568): the request is answered 502 and logged as a failure, no verdict
-// of either kind is cached and the probe stops nothing, so the next user's process is probed
-// afresh. Before #568 a failed probe of any kind cached the upstream as legacy.
+// process is stopped (not_modern) and its user gets the fallback 400 until the verdict expires. The
+// next user's process is probed on its own (#1323). A probe that cannot be written to the process, or
+// whose process exits before answering, says nothing about the server (#568): the request is answered 502 and logged as a failure, no verdict
+// of either kind is cached and the probe stops nothing, so the user's next request is answered the
+// same way. Before #568 a failed probe of any kind cached the upstream as legacy.
 // Lifecycle cells modern request, completes, upstream gone and timeout / awaiting headers (TestTheStdioBridgeLifecycleMatrix); kept for what it pins beyond them.
-func TestOnlyAProbeTheProcessAnswersOrLetsTimeOutDecidesTheUpstreamsEra(t *testing.T) {
+func TestOnlyAProbeTheProcessAnswersOrLetsTimeOutDecidesItsUsersEra(t *testing.T) {
 	const requests = 2 // alice's: on a live process the second shares the first's probe (the write fails); else a verdict or a new process answers it
 	for _, c := range []struct {
 		name         string
@@ -267,26 +416,26 @@ func TestOnlyAProbeTheProcessAnswersOrLetsTimeOutDecidesTheUpstreamsEra(t *testi
 		probeTimeout time.Duration                    // longer than guard where the probe is answered, so an unanswered one fails the row
 		bound        time.Duration                    // how long each request may take, if not guard: 100 times a probeTimeout it waits out
 		alice        int                              // the status of each of alice's requests
-		stopReasons  []string                         // logged, once bob has been answered too: a kept verdict answers him without a probe
+		stopReasons  []string                         // logged, once bob has been answered too: his process is probed as alice's was
 		bob          int                              // the next user's status
-		bobProbes    string                           // then, where bob's process is modern, the probes it answered: 0 if a modern verdict was kept
+		bobProbes    string                           // then, where bob's process is modern, the probes it answered
 		cause        string                           // what the first 502's WARN error says where only the probe says it: not a relayed request's error
 	}{
 		{name: "answered as a modern server", command: []string{fakeBin, "-modern"}, probeTimeout: time.Minute,
-			alice: http.StatusOK, bob: http.StatusOK, bobProbes: "0"},
+			alice: http.StatusOK, bob: http.StatusOK, bobProbes: "1"},
 		{name: "it cannot be written", command: []string{fakeBin, "-modern"}, prepare: closeStdin,
 			alice: http.StatusBadGateway, bob: http.StatusOK, bobProbes: "1"}, // a failed write reads as any Send's // on this base, nothing stops a process whose write wrote nothing
 		{name: "its process exits before answering", command: []string{fakeBin, "-exitondiscover", "-modern"},
 			alice: http.StatusBadGateway, bob: http.StatusBadGateway, cause: "exited before answering server/discover"}, // each exits: none is stopped
 		{name: "answered Method not found, as the TypeScript and Go SDKs do", command: []string{fakeBin, "-mcp"}, probeTimeout: time.Minute,
-			alice: http.StatusBadRequest, stopReasons: []string{"not_modern"}, bob: http.StatusBadRequest},
+			alice: http.StatusBadRequest, stopReasons: []string{"not_modern", "not_modern"}, bob: http.StatusBadRequest},
 		// The same code path as Method not found: it pins that any error answer is a verdict.
 		{name: "answered Invalid request parameters, as the Python SDK does", command: []string{fakeBin, "-mcp", "-invaliddiscover"}, probeTimeout: time.Minute,
-			alice: http.StatusBadRequest, stopReasons: []string{"not_modern"}, bob: http.StatusBadRequest},
+			alice: http.StatusBadRequest, stopReasons: []string{"not_modern", "not_modern"}, bob: http.StatusBadRequest},
 		// The timeout also covers sending the probe: one that runs out first is no verdict, a 502, so
 		// it is 500 ms, which a stalled machine does not spend before the send (#672).
 		{name: "not answered in time", command: []string{fakeBin, "-mcp", "-silentdiscover"}, probeTimeout: 500 * time.Millisecond, bound: 50 * time.Second,
-			alice: http.StatusBadRequest, stopReasons: []string{"not_modern"}, bob: http.StatusBadRequest},
+			alice: http.StatusBadRequest, stopReasons: []string{"not_modern", "not_modern"}, bob: http.StatusBadRequest},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := newBridge(t, func(cfg *Config) { cfg.Command = c.command })
@@ -334,7 +483,7 @@ func TestOnlyAProbeTheProcessAnswersOrLetsTimeOutDecidesTheUpstreamsEra(t *testi
 			if got := status("bob"); got != c.bob {
 				t.Fatalf("bob, next: status %d, want %d", got, c.bob)
 			}
-			if c.bobProbes != "" { // a kept modern verdict serves bob without probing his process
+			if c.bobProbes != "" { // his own process is asked once, and that is kept
 				if _, got := lastResult(t, readEvents(t, b.modern(t, "bob", modernBody(`2`, "discovers", "", "")))); string(got) != c.bobProbes {
 					t.Fatalf("bob's process answered %s probes, want %s", got, c.bobProbes)
 				}
@@ -362,8 +511,8 @@ func closeStdin(t *testing.T, b *bridgeHarness) {
 }
 
 // A request that has ended, whose probe cannot be written, is answered by how it ended and logged as
-// no failure: the process's own failure is not why the request ended (#568). No verdict is cached,
-// so the next user's process is probed and served.
+// no failure: the process's own failure is not why the request ended (#568). No verdict is kept for its
+// user, so their next process is probed.
 func TestAnEndedRequestWhoseProbeCannotBeWrittenIsAnsweredByHowItEnded(t *testing.T) {
 	for _, e := range lifecycle.ContextEndings {
 		t.Run(e.Ending.String(), func(t *testing.T) {
@@ -374,11 +523,8 @@ func TestAnEndedRequestWhoseProbeCannotBeWrittenIsAnsweredByHowItEnded(t *testin
 			body := modernBody(`1`, "echo", "", "")
 			e.Answered(t, b.serve(ctx, http.MethodPost, "alice", "", body, modernHeaders(body)...))
 			b.noFailureLogged(t)
-			res := b.modern(t, "bob", body)
-			_, _ = io.Copy(io.Discard, res.Body)
-			_ = res.Body.Close()
-			if res.StatusCode != http.StatusOK {
-				t.Fatalf("bob, next: status %d, want 200", res.StatusCode)
+			if modern, known := b.bridge.eras.of(alice.user()); known {
+				t.Fatalf("a verdict was kept for alice, modern %v; want none", modern)
 			}
 		})
 	}
@@ -387,9 +533,9 @@ func TestAnEndedRequestWhoseProbeCannotBeWrittenIsAnsweredByHowItEnded(t *testin
 // A request that ends while its process's server/discover probe is out, by its MCP client going
 // away or by the proxy shutting down, decides nothing about the server by ending: the probe still
 // waits for its answer, bounded only by its own timeout, and that answer decides (#578). Had the
-// request's end ended the probe, it would have read as a probe not answered in time, cached the
-// upstream as legacy for every user and stopped the process as not_modern. The fake holds its
-// answer until the test has ended the request.
+// request's end ended the probe, it would have read as a probe not answered in time, kept the user
+// as legacy and stopped the process as not_modern. The fake holds its answer until the test has ended
+// the request.
 // Lifecycle cells modern request, client gone and shutdown / awaiting headers (TestTheStdioBridgeLifecycleMatrix); kept for what it pins beyond them.
 func TestARequestThatEndsDuringTheProbeDecidesNothing(t *testing.T) {
 	for _, e := range lifecycle.ContextEndings {
@@ -417,10 +563,13 @@ func TestARequestThatEndsDuringTheProbeDecidesNothing(t *testing.T) {
 			if n := b.stops("not_modern"); n != 0 {
 				t.Fatalf("%d not_modern stops, want none", n)
 			}
-			bobCtx, cancel := context.WithTimeout(context.Background(), guard) // a probe of bob's process would hold
+			nextCtx, cancel := context.WithTimeout(context.Background(), guard) // another probe would hold
 			defer cancel()
-			if res := b.modernCtx(t, bobCtx, "bob", body); res.StatusCode != http.StatusOK {
-				t.Fatalf("bob, next: status %d, want 200 from the modern verdict alice's probe found", res.StatusCode)
+			if res := b.modernCtx(t, nextCtx, "alice", body); res.StatusCode != http.StatusOK {
+				t.Fatalf("alice's next request: status %d, want 200 from the modern verdict her process's probe found", res.StatusCode)
+			}
+			if modern, known := b.bridge.eras.of(alice.user()); !modern || !known { // her process kept its own; this is for her next one
+				t.Fatalf("alice's kept verdict: modern %v, known %v; want modern", modern, known)
 			}
 		})
 	}

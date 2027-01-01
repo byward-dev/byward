@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/landlockhost"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 // stdioSession is one MCP session of a stdio resource of severalOptions.stdio: its resource URL,
@@ -388,6 +391,58 @@ func TestStoppingTheProxyEndsEveryStdioResourcesProcesses(t *testing.T) {
 					t.Fatalf("gauge %q after the %s, want 0: a resource's processes were left", got, stop)
 				}
 				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// One user's stdio process decides the era for that user alone (#1323), through the whole
+// server: the first user's process answers server/discover as a 2026-07-28 server, which this
+// 2025-11-25 one is not, and the second user is still served as 2025-11-25, at a direct resource (the
+// 400 a dual-era client falls back on) and at a gateway resource (which opens the session itself: the
+// server refuses its tools before initialize).
+func TestAUsersStdioProcessDecidesNoEraForAnotherUser(t *testing.T) {
+	bin, err := fakeStdio()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oid := fakeidp.NewGUID() // the first user's, in the subject their processes get
+	command := []string{bin, "-tools", "-otherera=" + oid, "-mcp"}
+	for _, gateway := range []bool{false, true} {
+		t.Run(fmt.Sprintf("gateway %v", gateway), func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{stdio: true, gateway: gateway, keys: map[string]map[string]any{"a": {"upstream-command": command}}})
+			res := resourceA
+			if gateway {
+				res = gatewayResource
+			}
+			first := e.fake.User()
+			first.OID = oid
+			e.fake.Set(fakeidp.WithUser(first))
+			firstAccess, _ := e.tokenFor(res)
+			second := e.anotherUsersToken(res)
+			list := func(access string) *httptest.ResponseRecorder {
+				return e.modernAt(res, access, "tools/list", map[string]any{}, map[string]any{})
+			}
+			if w := list(firstAccess); w.Code != http.StatusOK {
+				t.Fatalf("the first user's list: %d %s, want 200 from the process that claims 2026-07-28", w.Code, w.Body)
+			}
+			for _, rec := range logsink.Records[struct{ Msg, Upstream, Reason string }](t, e.logs.String()) { // a gateway lists its tools either way
+				if rec.Upstream == "a" && rec.Reason == "not_modern" {
+					t.Fatal("the first user's process was not taken for a 2026-07-28 one: nothing for the second user to inherit")
+				}
+			}
+			w := list(second)
+			if !gateway {
+				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "start a session with initialize") {
+					t.Errorf("the second user's request: %d %s, want the 400 a client falls back to initialize on", w.Code, w.Body)
+				}
+				return
+			}
+			if got := readAnswer(t, w).toolNames(); !slices.Contains(got, "a_env") {
+				t.Errorf("the second user's list %v, want a's tools", got)
+			}
+			if got := e.gatewayEnviron(second, "a")["SECRET_A"]; got != stdioSecret("a") {
+				t.Errorf("the second user's call of a_env gave SECRET_A %q", got)
 			}
 		})
 	}

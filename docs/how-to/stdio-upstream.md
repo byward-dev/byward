@@ -7,9 +7,13 @@ sign-in as an HTTP upstream. An upstream process only ever acts for one signed-i
 - **MCP 2025-11-25** (VS Code, Cursor, MCP Inspector, and dual-era clients that fall back to it):
   each MCP session gets its own upstream process.
 - **MCP 2026-07-28**, if your server speaks it: all of a user's requests, from all their MCP
-  clients, share one upstream process for that user. byward asks the server `server/discover` on
-  its first 2026-07-28 request. A server that does not answer it is treated as 2025-11-25 only,
-  and clients fall back to that.
+  clients, share one upstream process for that user. byward asks each user's process
+  `server/discover` on that user's first 2026-07-28 request (from v0.11; before, one user's
+  process answered for every user). A server that does not answer it as a
+  2026-07-28 server is treated as 2025-11-25 only, and clients fall back to that. Prefer a server that
+  answers a request it doesn't know with an error, as the official SDKs do: one that stays silent makes
+  each user wait 10 seconds, and leaves its tools out of a gateway's list that time. byward asks again after 10
+  minutes, once the user has no 2025-11-25 session with that server.
 
 Linux and macOS only, and one replica: the processes live on the replica that started them, so the
 proxy refuses a stdio upstream together with the PostgreSQL store for several replicas
@@ -164,8 +168,8 @@ so per-user processes pile up until the idle timeout or the per-user limit recla
 | `initialize` whose process cannot start, cannot be reached, or ends before sending anything | `502` with no `Mcp-Session-Id`, never `404`, which a dual-era client would take for a legacy HTTP+SSE server; the client can retry. If the upstream had already sent something on the stream, the stream ends with a JSON-RPC error (`-32603`) |
 | Any other request without a session | `400` with a JSON-RPC error; dual-era clients fall back to `initialize` |
 | A 2026-07-28 request, and the server answers `server/discover` with a `DiscoverResult` (a non-empty `supportedVersions`) | Served by the user's upstream process; the client's request ids and progress tokens are mapped to the proxy's own on the way in and back on the way out, so the user's clients never see each other's answers |
-| A 2026-07-28 request, and the server answers `server/discover` with anything else, such as an error (as the official Python, TypeScript and Go SDKs answer a request they do not know before `initialize`), or does not answer it in time | The same `400`; byward asks again after 10 minutes |
-| A 2026-07-28 request whose `server/discover` cannot be written to the upstream process, or whose process exits before answering it | `502`, as is every request on that process until it ends; nothing is decided about the server, so its next process is asked again. A server that exits on a request it does not know never gets the `400` fallback |
+| A 2026-07-28 request, and the server answers `server/discover` with anything else, such as an error (as the official Python, TypeScript and Go SDKs answer a request they do not know before `initialize`), or does not answer it in time | The same `400`; byward asks a process of the same user again after 10 minutes, once that user has no 2025-11-25 session with that server. Each user's own process is asked, and its answer counts for that user only. That a server answered with a `DiscoverResult` is kept for the user's later processes for 24 hours |
+| A 2026-07-28 request whose `server/discover` cannot be written to the upstream process, or whose process exits before answering it | `502`, as is every request on that process until it ends; nothing is decided about the server, so the user's next process is asked again. A server that exits on a request it does not know never gets the `400` fallback |
 | A message (either era: a request, a notification or a response) with a top-level key repeated, or the method or id in another case (`METHOD`, `ID`); a 2026-07-28 request with a key in `params` or in `params._meta` that is repeated, or a key at the top level, in `params` or in `params._meta` that differs only in case from a key byward reads (`Params`), or an id or progress token that is not a string or an integer | `400`: the proxy does not guess which value is meant |
 | A 2026-07-28 request whose client closes its stream | The upstream gets `notifications/cancelled` for it |
 | A request the upstream sends nothing for within `BYWARD_STDIO_REQUEST_TIMEOUT` (default `5m`, `1s` to `1h`) | The stream's last event is the answer the HTTP relay gives for its header timeout: a `tools/call` gets a tool result with `isError`, another request a JSON-RPC error (`-32603`) with `data.upstreamTimeout`. A 2026-07-28 request's upstream gets `notifications/cancelled` for it; a 2025-11-25 upstream's late answer is dropped. The process keeps serving its other requests. An `initialize` gets the same answer as plain JSON, with no `Mcp-Session-Id`, and its process is stopped, as for any `initialize` that fails. Only the wait for the first message is timed: an answer that has started is not limited, a 2025-11-25 server's `ping` counts as the first message of the oldest call in flight that has no open question, and a `subscriptions/listen` and the GET stream are never timed |

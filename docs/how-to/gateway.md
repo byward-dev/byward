@@ -45,7 +45,8 @@ with it.
     client as the upstream gave it, and the client's retry, at any replica, reaches the upstream with
     the upstream's `requestState` untouched.
 - **2026-07-28 and 2025-11-25 HTTP upstreams,** to clients of either version. byward asks each
-  upstream `server/discover` before its first request and keeps the answer for 10 minutes; an
+  upstream `server/discover` before its first request and keeps the answer for 10 minutes, for every
+  caller (a [stdio upstream's](stdio-upstream.md) is kept for each caller, as a process serves one user). An
   upstream that gives no verdict (no answer, an unreadable one, or an HTTP status other than `200`,
   `400`, `404` or `405`, such as a `5xx`, `401`, `403` or `429`) is unavailable for that request,
   and the next one asks again. byward asks without the client's query, so an upstream that answers

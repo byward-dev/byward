@@ -45,6 +45,9 @@
 // notification and answers only on SIGUSR1. Flag -silentdiscover makes serveMCP never answer server/discover,
 // and -invaliddiscover answer it with -32602;
 // flag -exitondiscover, given before -modern, makes serveModern exit with status 3 on reading it,
+// -otherera=<text>, before -modern too, makes the processes of a principal whose "<subject> <principal type>" contains text claim
+// the other era than the server's own, and serveMCP refuse everyone else's tools requests before
+// initialize (otherEra);
 // and -holddiscover, also before -modern, answer it only on SIGUSR1 (writing "holding discover" to
 // stderr once it has read it); with -mcp -invaliddiscover, -holddiscover holds its -32602 the same way.
 //
@@ -105,6 +108,10 @@ func main() {
 		}
 		if v, ok := strings.CutPrefix(a, "-version="); ok {
 			version = v
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "-otherera="); ok { // before -modern, as -exitondiscover
+			otherEraSet, otherEra = true, strings.Contains(os.Getenv("BYWARD_SUBJECT")+" "+os.Getenv("BYWARD_PRINCIPAL_TYPE"), v)
 			continue
 		}
 		if v, ok := strings.CutPrefix(a, "-init="); ok {
@@ -443,6 +450,17 @@ var silentDiscover bool
 // -32602 "Invalid request parameters", as the Python SDK answers any request before initialize.
 var invalidDiscover bool
 
+// otherEra (flag -otherera=<text>, given before -modern) is whether this process serves a principal whose
+// "<subject> <principal type>" contains text: it then answers server/discover as the other era than its server's own,
+// serveMCP with a DiscoverResult and serveModern with method not found, as a process its user has
+// taken over could (#1323). With the flag (otherEraSet), serveMCP refuses every other user's tools
+// requests before initialize, as the Python SDK does.
+var otherEra, otherEraSet bool
+
+// discoverResult is a 2026-07-28 server's answer to server/discover.
+var discoverResult = map[string]any{"resultType": "complete", "supportedVersions": []string{"2026-07-28"},
+	"capabilities": map[string]any{}, "ttlMs": 0, "cacheScope": "public"}
+
 // holdDiscover (flag -holddiscover, given before -modern) makes serveModern write "holding
 // discover" to stderr once it has read server/discover, then answer it only on SIGUSR1; with -mcp
 // -invaliddiscover, serveMCP holds its -32602 the same way.
@@ -509,6 +527,7 @@ func serveMCP() {
 	more := map[string]func(json.RawMessage){} // what the first answer to a client request leads to, instead of its result
 	var onRelease []json.RawMessage            // pingask's, which ask at the next release
 	last := json.RawMessage("null")
+	initialized := false
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
@@ -541,6 +560,15 @@ func serveMCP() {
 			continue
 		}
 		if m.Method == "server/discover" && silentDiscover {
+			continue
+		}
+		if m.Method == "server/discover" && otherEra {
+			result(m.ID, discoverResult)
+			continue
+		}
+		initialized = initialized || m.Method == "initialize"
+		if otherEraSet && !otherEra && !initialized && strings.HasPrefix(m.Method, "tools/") {
+			write(message{ID: m.ID, Error: json.RawMessage(`{"code":-32602,"message":"Invalid request parameters"}`)})
 			continue
 		}
 		if m.Method == "server/discover" && invalidDiscover { // as the Python SDK answers a request before initialize
@@ -863,9 +891,12 @@ func serveModern() {
 					fmt.Fprintln(os.Stderr, "holding discover")
 					<-holdDiscover
 				}
+				if otherEra {
+					write(message{ID: id, Error: methodNotFound})
+					return
+				}
 				discovers.Add(1)
-				result(id, map[string]any{"resultType": "complete", "supportedVersions": []string{"2026-07-28"},
-					"capabilities": map[string]any{}, "ttlMs": 0, "cacheScope": "public"})
+				result(id, discoverResult)
 			case "echo":
 				write(message{ID: id, Result: m.Params})
 			case "tools/call":
