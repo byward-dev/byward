@@ -18,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/token"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // rewritten is a request edit: the first old in its body is new.
@@ -659,21 +660,40 @@ func unavailableIn(t *testing.T, pk parkKind, out map[string]any, ev *events) {
 	}
 }
 
-// A parked call whose answer the upstream does not acknowledge ends: its client gets unavailable in
-// its kind's shape, and the call is cancelled at the upstream.
+// A parked call whose answer the upstream does not acknowledge ends, where it is held or answered at another
+// replica: its client gets unavailable in its kind's shape, and the call is cancelled at the upstream. An
+// answer byward gives in the place of an upstream that stays silent acknowledges nothing either (#1321).
 func TestAParkedCallWhoseAnswerTheUpstreamRefusesEnds(t *testing.T) {
-	for _, pk := range parkKinds {
-		t.Run(pk.k.Noun, func(t *testing.T) {
-			clock := fakeclock.New(time.Now())
-			l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-			g, ev := legacyUpGatewayEvents(t, clock, l, withParks(t, clock))
-			state := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
-			l.Lock()
-			l.FailAck = http.StatusInternalServerError
-			l.Unlock()
-			unavailableIn(t, pk, served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), ev)
-			endedAtUpstream(t, l)
-		})
+	for _, c := range []struct {
+		name   string
+		silent bool
+	}{{"it answers HTTP 500", false}, {"it is silent", true}} {
+		for _, pk := range parkKinds {
+			for _, relayed := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/another replica %t", c.name, pk.k.Noun, relayed), func(t *testing.T) {
+					clock := fakeclock.New(time.Now())
+					l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+					if !c.silent {
+						l.FailAck = http.StatusInternalServerError
+					}
+					up := bywardAnswers(l, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+						answers := c.silent && bytes.Contains(body, []byte(`"result"`))
+						if answers { // as the relay does once its time is up
+							answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
+							w.WriteHeader(http.StatusAccepted)
+						}
+						return answers
+					})
+					owner, other, ev := replicasEvents(t, clock, up, memory.New())
+					if !relayed {
+						owner = other // ev is other's
+					}
+					state := inputRequired(t, served(owner, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
+					unavailableIn(t, pk, served(other, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), ev)
+					endedAtUpstream(t, l)
+				})
+			}
+		}
 	}
 }
 

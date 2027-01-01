@@ -96,7 +96,11 @@ var lifecycleMatrix = []struct {
 			"TestAParkedCallOutlivesTheTokensOfItsRequests",
 			"TestAParkedCallOutlivesTheTokensOfItsRequests",
 		},
-		"upstream silent to its answer": {"later: #1358", "later: #1358", "later: #1358"},
+		"upstream silent to its answer": {
+			"TestAParkedCallWhoseAnswerTheUpstreamRefusesEnds",
+			"shared: 2025-11-25, where it is held",
+			"TestAParkedCallWhoseAnswerTheUpstreamRefusesEnds",
+		},
 		"upstream silent after it": {
 			"n/a: its answer has started, which no bound of byward's cuts (docs/how-to/postgres.md)",
 			"n/a: its answer has started, which no bound of byward's cuts (TestAnAnswerThatStartsInTimeIsNotCutByTheRequestTimeout)",
@@ -135,8 +139,8 @@ var lifecycleMatrix = []struct {
 		"upstream refuses it":               {"TestAnUpstreamWithoutAGetStreamIsAskedOnce", "TestAnUpstreamThatRefusedAListenIsAskedAgainAfterEraFor"},
 		"byward answers":                    {"TestAListenerWhoseGetBywardRefusedOnceHearsALaterChange", "TestATokenBywardRefusesIsNotTriedAtEachBackoffStep"},
 		"token expired":                     {"TestAListenerEndsWhenItsCallersTokenIsRefusedNotAtItsExpiry", "TestNoUpstreamListenIsOpenPastItsCallersTokenExpiry"},
-		"token revoked":                     {"later: #1358", "TestNoUpstreamListenIsOpenForARevokedCaller"},
-		"deny list unreadable for a moment": {"later: #1358", "TestAnUpstreamListenComesBackAfterADenyListBlip"},
+		"token revoked":                     {"TestAnOpenGETEndsOnceItsCallerIsRevoked, TestAListenerOpensNoGetForARevokedCaller", "TestNoUpstreamListenIsOpenForARevokedCaller"},
+		"deny list unreadable for a moment": {"TestAGETEndedByADenyListUnreadableForAMomentIsOpenedAgain", "TestAnUpstreamListenComesBackAfterADenyListBlip"},
 		"shutdown":                          {"TestCloseEndsTheListeners", "TestCloseEndsTheUpstreamListens"},
 	}},
 	{"a session at a 2025-11-25 upstream", []string{"HTTP"}, map[string][]string{ // a stdio upstream's runs the same code
@@ -145,7 +149,7 @@ var lifecycleMatrix = []struct {
 		"upstream ends it":                   {"TestA404ReopensTheSessionOnceNeverInALoop"},
 		"byward answers":                     {"TestAnInitializeBywardAnsweredItselfIsNoRefusal"},
 		"idle":                               {"TestIdleAndEvictedSessionsGetADelete"},
-		"idle, its token expired or revoked": {"later: #1358"},
+		"idle, its token expired or revoked": {"TestASessionWhoseCallersTokenEndedIsStillEndedOnceIdle"},
 		"shutdown":                           {"TestCloseEndsEverySessionWithItsCallersIdentity, TestNoSessionOpensOnceCloseBegan"},
 	}},
 	{"a list", []string{"the client's", "a retry in the background"}, map[string][]string{ // the same code for every upstream
