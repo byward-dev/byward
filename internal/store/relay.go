@@ -9,12 +9,16 @@ import (
 // The bounds of what the relay holds (ADR-0036 §3 as amended). An answer is a client's request
 // body, which the proxy reads up to 8 MiB (server.MaxMCPBody); an outcome is an upstream's answer to
 // a call, which the gateway reads up to 16 MiB. A sealed row adds the box's overhead, under the
-// slack each bound leaves. An ID names a park or a replica: the gateway's are 22 and 26 characters.
+// slack each bound leaves. An ID names a park, a replica or a
+// waiting request: the gateway's are 22 characters.
 const (
 	MaxRelayAnswer  = 8<<20 + 4096
 	MaxRelayOutcome = 16<<20 + 4096
 	MaxRelayID      = 128
 )
+
+// MaxGivenUp is the most rounds one GivenUp asks about.
+const MaxGivenUp = 100
 
 // RelayRound names one round of a parked call: the park's ID and the round's number, from 1.
 type RelayRound struct {
@@ -26,8 +30,9 @@ type RelayRound struct {
 // hold the call (ADR-0036 §3 as amended, the store relay).
 type RelayAnswer struct {
 	RelayRound
-	// Owner is the replica holding the call, which takes the answer; Waiter the replica the client's
-	// answer reached, which takes the outcome.
+	// Owner is the replica holding the call, which takes the answer; Waiter the request that gave it,
+	// at the replica the client's answer reached, which takes the outcome. Each put has a Waiter of its
+	// own, so a request sent again never ends, or takes the outcome of, the one before it.
 	Owner, Waiter string
 	// Sealed is the answer, sealed by the gateway: the store never reads it.
 	Sealed []byte
@@ -37,7 +42,7 @@ type RelayAnswer struct {
 	Expires time.Time
 }
 
-// CheckNew is PutAnswer's ErrInvalid rule: the round, both replicas, an answer within its bound and
+// CheckNew is PutAnswer's ErrInvalid rule: the round, its owner and waiter, an answer within its bound and
 // an expiry after now.
 func (a RelayAnswer) CheckNew(now time.Time) error {
 	if err := a.Check(); err != nil {
@@ -64,6 +69,19 @@ func relayID(id string) bool {
 	return id != "" && len(id) <= MaxRelayID && !strings.ContainsRune(id, 0)
 }
 
+// CheckGivenUp is GivenUp's ErrInvalid rule: at most MaxGivenUp rounds, each named as Check wants.
+func CheckGivenUp(rounds []RelayRound) error {
+	if len(rounds) > MaxGivenUp {
+		return ErrInvalid
+	}
+	for _, r := range rounds {
+		if err := r.Check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CheckOutcome is PutOutcome's ErrInvalid rule: the round, and an outcome within its bound.
 func CheckOutcome(r RelayRound, sealed []byte) error {
 	if err := r.Check(); err != nil {
@@ -83,8 +101,9 @@ func CheckOutcome(r RelayRound, sealed []byte) error {
 //
 // Each round is spent once, across the replicas: by the owner's own resume (SpendRound) or by an
 // answer given elsewhere (PutAnswer). An answer is then taken once, by its owner, or taken back by
-// its waiter when no owner took it; a taken answer gets one outcome, taken once by its waiter. Every
-// row is spent, answered or outcome until its expiry, after which none is returned and
+// its waiter when no owner took it; a taken answer gets one outcome, taken once by its waiter, unless
+// the waiter gave the round up first (GiveUp). Its owner finds that with GivenUp, or with TakeAnswers when
+// it had not taken the answer. Every row stays until its expiry, after which none is returned and
 // Collect deletes it. Polling is how a replica finds what is addressed to it; Wakeups only tells it
 // sooner. A call under an ended context returns the context's error and changes nothing, as Store's.
 type Relay interface {
@@ -96,22 +115,36 @@ type Relay interface {
 	// is spent and not expired at now; ErrInvalid as RelayAnswer.CheckNew.
 	PutAnswer(ctx context.Context, a RelayAnswer, now time.Time) error
 	// TakeAnswers returns up to limit answers held for owner and not expired at now, oldest first,
-	// each to one call only: the answer is no longer held once returned. limit must be above 0.
+	// each to one call only: the answer is no longer held once returned. One given up before it was
+	// taken (GiveUp) has no Sealed: its owner only learns that. limit must be above 0.
 	TakeAnswers(ctx context.Context, owner string, now time.Time, limit int) ([]RelayAnswer, error)
-	// TakeBack withdraws r's answer when its owner has not taken it, and reports whether it did;
-	// the round stays spent. false for an answer taken, taken back, expired at now, or never given.
-	TakeBack(ctx context.Context, r RelayRound, now time.Time) (bool, error)
+	// TakeBack withdraws waiter's answer to r when its owner has not taken it, and reports whether it did;
+	// the round stays spent. false for an answer taken, taken back, expired at now, never given, or
+	// another waiter's. It is not for a round its waiter gave up: the owner would not learn of that.
+	TakeBack(ctx context.Context, r RelayRound, waiter string, now time.Time) (bool, error)
+	// GiveUp withdraws waiter's answer to r whether or not its owner has taken it, and wakes the owner: nobody
+	// waits for its outcome any more. gaveUp is whether it did, and taken whether the owner had taken
+	// the answer, so may have used it. The owner finds a taken one with GivenUp, and one it had not
+	// taken with TakeAnswers, with no Sealed. gaveUp is false for an answer that has its outcome (which
+	// stays, for TakeOutcome), one withdrawn already, expired at now, never given, or another waiter's;
+	// a second give-up of an answer its owner has yet to take is true again. A give-up and a PutOutcome
+	// of one round have one winner.
+	GiveUp(ctx context.Context, r RelayRound, waiter string, now time.Time) (gaveUp, taken bool, err error)
+	// GivenUp returns those of rounds that are owner's, withdrawn (given up, or taken back) and not expired
+	// at now, in any order. One given up that its owner has yet to take is not among them.
+	// ErrInvalid as CheckGivenUp.
+	GivenUp(ctx context.Context, owner string, rounds []RelayRound, now time.Time) ([]RelayRound, error)
 	// PutOutcome holds the outcome of r's answer for its waiter, which it wakes. ErrNotFound unless
-	// r's answer was taken, has no outcome yet and is not expired at now; ErrInvalid as
-	// CheckOutcome.
+	// r's answer was taken, has no outcome yet, was not given up and is not expired at now; ErrInvalid
+	// as CheckOutcome.
 	PutOutcome(ctx context.Context, r RelayRound, sealed []byte, now time.Time) error
-	// TakeOutcome returns r's outcome once, and false while it has none, or once it is taken or
-	// expired at now.
-	TakeOutcome(ctx context.Context, r RelayRound, now time.Time) (sealed []byte, ok bool, err error)
-	// Wakeups is a channel that receives when an answer is put for replica as owner, or an outcome
-	// for it as waiter, and once more whenever the store may have missed telling it (the PostgreSQL
+	// TakeOutcome returns the outcome of waiter's answer to r once, and false while it has none, or once
+	// it is taken or expired at now.
+	TakeOutcome(ctx context.Context, r RelayRound, waiter string, now time.Time) (sealed []byte, ok bool, err error)
+	// Wakeups is a channel that receives when an answer is put for id as owner or given up, or an
+	// outcome for it as waiter, and once more whenever the store may have missed telling it (the PostgreSQL
 	// store, after its listening connection is lost). Signals coalesce: one is pending at most, so a
 	// burst never queues. It is closed when ctx ends, and given closed by a store that was closed.
 	// Each call has its own channel.
-	Wakeups(ctx context.Context, replica string) <-chan struct{}
+	Wakeups(ctx context.Context, id string) <-chan struct{}
 }

@@ -84,12 +84,12 @@ var lifecycleMatrix = []struct {
 		"client gone": {
 			"TestAResumedCallItsClientGivesUpOnIsCancelled, TestACallAtALegacyUpstreamEndsWithItsRequest",
 			"TestACallAtALegacyUpstreamEndsWithItsRequest",
-			"gap: #1370, the replica holding the call is not told, and it runs on",
+			"TestACallWhoseRelayingReplicaLosesItsRequestIsCancelledWhereItIsHeld, TestAnAnswerGivenUpBeforeItIsTakenReachesNoUpstream",
 		},
 		"shutdown": {
 			"TestACallAtALegacyUpstreamEndsWithItsRequest",
 			"TestACallAtALegacyUpstreamEndsWithItsRequest",
-			"gap: #1370, the replica holding the call is not told, and it runs on",
+			"TestACallWhoseRelayingReplicaLosesItsRequestIsCancelledWhereItIsHeld",
 		},
 		"token expired or revoked": {
 			"TestAParkedCallOutlivesTheTokensOfItsRequests",
@@ -110,7 +110,7 @@ var lifecycleMatrix = []struct {
 		"the replica holding it gone": {
 			"n/a: its client's request ends with it",
 			"n/a: its client's request ends with it",
-			"TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack, TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound, TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown",
+			"TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack, TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound, TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown, TestARelayedCallIsCancelledBeforeItsSessionEndsAtShutdown",
 		},
 	}},
 	// A stdio upstream's session is never sealed (TestAStdioUpstreamsSessionIsNeverSealed), so none of its calls waits like this.

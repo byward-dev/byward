@@ -3,10 +3,13 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -64,5 +67,23 @@ func TestCheckDeliveryWarnsOnceWhenTheNotificationIsNotHeard(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Each request that waits asks for wakeups under an ID of its own: once it ends, nothing of it is
+// kept (memory's test, a second copy: the listener's map is its own).
+func TestNothingIsKeptOfAWaitForWakeupsThatEnded(t *testing.T) {
+	s := newListener(func(context.Context) (*pgx.Conn, error) { return nil, errors.New("down") }, nil, nil)
+	defer func() { s.stop(); s.done.Wait() }()
+	for i := range 100 {
+		ctx, end := context.WithCancel(context.Background())
+		ch := s.wakeups(ctx, fmt.Sprint(i))
+		end()
+		<-ch
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n := len(s.wakers); n != 0 {
+		t.Errorf("%d addressees kept, want none", n)
 	}
 }

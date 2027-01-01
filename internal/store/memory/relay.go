@@ -12,7 +12,7 @@ import (
 var _ store.Relay = (*Store)(nil)
 
 // relayState is where a relayed round is: spent by its owner, answered, taken by the owner, taken
-// back by the waiter, given its outcome, or its outcome taken.
+// back or given up by the waiter, given its outcome, or its outcome taken.
 type relayState int
 
 const (
@@ -26,7 +26,7 @@ const (
 
 // relayRow is one round the relay holds.
 type relayRow struct {
-	a       store.RelayAnswer // Sealed is the answer while answered
+	a       store.RelayAnswer // Sealed is the answer while answered, nil once given up
 	n       int64             // the order answers were put in
 	state   relayState
 	outcome []byte // while relayOutcome
@@ -101,13 +101,17 @@ func (s *Store) TakeAnswers(ctx context.Context, owner string, now time.Time, li
 	var out []store.RelayAnswer
 	for _, row := range held[:min(limit, len(held))] {
 		out = append(out, row.a) // the row gives its answer up, so the caller's copy is the only one
-		row.a.Sealed, row.state = nil, relayTaken
+		row.state = relayTaken
+		if row.a.Sealed == nil {
+			row.state = relayWithdrawn
+		}
+		row.a.Sealed = nil
 	}
 	return out, nil
 }
 
 // TakeBack implements store.Relay.
-func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, now time.Time) (bool, error) {
+func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, waiter string, now time.Time) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -117,11 +121,53 @@ func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, now time.Time)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.relay[r]
-	if !ok || row.state != relayAnswered || !row.live(now) {
+	if !ok || row.a.Waiter != waiter || row.state != relayAnswered || !row.live(now) {
 		return false, nil
 	}
 	row.a.Sealed, row.state = nil, relayWithdrawn
 	return true, nil
+}
+
+// GiveUp implements store.Relay.
+func (s *Store) GiveUp(ctx context.Context, r store.RelayRound, waiter string, now time.Time) (gaveUp, taken bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, false, err
+	}
+	if err := r.Check(); err != nil {
+		return false, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.relay[r]
+	if !ok || row.a.Waiter != waiter || row.state != relayAnswered && row.state != relayTaken || !row.live(now) {
+		return false, false, nil
+	}
+	taken = row.state == relayTaken
+	row.a.Sealed = nil // one not taken stays held, empty, for its owner's take
+	if taken {
+		row.state = relayWithdrawn
+	}
+	s.wakeLocked(row.a.Owner)
+	return true, taken, nil
+}
+
+// GivenUp implements store.Relay.
+func (s *Store) GivenUp(ctx context.Context, owner string, rounds []store.RelayRound, now time.Time) ([]store.RelayRound, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := store.CheckGivenUp(rounds); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.RelayRound
+	for _, r := range rounds {
+		if row, ok := s.relay[r]; ok && row.state == relayWithdrawn && row.a.Owner == owner && row.live(now) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // PutOutcome implements store.Relay.
@@ -144,7 +190,7 @@ func (s *Store) PutOutcome(ctx context.Context, r store.RelayRound, sealed []byt
 }
 
 // TakeOutcome implements store.Relay.
-func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Time) ([]byte, bool, error) {
+func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, waiter string, now time.Time) ([]byte, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -154,7 +200,7 @@ func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Ti
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.relay[r]
-	if !ok || row.state != relayOutcome || !row.live(now) {
+	if !ok || row.a.Waiter != waiter || row.state != relayOutcome || !row.live(now) {
 		return nil, false, nil
 	}
 	out := row.outcome
@@ -162,8 +208,8 @@ func (s *Store) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Ti
 	return out, true, nil
 }
 
-// Wakeups implements store.Relay: put answers and outcomes signal at once, in process.
-func (s *Store) Wakeups(ctx context.Context, replica string) <-chan struct{} {
+// Wakeups implements store.Relay: put answers and outcomes, and give-ups, signal at once, in process.
+func (s *Store) Wakeups(ctx context.Context, id string) <-chan struct{} {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -171,25 +217,25 @@ func (s *Store) Wakeups(ctx context.Context, replica string) <-chan struct{} {
 		close(ch)
 		return ch
 	}
-	if s.wakers[replica] == nil {
-		s.wakers[replica] = map[chan struct{}]struct{}{}
+	if s.wakers[id] == nil {
+		s.wakers[id] = map[chan struct{}]struct{}{}
 	}
-	s.wakers[replica][ch] = struct{}{}
+	s.wakers[id][ch] = struct{}{}
 	context.AfterFunc(ctx, func() { // under s.mu, so no signal is sent on it once closed
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		delete(s.wakers[replica], ch)
-		if len(s.wakers[replica]) == 0 {
-			delete(s.wakers, replica)
+		delete(s.wakers[id], ch)
+		if len(s.wakers[id]) == 0 {
+			delete(s.wakers, id)
 		}
 		close(ch)
 	})
 	return ch
 }
 
-// wakeLocked signals replica's channels, each at most once pending.
-func (s *Store) wakeLocked(replica string) {
-	for ch := range s.wakers[replica] {
+// wakeLocked signals the channels of id, a replica or a waiting request, each at most once pending.
+func (s *Store) wakeLocked(id string) {
+	for ch := range s.wakers[id] {
 		select {
 		case ch <- struct{}{}:
 		default: // one is pending already

@@ -45,10 +45,10 @@ func theRelayIsUnloggedAndTakesNoStoreWrite(t *testing.T, srv *server) {
 		t.Fatal(err)
 	}
 	must(t, s.PutOutcome(ctx, r, []byte("done"), t0))
-	if _, _, err := s.TakeOutcome(ctx, r, t0); err != nil {
+	if _, _, err := s.TakeOutcome(ctx, r, "r2", t0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.TakeBack(ctx, r, t0); err != nil {
+	if _, err := s.TakeBack(ctx, r, "r2", t0); err != nil {
 		t.Fatal(err)
 	}
 	if got := writes(); got != start {
@@ -129,7 +129,7 @@ func anAnswerAndItsOutcomeCrossTwoReplicas(t *testing.T, srv *server) {
 	if !storetest.Signalled(waiterWake, 5*time.Second) {
 		t.Fatal("the waiter was not woken by the outcome put at the owner")
 	}
-	if out, ok, err := waiter.TakeOutcome(ctx, got[0].RelayRound, t0); err != nil || !ok || string(out) != "result" {
+	if out, ok, err := waiter.TakeOutcome(ctx, got[0].RelayRound, "r2", t0); err != nil || !ok || string(out) != "result" {
 		t.Fatalf("the waiter's outcome = %q, %v, %v; want result", out, ok, err)
 	}
 }

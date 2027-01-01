@@ -40,7 +40,7 @@ type listener struct {
 	warned  atomic.Bool   // the warning that no notification arrives is given once per store
 
 	mu      sync.Mutex
-	wakers  map[string]map[chan struct{}]struct{} // by replica; as the memory store's (memory/relay.go)
+	wakers  map[string]map[chan struct{}]struct{} // by addressee, a replica or a waiting request; as the memory store's (memory/relay.go)
 	started bool
 	closed  bool
 	stop    context.CancelFunc
@@ -53,12 +53,12 @@ func newListener(connect func(ctx context.Context) (*pgx.Conn, error), notify fu
 }
 
 // Wakeups implements store.Relay.
-func (s *Store) Wakeups(ctx context.Context, replica string) <-chan struct{} {
-	return s.listen.wakeups(ctx, replica)
+func (s *Store) Wakeups(ctx context.Context, id string) <-chan struct{} {
+	return s.listen.wakeups(ctx, id)
 }
 
-// wakeups gives a channel for replica's signals, and starts listening on the first call.
-func (l *listener) wakeups(ctx context.Context, replica string) <-chan struct{} {
+// wakeups gives a channel for id's signals, and starts listening on the first call.
+func (l *listener) wakeups(ctx context.Context, id string) <-chan struct{} {
 	ch := make(chan struct{}, 1)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -72,34 +72,34 @@ func (l *listener) wakeups(ctx context.Context, replica string) <-chan struct{} 
 		lctx, l.stop = context.WithCancel(context.Background())
 		l.done.Go(func() { l.run(lctx) })
 	}
-	if l.wakers[replica] == nil {
-		l.wakers[replica] = map[chan struct{}]struct{}{}
+	if l.wakers[id] == nil {
+		l.wakers[id] = map[chan struct{}]struct{}{}
 	}
-	l.wakers[replica][ch] = struct{}{}
-	context.AfterFunc(ctx, func() { l.drop(replica, ch) })
+	l.wakers[id][ch] = struct{}{}
+	context.AfterFunc(ctx, func() { l.drop(id, ch) })
 	return ch
 }
 
 // drop closes ch and forgets it, under l.mu, so no signal is sent on it once closed; once only.
-func (l *listener) drop(replica string, ch chan struct{}) {
+func (l *listener) drop(id string, ch chan struct{}) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.wakers[replica][ch]; !ok {
+	if _, ok := l.wakers[id][ch]; !ok {
 		return
 	}
-	delete(l.wakers[replica], ch)
-	if len(l.wakers[replica]) == 0 {
-		delete(l.wakers, replica)
+	delete(l.wakers[id], ch)
+	if len(l.wakers[id]) == 0 {
+		delete(l.wakers, id)
 	}
 	close(ch)
 }
 
-// wake signals replica's channels, each at most once pending; every replica's when replica is "".
-func (l *listener) wake(replica string) {
+// wake signals id's channels, each at most once pending; every addressee's when id is "".
+func (l *listener) wake(id string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for r, chs := range l.wakers {
-		if replica != "" && r != replica {
+		if id != "" && r != id {
 			continue
 		}
 		for ch := range chs {

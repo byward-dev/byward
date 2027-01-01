@@ -868,7 +868,8 @@ func (x *exchange) finish(ev event) (response, error) {
 }
 
 // stop ends a parked call that got no answer: past its park time, at shutdown, when its answer
-// could not be sent, or when the tool permissions refused its resume. It is cancelled at the upstream.
+// could not be sent or was given up untaken, when the tool permissions refused its resume, or when nobody
+// got its requestState (resumeRelayed). It is cancelled at the upstream.
 func (x *exchange) stop() {
 	x.close(nil)
 	x.st.cancelLater(x.c, x.ctx, x.s, x.id)
@@ -884,7 +885,7 @@ func (x *exchange) close(err error) {
 	x.cancel()
 	<-x.handled
 	if err != nil && x.client.Err() != nil {
-		x.st.cancelLater(x.c, x.client, x.s, x.id)
+		x.st.cancelLater(x.c, x.ctx, x.s, x.id) // not x.client: a relayed call's names no caller, and the upstream's handler may need one
 	}
 	if x.held {
 		x.held = false // released once, though a call that panicked while ending is ended again (proceed)
@@ -1089,7 +1090,8 @@ func (g *Gateway) Close(ctx context.Context) error {
 			if g.relayed.stop != nil {
 				g.relayed.stop() // no answer is taken any more, and a call resumed from one is cancelled
 			}
-			g.closeParks() // each parked call is cancelled at its upstream before the sessions end
+			g.closeParks()       // each parked call is cancelled at its upstream before the sessions end,
+			g.relayed.close(ctx) // and each resumed from an answer given at another replica
 			var wg sync.WaitGroup
 			for name, st := range g.states {
 				wg.Go(func() { _ = contain(ctx, g.c.Log, name, func() { st.close(ctx) }) })

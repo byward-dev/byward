@@ -296,8 +296,7 @@ func TestACallAnsweredAtAnotherReplicaWhoseUpstreamIsSilentEndsWhereItIsHeld(t *
 }
 
 // A call resumed through another replica ends when the replica holding it shuts down, and its client is
-// told at once. Close ends the upstream's sessions meanwhile, so the call's cancellation may come after its
-// session's end, where the upstream does not take it (#1370).
+// told at once. Its cancellation reaches the upstream before the call's session ends (#1370).
 func TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
@@ -318,8 +317,8 @@ func TestACallAnsweredAtAnotherReplicaEndsAsTheReplicaHoldingItShutsDown(t *test
 		if err := g.Close(ctx); err != nil {
 			t.Errorf("Close: %v", err)
 		}
-		if cancels, done := l.Cancelled(); len(cancels) > 1 || !done {
-			t.Errorf("cancelled %v, ended %t, want the call ended, and cancelled once at most", cancels, done)
+		if cancels, done := l.Cancelled(); len(cancels) != 1 || !done {
+			t.Errorf("cancelled %v, ended %t, want the call cancelled once and ended", cancels, done)
 		}
 		if text := answerText(<-call); !strings.Contains(text, "temporarily unavailable") || ended() {
 			t.Errorf("the client's replica answered %s, after an hour %t, want the upstream unavailable before", text, ended())

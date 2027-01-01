@@ -432,6 +432,13 @@ resource, not one per team.
   whose reason is `not_declared`, and the call goes on without the user's input. A call the upstream
   fails with `-32042` instead reaches the client as that error. A 2025-11-25 client that declared
   `url` gets the question in a sealed session.
+- **A call can outlive its client when a replica is killed or the store is down.** With several replicas, a client's answer can
+  go through one replica to a call held at another. When the first is killed, not shut down, while it
+  waits, or can't reach the store as its client leaves, the call isn't cancelled: it runs until it ends, for at most 20 minutes after it parked, or 10
+  minutes after the upstream's next question
+  ([parked gateway calls](postgres.md#parked-gateway-calls)). In v0.10 such a call also runs on when its client just leaves
+  or the first replica is shut down, and a client that then calls the tool again can run it twice
+  ([#1370](https://github.com/byward-dev/byward/issues/1370)).
 - **A gateway resource in front of another byward's gateway resource refuses its parked calls'
   states.** That one's `requestState` starts with `byw_rs_`, as this one's own does, so the client's
   answer is refused as `-32602` here and the call ends without the user's input
@@ -480,12 +487,6 @@ resource, not one per team.
   declares `x-mcp-header` and the upstream checks the header, it refuses the call with `-32020`: such a client
   doesn't send these headers, and byward doesn't add them. The client is told that the tool needs headers it can't send. A 2026-07-28 client, or a direct resource, isn't
   affected ([#1367](https://github.com/byward-dev/byward/issues/1367)).
-- **With several replicas, a call that waited for the user's answer can outlive its client, or run twice.** This
-  concerns a 2025-11-25 upstream's parked call whose answer reaches a replica other than the one holding it. If
-  the client disconnects, or the replica it reached shuts down, before the call ends, the call goes on and the
-  upstream isn't told to cancel it. A client that then calls the tool again can run it twice. With one
-  replica too: one that stops while it runs a call the user has answered tells the client to try again later,
-  although the upstream may already have acted ([#1370](https://github.com/byward-dev/byward/issues/1370)).
 - **Over 16 upstreams, a 2025-11-25 client's session ID may be too long for a proxy in front.** It
   carries a session ID for each 2025-11-25 upstream, up to 256 characters each, and may pass the
   8 KB header limit of a proxy in front of byward. byward warns at startup above 16 upstreams.

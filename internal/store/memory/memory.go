@@ -35,7 +35,7 @@ type Store struct {
 	numbered int64                                 // the highest number PublishEvent gave
 	relay    map[store.RelayRound]*relayRow        // relay.go
 	relayed  int64                                 // the rows put, for the order of answers
-	wakers   map[string]map[chan struct{}]struct{} // Wakeups' channels, by replica
+	wakers   map[string]map[chan struct{}]struct{} // Wakeups' channels, by addressee
 }
 
 // flowAnswer is a recorded consent answer and its expiry.

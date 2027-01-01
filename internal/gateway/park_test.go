@@ -228,10 +228,12 @@ func refusedState(out map[string]any) string {
 	return reason
 }
 
-// The hints of a requestState's error: a refused one's, and that of an answer whose call may have run.
+// The hints of a requestState's error: of one whose answer reached no upstream,
+// of one whose call may have run, and of one byward can't tell of. Literals, so a changed text fails.
 const (
-	hintCallAgain  = "call the tool again without requestState"
-	hintMayHaveRun = "the call may have run, or may still be running: check before calling the tool again"
+	wantCallAgain  = "call the tool again without requestState"
+	wantMayHaveRun = "the call may have run, or may still be running: check before calling the tool again"
+	wantIfAnswered = "if you already answered it, the call may have run: check first; otherwise call the tool again without requestState"
 )
 
 // stateHint is the hint of the requestState's error out, "" for another answer.
@@ -240,6 +242,14 @@ func stateHint(out map[string]any) string {
 	data, _ := e["data"].(map[string]any)
 	hint, _ := data["hint"].(string)
 	return hint
+}
+
+// wantHint checks that out is a requestState's expired error with the hint want.
+func wantHint(t *testing.T, what string, out map[string]any, want string) {
+	t.Helper()
+	if reason, hint := refusedState(out), stateHint(out); reason != StateExpired || hint != want {
+		t.Errorf("%s: reason %q, hint %q in %v; want %s and %q", what, reason, hint, out, StateExpired, want)
+	}
 }
 
 // A requestState of byward's resumes only the call it names, for the caller it was given to: another
@@ -276,6 +286,9 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 			code, out := postAs(c.g, "user", c.subject, c.method, c.params, time.Time{}, elicits(`{}`))
 			if reason := refusedState(out); code != http.StatusOK || reason != c.reason {
 				t.Errorf("answered %d %v, want 200 and -32602 with reason %s", code, out, c.reason)
+			}
+			if hint := stateHint(out); c.reason == StateUnreadable && hint != wantIfAnswered {
+				t.Errorf("hint %q, want %q", hint, wantIfAnswered)
 			}
 			if got := c.ev.takeStateRefused(); !slices.Equal(got, []string{c.told}) {
 				t.Errorf("StateRefused was told %q, want [%s]", got, c.told)

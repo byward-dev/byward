@@ -248,6 +248,11 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		{Site: "stateError: Invalid or expired requestState", Revision: modern, Method: "tools/call", Want: "expired requestState", Send: parked(func(g *Gateway, state string) *httptest.ResponseRecorder {
 			return postID(g, caller("bob"), "tools/call", resumeParams(state, "1"), elicits(`{}`))
 		})},
+		{Site: "unavailableRan: The upstream", Revision: modern, Method: "tools/call", Want: "the call may have run", Send: func(t *testing.T) string {
+			clock := fakeclock.New(time.Now())
+			g := legacyUpGateway(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create", Working: func() { panic(http.ErrAbortHandler) }}, withParks(t, clock))
+			return postID(g, caller("alice"), "tools/call", resumeParams(park(t, g, "alice"), "1"), elicits(`{}`)).Body.String()
+		}},
 
 		// listens, and a 2025-11-25 client's stream
 		{Site: "serveListen: Invalid params: notifications", Revision: modern, Method: "subscriptions/listen", Want: "Invalid params: notifications", Send: at20260728("subscriptions/listen", `"notifications":"tools"`)},

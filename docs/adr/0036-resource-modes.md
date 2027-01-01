@@ -387,6 +387,34 @@ decides something):
      - **Only the PostgreSQL store has the relay;** `internal/server` requires it there. SQLite has
        one replica, which holds every parked call. Without authentication a `requestState` opens on
        its own replica only (its key ring is made at start), so there is no relay.
+   - _Amended 2026-12-31 (#1370, a relayed round nobody waits for):_
+     - **A round its waiting replica stops waiting for is given up in the store.** When the request that
+       relayed an answer ends, as its client leaves or its replica shuts down, that replica marks the
+       round's row withdrawn. The replica holding the call asks for such rows at each poll, while a call
+       it resumed for a relayed answer runs, and cancels the call at the upstream. The mark is a state of
+       the row, not a message: a lost notification delays it by one poll, and it names one round, so it
+       never ends a later one. A call that asked its client again meanwhile is ended, since nobody has
+       the new `requestState`; one whose next question reached the store before the give-up stays parked
+       for that question's 10 minutes, a known gap. Each request that relays an answer waits under an ID of
+       its own, the row's `waiter`, so the same `requestState` sent again never gives up the round, or takes
+       the outcome, of the request before it.
+     - **An answer not yet taken is withdrawn,** and reaches no upstream. Before, it was still delivered
+       and the call ran to its end with nobody to take its result. The replica holding the call takes the
+       round without its answer, at its usual poll, and ends the call: its round is spent, so nobody could
+       answer it.
+     - **At shutdown, a call resumed for a relayed answer is cancelled before its session ends,** as a
+       parked one is; the sessions do not wait for the store to take its outcome.
+     - **No answer says to call again while the call may still run.** The hint of `-32602` says to call
+       again only when the answer is known to have reached no upstream; to check first when the round is
+       spent; and both, depending on whether the client answered, when byward cannot tell, as after a
+       crash or failover of PostgreSQL emptied the table. A request that ended before its answer was
+       taken is no failure in the audit (§15). `data.reason` is unchanged. A
+       resumed call that fails after its answer was sent, or may have been, is answered unavailable with
+       "the call may have run", no longer "try again later".
+     - _Rejected:_ a message to the replica holding the call (it can be lost, or come after a later round
+       began); a heartbeat from the waiting replica, which would also find a killed one, at a write per
+       second and call. A replica killed while it waits leaves the call running until its rows expire, or
+       until its next round does.
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.

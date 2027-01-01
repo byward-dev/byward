@@ -149,7 +149,7 @@ type Config struct {
 	Refused func(r *http.Request, k *Kind, upstream, name string)
 	// StateRefused is told of a call of kind k whose requestState of byward's resumed nothing, and
 	// why (a State* reason): the call reached no upstream, and is audited as request_state_<reason>
-	// (#1184).
+	// (#1184). Not of one whose request ended before its relayed answer was taken: that is no failure.
 	StateRefused func(r *http.Request, k *Kind, reason string)
 	// Failed is told of a call of kind k answered that its upstream is unavailable, and why (a Failed*
 	// reason, #1252), or answered by byward in its upstream's place (an answer.Failed* reason, #1261):
@@ -572,6 +572,12 @@ func unavailable(id json.RawMessage, k *Kind, upstream string) []byte {
 	return answer.JSONRPC(k.call, id, "The upstream "+upstream+" is temporarily unavailable; try again later.", nil)
 }
 
+// unavailableRan is unavailable for a call whose client's answer went to its upstream, or may have: the
+// call may have run, so its client is not told to try again (#1370).
+func unavailableRan(id json.RawMessage, k *Kind, upstream string) []byte {
+	return answer.JSONRPC(k.call, id, "The upstream "+upstream+" is temporarily unavailable; the call may have run: check before calling again.", nil)
+}
+
 // Why a call is answered unavailable: a closed set, for the audit's reason (§15 as amended, #1252).
 const (
 	FailedUnavailable = "upstream_unavailable" // its upstream failed it or was left out of the caller's list, or byward could not park it or relay its answer
@@ -590,6 +596,12 @@ func failedReason(busy bool) string {
 func (g *Gateway) fail(w http.ResponseWriter, req request, k *Kind, upstream, reason string) {
 	g.failed(req, k, reason)
 	writeJSON(w, http.StatusOK, unavailable(req.id, k, upstream))
+}
+
+// failRan is fail for a call that may have run (unavailableRan).
+func (g *Gateway) failRan(w http.ResponseWriter, req request, k *Kind, upstream, reason string) {
+	g.failed(req, k, reason)
+	writeJSON(w, http.StatusOK, unavailableRan(req.id, k, upstream))
 }
 
 // failed tells Failed why req, a call of k, failed; nothing for one that did not.
