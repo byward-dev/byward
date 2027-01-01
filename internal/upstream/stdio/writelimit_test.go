@@ -164,11 +164,12 @@ func TestAClientThatLeavesWhileItsMessageIsWrittenDoesNotStopTheProcess(t *testi
 			b, send := era.start(t, time.Hour)
 			p := b.process(t)
 			pause(t, send)
-			b.leave(t, era, "echo", bigParam(), func() { waitUntilStdinIsNotWritable(t, p) })
+			b.leave(t, era, "hold", bigParam(), func() { waitUntilStdinIsNotWritable(t, p) })
 			if stops := b.log.with("stopping upstream process"); len(stops) != 0 {
 				t.Fatalf("stops %v, want none", stops)
 			}
 			resume(p)
+			b.saidOnStderr(t, "holding") // it got the cut request whole
 			if got := send(`6`, "echo", `"x":1`).Body.String(); !strings.Contains(got, `"x":1`) {
 				t.Fatalf("another request, after the cut one, got %q", got)
 			}
@@ -183,16 +184,24 @@ func TestAClientThatLeavesWhileItsMessageIsWrittenDoesNotStopTheProcess(t *testi
 
 // What a client that left had begun to send has the request timeout to be written, counted from its start.
 func TestAMessageLeftPartlyWrittenStopsTheProcessWhenTheRequestTimeoutPasses(t *testing.T) {
+	const limit = 3 * time.Second
 	for _, era := range writeEras {
 		t.Run(era.name, func(t *testing.T) {
-			b, send := era.start(t, 2*time.Second)
+			b, send := era.start(t, limit)
 			p := b.process(t)
 			pause(t, send)
-			b.leave(t, era, "echo", bigParam(), func() { waitUntilStdinIsNotWritable(t, p) })
+			b.leave(t, era, "echo", bigParam(), func() {
+				waitUntilStdinIsNotWritable(t, p)
+				time.Sleep(limit / 2)
+			})
+			left := time.Now()
 			if n := b.stops("partial_write"); n != 0 {
 				t.Fatal("stopped when its client left, want only once the request timeout passes")
 			}
 			eventually(t, "the process to be stopped", func() bool { return b.stops("partial_write") == 1 })
+			if took := time.Since(left); took >= limit {
+				t.Errorf("stopped %v after its client left, want the half of the request timeout that was left, %v", took, limit/2)
+			}
 		})
 	}
 }
