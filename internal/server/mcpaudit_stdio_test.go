@@ -50,9 +50,10 @@ func TestEveryAdmittedRequestToAStdioUpstreamIsAuditedOnceWithItsUser(t *testing
 // The record of a request to a direct stdio upstream goes by its body, which byward reads to serve it: an
 // Mcp-Method or Mcp-Name that is false or missing neither evades a method list nor puts a false name in
 // the audit (#1307). A 2025-11-25 client's is served all the same; a 2026-07-28 client's is refused, and
-// recorded as what it asked.
+// recorded as what it asked. A name given twice is recorded as none: the process may act on the other.
 func TestAStdioRequestIsAuditedByItsBodyWhateverItsHeadersClaim(t *testing.T) {
 	const modernCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wipe","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+	named := func(params string) string { return `{"jsonrpc":"2.0","id":2,"method":"prompts/get",` + params + `}` }
 	version := []string{"MCP-Protocol-Version", "2026-07-28"}
 	for _, tc := range []struct {
 		name, setting, flag, body string
@@ -64,16 +65,25 @@ func TestAStdioRequestIsAuditedByItsBodyWhateverItsHeadersClaim(t *testing.T) {
 		{"legacy, a listed method under a false header", "initialize", "-mcp", initializeBody, []string{"Mcp-Method", "ping"}, 200, "initialize", nil},
 		{"legacy, a method not listed under a listed one's header", "tools/call", "-mcp", initializeBody, []string{"Mcp-Method", "tools/call"}, 200, nil, nil},
 		{"legacy, all, under a false header", "all", "-mcp", initializeBody, []string{"Mcp-Method", "ping"}, 200, "initialize", nil},
+		{"legacy, a name given in params and in Params", "all", "-mcp", named(`"params":{"name":"wipe"},"Params":{"name":"read"}`), nil, 200, "prompts/get", nil},
+		{"legacy, a name taken back by a null Params", "all", "-mcp", named(`"params":{"name":"wipe"},"Params":null`), nil, 200, "prompts/get", nil},
+		{"legacy, a name given twice", "all", "-mcp", named(`"params":{"name":"wipe","name":"read"}`), nil, 200, "prompts/get", nil},
+		{"legacy, a name given once", "all", "-mcp", named(`"params":{"name":"wipe"}`), nil, 200, "prompts/get", "wipe"},
 		{"modern, a listed method with no header", "tools/call", "-modern", modernCall, version, 400, "tools/call", "wipe"},
 		{"modern, a listed method under false headers", "tools/call", "-modern", modernCall, append(version, "Mcp-Method", "tools/list", "Mcp-Name", "read"), 400, "tools/call", "wipe"},
 		{"modern, all, a false name", "all", "-modern", modernCall, append(version, "Mcp-Method", "tools/call", "Mcp-Name", "read"), 400, "tools/call", "wipe"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _, logs := stdioProxyRunning(t, []string{tc.flag}, "BYWARD_AUDIT_MCP_METHODS="+tc.setting)
-			if res, _ := mcpPost(t, srv, "tok-alice", "", tc.body, tc.header...); res.StatusCode != tc.status {
+			session, before := "", 0
+			if tc.flag == "-mcp" && tc.body != initializeBody { // a call in a session
+				res, _ := mcpPost(t, srv, "tok-alice", "", initializeBody)
+				session, before = res.Header.Get(mcpsession.Header), 1
+			}
+			if res, _ := mcpPost(t, srv, "tok-alice", session, tc.body, tc.header...); res.StatusCode != tc.status {
 				t.Fatalf("status %d, want %d", res.StatusCode, tc.status)
 			}
-			records := auditRecords(t, logs.String(), audit.MCPRequestHandled)
+			records := auditRecords(t, logs.String(), audit.MCPRequestHandled)[before:]
 			if tc.method == nil {
 				if len(records) != 0 {
 					t.Errorf("records %v, want none", records)

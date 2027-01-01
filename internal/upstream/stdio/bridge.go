@@ -62,8 +62,8 @@ type BridgeConfig struct {
 	// whose core reads no stream of a parked call (#1272). Without it, a ping goes to
 	// the client, and the bridge answers only one that no stream can take.
 	AnswerPings bool
-	// Read is told the method, and the name or URI (mcpheader.BodyName), each POST's body gives, before any
-	// other check, for the request's audit record. Nil, for a gateway resource, whose core tells its own: none.
+	// Read is told the method, and the name or URI (namedIn), each POST's body gives, before any other
+	// check, for the request's audit record. Nil, for a gateway resource, whose core tells its own: none.
 	Read func(r *http.Request, method, name string)
 	// TokenEnd ends a GET stream and a subscriptions/listen once it says their token has ended; any other
 	// request in flight finishes. Nil: never, for a gateway resource, whose core ends its
@@ -157,6 +157,21 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// namedIn is the name or URI msg, a request of method, gives (mcpheader.BodyName), as its process reads it:
+// "" when msg gives it twice, or in another case, as the process gets msg as sent and could read another
+// one than byward does.
+func namedIn(msg []byte, method string) string {
+	field, ok := mcpheader.MirroredName(method)
+	if !ok || !mcpmessage.Unambiguous(msg, mcpmessage.Path{"params", field}) {
+		return ""
+	}
+	var p struct {
+		Params map[string]json.RawMessage `json:"params"`
+	}
+	_ = json.Unmarshal(msg, &p) // parseMessage has read it; params of another shape give no name
+	return mcpheader.BodyName(method, p.Params)
+}
+
 func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key string) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -176,11 +191,7 @@ func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key s
 		return
 	}
 	if b.c.Read != nil {
-		var p struct {
-			Params map[string]json.RawMessage `json:"params"`
-		}
-		_ = json.Unmarshal(msg, &p) // parseMessage has read it; params of another shape give no name
-		b.c.Read(r, env.Method, mcpheader.BodyName(env.Method, p.Params))
+		b.c.Read(r, env.Method, namedIn(msg, env.Method))
 	}
 	var s *session
 	var release func()

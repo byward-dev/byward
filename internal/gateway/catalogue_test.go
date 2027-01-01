@@ -76,7 +76,7 @@ func TestTheWarnedNamesStopGrowingAtTheirCap(t *testing.T) {
 	}
 }
 
-// Through New, each gateway resource warns about its first 1000 hidden names and one more, and never
+// Through New, a gateway resource warns about each upstream's first 1000 hidden names and one more, and never
 // again, however long it runs (#1169): a change notice or a later list brings no fresh warnings.
 func TestAGatewayWarnsAboutItsFirstHiddenNamesOnceForEver(t *testing.T) {
 	var names []string

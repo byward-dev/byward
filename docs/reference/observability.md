@@ -41,8 +41,8 @@ or the IdP's `error_description`.
 | `epoch` | The store epoch; `store_restored` only |
 | `open_streams` | How many open streams the stopped process had; `process_evicted` only, omitted when none |
 | `principal_type` | `user`, or `client` for an app-only caller ([app-only callers](../how-to/app-tokens.md)); `mcp_request_handled` only |
-| `mcp_method` | In `mcp_request_handled`, the method in the request's body at a gateway resource and at a direct stdio upstream; at a direct HTTP upstream, whose bodies byward does not read for the audit, the `Mcp-Method` header as the client sent it, true or not, absent when it sent none (a 2025-11-25 client). Absent for a GET stream. At a stdio upstream or a gateway resource, a request refused before its body was read as JSON-RPC also has the header's; in `upstream_omitted` and `upstream_request_refused`, the method their rows name |
-| `mcp_name` | What the request names, from the body or the `Mcp-Name` header (decoded from its Base64 form, `=?base64?…?=`), whichever `mcp_method` comes from: the tool's name for `tools/call`, the prompt's for `prompts/get`, and for `resources/read` the resource's URI without user information, query, fragment or path parameters, as the logs show a URL (left out when it is no URL with a scheme). Absent for any other method and for a value that does not decode. Redacted when it looks like a secret, and escaped like every logged value; `mcp_request_handled` only |
+| `mcp_method` | In `mcp_request_handled`, the method in the request's body at a gateway resource and at a direct stdio upstream; at a direct HTTP upstream, whose bodies byward does not read for the audit, the `Mcp-Method` header as the client sent it, true or not, absent when it sent none (a 2025-11-25 client). At a stdio upstream or a gateway resource, a request with no body byward could read, such as a GET stream, also has the header's, if any; in `upstream_omitted` and `upstream_request_refused`, the method their rows name |
+| `mcp_name` | What the request names, from the body or the `Mcp-Name` header (decoded from its Base64 form, `=?base64?…?=`), whichever `mcp_method` comes from (absent when a stdio upstream's request gives the name twice, or in another case): the tool's name for `tools/call`, the prompt's for `prompts/get`, and for `resources/read` the resource's URI without user information, query, fragment or path parameters, as the logs show a URL (left out when it is no URL with a scheme). Absent for any other method and for a value that does not decode. Redacted when it looks like a secret, and escaped like every logged value; `mcp_request_handled` only |
 | `upstream` | In a [gateway resource](../adr/0036-resource-modes.md), the upstream's `name` in the resource: configured, never request data. Absent in direct mode; `mcp_request_handled`, `upstream_omitted`, `upstream_request_refused`, `tool_hidden`, `prompt_hidden`, `resource_hidden`, `tool_name_long`, `downstream_token_refused` and `process_evicted`, the evicted process's upstream |
 | `mcp_tool` | In a gateway resource, the tool's name without its upstream's prefix, read from the request's body (`mcp_request_handled`), or the name of a tool the upstream listed (`tool_hidden`, `tool_name_long`). Redacted when it looks like a secret, and escaped like every logged value |
 | `mcp_prompt` | As `mcp_tool`, for a prompt: a `prompts/get`'s prompt name without its upstream's prefix (`mcp_request_handled`), or the name of a prompt the upstream listed (`prompt_hidden`) |
@@ -272,8 +272,8 @@ authorization codes or refresh tokens, or a connection string with a password. T
 byward's cookies and its MCP session IDs (`byw_ms_`) are not credentials and are shown.
 
 A `user_key` or `client_id` shaped like a credential, such as a name with the word "Basic" in it, is shown as
-`[REDACTED] sha256:` and the first 8 hex digits of its SHA-256, so its records can still be told from another's. To find
-a user's or client's records, work out the same digits:
+`[REDACTED] sha256:` and the first 8 hex digits of its SHA-256 (so is one too long to show), so its
+records can still be told from another's. To find a user's or client's records, work out the same digits:
 
 ```sh
 printf %s "$ID" | shasum -a 256 | cut -c1-8

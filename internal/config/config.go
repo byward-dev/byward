@@ -79,7 +79,8 @@ type Config struct {
 	// own header and claims.
 	AssertionKeysDir string
 	// AuditAllMCPMethods records every MCP request as mcp_request_handled; otherwise only those whose
-	// Mcp-Method is in AuditMCPMethods, none when it is empty (BYWARD_AUDIT_MCP_METHODS).
+	// method, as their record gives it (server's auditRequests), is in AuditMCPMethods, none when it is
+	// empty (BYWARD_AUDIT_MCP_METHODS).
 	AuditAllMCPMethods bool
 	AuditMCPMethods    []string
 	// OBOClientID and OBOClientSecret are the exchange client, when it is not the sign-in client
