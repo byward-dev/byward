@@ -240,43 +240,55 @@ func TestAListChangeHeardWhileClosingIsToldAtOnce(t *testing.T) {
 	}
 }
 
-// failingEvents is a store that refuses every event after the given time, or once its caller gives up.
-type failingEvents struct {
-	store.Events
+// write is how a scripted store answers one write: after the given time, or once its caller gives up.
+type write struct {
 	after time.Duration
-	tries int // read once the publishing goroutine is idle (synctest.Wait)
+	taken bool
 }
 
-func (f *failingEvents) PublishEvent(ctx context.Context, _ store.Event) (int64, error) {
-	f.tries++
+// scriptedEvents is a store that answers its writes as listed, the last of them for every later one too.
+type scriptedEvents struct {
+	store.Events
+	writes []write
+	tries  int // read once the publishing goroutine is idle (synctest.Wait)
+}
+
+func (s *scriptedEvents) PublishEvent(ctx context.Context, _ store.Event) (int64, error) {
+	w := s.writes[min(s.tries, len(s.writes)-1)]
+	s.tries++
 	select {
-	case <-time.After(f.after):
-		return 0, errors.New("down")
+	case <-time.After(w.after):
 	case <-ctx.Done():
 		return 0, ctx.Err()
 	}
+	if !w.taken {
+		return 0, errors.New("down")
+	}
+	return int64(s.tries), nil
 }
 
 // A store that fails holds up no caller's stream on this replica within a round, and the next round for
 // less than twice publishTimeout, however many callers wait: a round gives up its other writes once
-// failed ones have taken publishTimeout, whoever timed them out, and logs how many. Writes refused at
-// once cost no time, so each caller's is tried.
+// failed ones have together taken publishTimeout, whoever timed them out, and logs how many. Writes
+// taken cost none of it, nor do those refused at once. The next round begins a second after the last
+// one ended.
 func TestAStoreThatDoesNotAnswerHoldsUpARoundForABoundedTime(t *testing.T) {
 	callers := []string{"user\x00alice", "user\x00bob", "user\x00carol", "user\x00erin", "user\x00frank"}
 	for _, c := range []struct {
 		name     string
-		after    time.Duration
-		tries    int    // the writes tried for the 5 callers
-		givenUp  string // in the log; "" for none
-		warnings int    // that say so
+		writes   []write // the first is another caller's, in the round before
+		tries    int     // the writes tried for the 5 callers
+		givenUp  string  // in the log; "" for none
+		warnings int     // that say so
 	}{
-		{"silent", time.Hour, 1, `"suppressed":4`, 1},
-		{"giving up by itself after 2 s", 2 * time.Second, 3, `"suppressed":2`, 1},
-		{"refusing at once", 0, 5, "", 0},
+		{"silent", []write{{time.Hour, false}}, 1, `"suppressed":4`, 1},
+		{"giving up by itself after 2 s", []write{{2 * time.Second, false}}, 3, `"suppressed":2`, 1},
+		{"refusing at once", []write{{0, false}}, 5, "", 0},
+		{"slow, and failing now and then", []write{{0, true}, {4 * time.Second, true}, {3 * time.Second, false}, {4 * time.Second, true}, {3 * time.Second, false}}, 4, `"suppressed":1`, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				events := &failingEvents{Events: memstore.New(), after: c.after}
+				events := &scriptedEvents{Events: memstore.New(), writes: c.writes}
 				g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
 				defer func() { _ = g.Close(context.Background()) }()
 				var logs logsink.Buffer
@@ -292,14 +304,21 @@ func TestAStoreThatDoesNotAnswerHoldsUpARoundForABoundedTime(t *testing.T) {
 				for _, who := range callers {
 					g.states["a"].heard(who, Tools)
 				}
-				time.Sleep(min(c.after, publishTimeout) + time.Second)
+				time.Sleep(min(c.writes[0].after, publishTimeout) + time.Second - time.Millisecond)
+				synctest.Wait()
+				for _, who := range callers {
+					if got := received(subs[who]); len(got) != 0 {
+						t.Errorf("%q heard %v within a second of the last round's end", who, got)
+					}
+				}
+				time.Sleep(time.Millisecond)
 				synctest.Wait()
 				for _, who := range callers {
 					if got := received(subs[who]); len(got) != 1 {
 						t.Errorf("%q heard %v as the round began, want one change", who, got)
 					}
 				}
-				time.Sleep(2 * publishTimeout)
+				time.Sleep(time.Minute)
 				synctest.Wait()
 				if got := events.tries - 1; got != c.tries {
 					t.Errorf("%d of the round's 5 writes tried, want %d", got, c.tries)
