@@ -139,7 +139,7 @@ func TestARequestThatTimesOutPartlyWrittenStopsTheProcess(t *testing.T) {
 			other := make(chan string, 1)
 			go func() { other <- send(`1`, "hold", "").Body.String() }()
 			p := b.process(t)
-			eventually(t, "the other request to be in flight", func() bool { return b.held().leases == 1 })
+			b.saidOnStderr(t, "holding")
 			pause(t, send)
 			if got := send(`5`, "echo", bigParam()).Body.String(); !strings.Contains(got, "data: "+timeoutAnswerFor5+"\n") {
 				t.Fatalf("got %q, want the relay's timeout answer", got)

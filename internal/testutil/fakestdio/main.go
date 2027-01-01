@@ -911,6 +911,7 @@ func serveModern() {
 			cmu.Lock()
 			held = append(held, m.ID)
 			cmu.Unlock()
+			fmt.Fprintln(os.Stderr, "holding")
 			continue
 		}
 		// Closed here, by stdin's only reader, and before the answer: once it is answered, every write
