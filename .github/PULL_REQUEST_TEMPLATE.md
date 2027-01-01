@@ -20,7 +20,7 @@
 - [ ] I walked the lenses this change touches, per the feature × lens map: <!-- e.g. #secure, #operable -->
 - [ ] Every invariant in `docs/security-posture.md` still holds; most often at risk: no token passthrough; no tokens, secrets, codes or verifiers logged; client-supplied URLs go through the SSRF guard
 - [ ] Public interface (config keys, assertion claims, audit schema, metrics, log fields, image paths) is unchanged, **or** the change is listed as breaking or deprecated
-- [ ] Docs are updated for anything an operator, user or upstream author sees
+- [ ] Docs are updated for anything an operator, user or upstream author sees, and `changelog.d` has a file for it ([form](https://github.com/byward-dev/byward/blob/main/changelog.d/README.md))
 
 ### Sweeps (on the diff against `origin/main`; the tier and rounds are in AGENTS.md)
 

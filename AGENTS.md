@@ -29,6 +29,7 @@ All tools are pinned in `mise.toml`; `mise run` resolves them, no shell activati
 | **Everything CI runs** | `mise run check` |
 | The gate before each push, several agents on one machine ([trial for draft PRs](docs/maintainers/agent-fleet.md)) | `mise run check:push` |
 | Release build and smoke test, no publish (Docker) | `mise run release:smoke` |
+| Changelog entry, for a change someone outside can notice | add `changelog.d/<issue>.<breaking, added, changed, fixed or security>.md` ([form](changelog.d/README.md)); never edit `CHANGELOG.md` |
 | Add or change a setting | edit `internal/config/settings.go`, then `BYWARD_UPDATE_REFERENCE=1 go test ./internal/config/` |
 
 **Run `mise run check` before claiming a change is done.** CI runs the same task, so a green CI

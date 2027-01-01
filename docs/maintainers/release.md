@@ -46,13 +46,24 @@ Security fixes go into the latest minor only (SECURITY.md).
 4. **Manual client checklist** (ADR-0024, lane "manual"): the full sign-in and a tool call through the
    proxy with Claude Code, Claude.ai, VS Code, Cursor and ChatGPT, plus OBO if it is enabled. Record
    the client versions in the release notes.
-5. **Close the CHANGELOG section.** Each pull request that changes behaviour adds its entry under
-   `## [Unreleased]` in [CHANGELOG.md](../../CHANGELOG.md); check that nothing merged since the last
-   release is missing, then rename the heading to `## [X.Y.Z] - YYYY-MM-DD`, add its link at the
-   bottom, and open a new empty `## [Unreleased]`. Every pull request with `!` in its title goes
-   under **Breaking**, and a release with breaking changes gets a section in the
-   [upgrade guide](../how-to/upgrade.md). Merge this before you tag. A release candidate keeps the
-   changes under `[Unreleased]`.
+5. **Close the CHANGELOG section.** Each pull request that changes behaviour adds its entry as a file
+   in [`changelog.d`](../../changelog.d/README.md); check that nothing merged since the last release is
+   missing. Every pull request with `!` in its title has a `.breaking.md` file, and a release with
+   breaking changes gets a section in the [upgrade guide](../how-to/upgrade.md). Then, on a branch with
+   the whole git history:
+
+   ```sh
+   mise run changelog:release X.Y.Z   # dated today (UTC), or give YYYY-MM-DD after the version
+   ```
+
+   It writes the section and its links into [CHANGELOG.md](../../CHANGELOG.md), Breaking first, then Added,
+   Changed, Fixed and Security, adds each missing pull request link from the merge commits, and deletes
+   the files. An entry you add on this branch yourself needs its pull request link written out. Read the result, and move the entries that matter most to the top of their section: the
+   task orders them by number. Merge this before you tag. A release candidate leaves the files where they are.
+
+   For a **patch from a `release/X.Y` branch**, run it on that branch: a fix taken from `main` brings its file along.
+   Afterwards bring the new section and its `[X.Y.Z]:` link to `main`, and delete there the files it holds: the
+   docs lint fails until you do.
 
    **Draft the release notes** from that section, linking it
    (`https://github.com/byward-dev/byward/blob/vX.Y.Z/CHANGELOG.md`), with these sections in this

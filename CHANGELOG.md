@@ -12,6 +12,7 @@ What changed in each byward release, for the operators who run it. The format fo
   the first release, link none. Each release's GitHub release notes give the full detail: what was
   verified, the known gaps and the upgrade steps.
 - Release candidates are not listed; their changes appear under the final release.
+- Changes since the last release are in [`changelog.d`](changelog.d/), one file each, until the release joins them here.
 
 ## [Unreleased]
 
