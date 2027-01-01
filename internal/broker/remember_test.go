@@ -367,7 +367,7 @@ func TestARememberedSignInGetsNoCodeUnlessTheCallbackCanConfirmTheClientAndConse
 		// A replica raised to 89 days answers the callback of a login another, still at 30 days, let skip the page (#727).
 		"the grant lifetime raised": {func(t *testing.T, e *env) { e.restartWith(t, 0, 89*24*time.Hour, 89*24*time.Hour) }, http.StatusOK},
 		"consent forgotten by revoke-user": {func(t *testing.T, e *env) {
-			if err := e.st.RevokeSubject(context.Background(), user(e).Subject, e.now.Add(1), e.now); err != nil {
+			if _, err := e.st.RevokeSubject(context.Background(), user(e).Subject, e.now.Add(1), e.now); err != nil {
 				t.Fatal(err)
 			}
 		}, http.StatusOK},

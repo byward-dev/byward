@@ -151,7 +151,7 @@ func revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant(t *testing.T,
 		name   string
 		revoke func(*Store) error
 	}{
-		{"RevokeSubject", func(s *Store) error { return s.RevokeSubject(ctx, "tid:alice", cutOff, cutOff) }},
+		{"RevokeSubject", func(s *Store) error { _, err := s.RevokeSubject(ctx, "tid:alice", cutOff, cutOff); return err }},
 		{"RevokeAll", func(s *Store) error { return s.RevokeAll(ctx, cutOff, cutOff) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

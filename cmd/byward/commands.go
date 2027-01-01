@@ -96,6 +96,10 @@ func operatorLoad(args, environ []string, stderr io.Writer) (*config.Config, boo
 	return cfg, true
 }
 
+// noGrantDeleted is revoke-user's warning when it deleted no grant (#1320): the revocation is stored, but
+// for a mistyped key it cuts nobody off. It names who has none all the same.
+const noGrantDeleted = "no grant was deleted for this key; if it is mistyped, the user still has access: compare it with user_key in a token_issued audit record (app_token_accepted for an app-only caller), not in grant_revoked, which this command wrote with the key you gave. An app-only caller, or a user whose sign-ins have all ended, has no grant, and one made after this host's clock is kept"
+
 // revokeUser is revoke-user (ADR-0006 §9).
 func revokeUser(ctx context.Context, args, environ []string, stdout, stderr io.Writer) int {
 	flags, upstream := splitAtDashes(args)
@@ -121,7 +125,7 @@ func revokeUser(ctx context.Context, args, environ []string, stdout, stderr io.W
 	if !ok {
 		return exitConfig
 	}
-	user, where, err := server.RevokeUser(ctx, cfg, logging.New(stderr, cfg.LogFormat), key)
+	user, where, grants, err := server.RevokeUser(ctx, cfg, logging.New(stderr, cfg.LogFormat), key)
 	switch {
 	case errors.Is(err, server.ErrNotAUserKey):
 		_, _ = fmt.Fprintf(stderr, "byward: revoke-user %s: %v\n", logging.NotShown(key), err)
@@ -131,14 +135,26 @@ func revokeUser(ctx context.Context, args, environ []string, stdout, stderr io.W
 	case err != nil:
 		return operatorFailure(stderr, "revoke-user", err)
 	}
+	deleted := fmt.Sprintf("%d grants deleted", grants) // as stdio's count, with words of its own for none (a 2nd copy)
+	switch grants {
+	case 0:
+		deleted = "no grant to delete"
+	case 1:
+		deleted = "1 grant deleted"
+	}
+	shown := logging.AsGiven(user)
 	if logging.LooksSecret(user) {
 		// A key shaped like a credential, under any subject claim (#594), is revoked, as it may be a real
 		// user's, but never shown, as it may be a token pasted in its place.
-		_, _ = fmt.Fprintf(stdout, "revoked user %s, a key that looks like a credential, in %s: their grants are gone and their tokens stop working within seconds\n", logging.NotShown(user), where)
-		_, _ = fmt.Fprintln(stdout, "if you pasted a token, it revoked nothing: no user has that key")
-		return exitOK
+		shown = logging.NotShown(user) + ", a key that looks like a credential,"
 	}
-	_, _ = fmt.Fprintf(stdout, "revoked user %s in %s: their grants are gone and their tokens stop working within seconds\n", logging.AsGiven(user), where)
+	_, _ = fmt.Fprintf(stdout, "revoked user %s in %s: %s, and any token issued to them before now stops working within seconds\n", shown, where, deleted)
+	if grants == 0 {
+		if logging.LooksSecret(user) {
+			_, _ = fmt.Fprintln(stdout, "if you pasted a token, it revoked nothing: no user has that key")
+		}
+		_, _ = fmt.Fprintln(stderr, "byward: revoke-user: warning: "+noGrantDeleted)
+	}
 	return exitOK
 }
 

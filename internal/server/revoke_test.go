@@ -70,7 +70,7 @@ func operatorRevocations(user string) map[string]func(t *testing.T, cfg *config.
 	return map[string]func(t *testing.T, cfg *config.Config, log *slog.Logger){
 		"revoke-user": func(t *testing.T, cfg *config.Config, log *slog.Logger) {
 			t.Helper()
-			if _, _, err := RevokeUser(context.Background(), cfg, log, user); err != nil {
+			if _, _, _, err := RevokeUser(context.Background(), cfg, log, user); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -105,7 +105,7 @@ func grantGone(t *testing.T, cfg *config.Config, id string) bool {
 func TestRevokeUserEndsOnlyThatUsersAccessBesideARunningProxy(t *testing.T) {
 	cfg, tok := revokeEnv(t)
 	var logs bytes.Buffer
-	user, name, err := RevokeUser(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), strings.ToUpper(aliceKey))
+	user, name, _, err := RevokeUser(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), strings.ToUpper(aliceKey))
 	// The store by its setting, never its path (security invariant 2, #575).
 	if err != nil || user != aliceKey || name != "BYWARD_STORE_DIR" {
 		t.Fatalf("RevokeUser = %q, %q, %v; want %q in BYWARD_STORE_DIR", user, name, err, aliceKey)
@@ -196,7 +196,7 @@ func TestAnOperatorRevocationOutlivesTheTokensItCutOff(t *testing.T) {
 // A key that is not tid:oid would revoke nobody while looking done (formats: entra.UserKey).
 func TestRevokeUserRefusesWhatIsNotAUserKeyAndRevokesNobody(t *testing.T) {
 	cfg, tok := revokeEnv(t)
-	if _, _, err := RevokeUser(context.Background(), cfg, discard, "alice@contoso.example"); !errors.Is(err, ErrNotAUserKey) {
+	if _, _, _, err := RevokeUser(context.Background(), cfg, discard, "alice@contoso.example"); !errors.Is(err, ErrNotAUserKey) {
 		t.Fatalf("RevokeUser(an email) = %v, want ErrNotAUserKey", err)
 	}
 	if !valid(t, cfg, tok["alice"]) {
@@ -270,7 +270,7 @@ func TestRevokeUserTakesAnOIDCSubjectAsItIs(t *testing.T) {
 	})
 	// What an operator pastes is trimmed: sign-in stores no subject with white space at either end.
 	for _, pasted := range []string{"f3a1-Alice\n", " f3a1-Alice "} {
-		if user, _, err := RevokeUser(context.Background(), cfg, discard, pasted); err != nil || user != "f3a1-Alice" {
+		if user, _, _, err := RevokeUser(context.Background(), cfg, discard, pasted); err != nil || user != "f3a1-Alice" {
 			t.Fatalf("RevokeUser(%q) = %q, %v; want f3a1-Alice", pasted, user, err)
 		}
 	}
@@ -279,7 +279,7 @@ func TestRevokeUserTakesAnOIDCSubjectAsItIs(t *testing.T) {
 	}
 	// The sub rule, not only the one every claim has: a sub is at most 255 ASCII characters.
 	for _, key := range []string{"  ", "alice\nbob", "a\x00b", strings.Repeat("a", 256), "ålice"} {
-		if _, _, err := RevokeUser(context.Background(), cfg, discard, key); !errors.Is(err, ErrNotAUserKey) {
+		if _, _, _, err := RevokeUser(context.Background(), cfg, discard, key); !errors.Is(err, ErrNotAUserKey) {
 			t.Errorf("RevokeUser(%q) = %v, want ErrNotAUserKey", key, err)
 		}
 	}
@@ -299,7 +299,7 @@ func TestRevokeUserTakesATokenAsAnOIDCSubRevokesNobodyAndAuditsItRedacted(t *tes
 		}
 	})
 	var logs bytes.Buffer
-	if user, _, err := RevokeUser(context.Background(), cfg, logging.New(&logs, "json"), token); err != nil || user != token {
+	if user, _, _, err := RevokeUser(context.Background(), cfg, logging.New(&logs, "json"), token); err != nil || user != token {
 		t.Fatalf("RevokeUser(a token) = %q, %v; want it taken as a key", user, err)
 	}
 	if grantGone(t, cfg, "held") {
@@ -340,7 +340,7 @@ func TestRevokeUserRevokesAKeyUnderAnySubjectClaimAndAuditsACredentialShapedOneR
 				}
 			})
 			var logs bytes.Buffer
-			user, _, err := RevokeUser(context.Background(), cfg, logging.New(&logs, "json"), tc.key)
+			user, _, _, err := RevokeUser(context.Background(), cfg, logging.New(&logs, "json"), tc.key)
 			if err != nil || user != tc.key {
 				t.Fatalf("RevokeUser = %q, %v; want the key revoked as given", user, err)
 			}
@@ -387,7 +387,7 @@ func TestARetryStopsActingForAUserRevokedAfterTheirTokenWasIssued(t *testing.T) 
 	if before.revoked(alice) || before.revoked(bob) {
 		t.Fatal("a caller is revoked before any revocation")
 	}
-	if _, _, err := RevokeUser(context.Background(), cfg, discard, aliceKey); err != nil {
+	if _, _, _, err := RevokeUser(context.Background(), cfg, discard, aliceKey); err != nil {
 		t.Fatal(err)
 	}
 	after := flatUnit(t, freshReplica(t, cfg))

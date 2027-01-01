@@ -163,7 +163,7 @@ func streamUser(n string) string { return fixtureTenant + ":11111111-1111-1111-1
 // revokeUser revokes user n as the command does. A cut-off covers the tokens issued up to its second.
 func (p streamProxy) revokeUser(t *testing.T, n string) {
 	t.Helper()
-	if _, _, err := RevokeUser(context.Background(), p.cfg, discard, streamUser(n)); err != nil {
+	if _, _, _, err := RevokeUser(context.Background(), p.cfg, discard, streamUser(n)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -359,7 +359,7 @@ func TestAnAppOnlyCallersStreamsEndWhenItIsRevokedEvenOnceItsTokenExpired(t *tes
 	}
 	ofOne, ofTwo := streams("revoke-user", first), streams("revoke-all", second)
 	goOn(t, slices.Concat(ofOne, ofTwo)...)
-	if _, _, err := RevokeUser(context.Background(), p.cfg, discard, fixtureTenant+":"+first); err != nil {
+	if _, _, _, err := RevokeUser(context.Background(), p.cfg, discard, fixtureTenant+":"+first); err != nil {
 		t.Fatal(err)
 	}
 	ends(t, ofOne...)

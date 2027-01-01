@@ -117,7 +117,7 @@ func TestRevokeSubjectRacingCreateGrantAcrossProcessesLeavesNoCoveredGrant(t *te
 		})
 		wg.Go(func() {
 			<-start
-			if err := b.RevokeSubject(ctx, subject, before, before); err != nil {
+			if _, err := b.RevokeSubject(ctx, subject, before, before); err != nil {
 				t.Errorf("RevokeSubject %s: %v", subject, err)
 			}
 		})

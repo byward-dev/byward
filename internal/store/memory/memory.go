@@ -301,18 +301,19 @@ func (s *Store) SetIdPTokens(ctx context.Context, id string, held, sealed []byte
 }
 
 // RevokeSubject implements store.Grants.
-func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) error {
+func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) (grants int, err error) {
 	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
-		return err
+		return 0, err
 	}
 	if subject == "" {
-		return store.ErrInvalid
+		return 0, store.ErrInvalid
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, g := range s.grants {
 		if g.Subject == subject && g.CreatedAt.Before(before) {
 			s.deleteGrantLocked(id)
+			grants++
 		}
 	}
 	for k, c := range s.consents {
@@ -321,7 +322,7 @@ func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at ti
 		}
 	}
 	s.revs = append(s.revs, store.Revocation{Subject: subject, Before: before, At: at})
-	return nil
+	return grants, nil
 }
 
 // RevokeAll implements store.Grants.

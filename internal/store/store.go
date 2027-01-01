@@ -194,9 +194,9 @@ type Grants interface {
 	SetIdPTokens(ctx context.Context, id string, held, sealed []byte) error
 	// RevokeSubject is revoke-user (ADR-0006 §9): it records Revocation{Subject: subject, Before:
 	// before, At: at} and deletes the subject's grants created before `before`, with their codes,
-	// refresh tokens and IdP tokens. It records the cut-off even when the subject has no grants. An
-	// empty subject is ErrInvalid.
-	RevokeSubject(ctx context.Context, subject string, before, at time.Time) error
+	// refresh tokens and IdP tokens; grants is how many. It records the cut-off even when the subject has
+	// no grants. An empty subject is ErrInvalid.
+	RevokeSubject(ctx context.Context, subject string, before, at time.Time) (grants int, err error)
 	// RevokeAll is revoke-all (ADR-0006 §9, incident response): it records Revocation{All: true,
 	// Before: before, At: at} and deletes every grant created before `before`, with their codes,
 	// refresh tokens and IdP tokens, in one atomic step.

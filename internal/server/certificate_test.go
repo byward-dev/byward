@@ -172,7 +172,7 @@ func TestAnExpiredCertificateRefusesToServeButDoctorAndRevokeUserStillWork(t *te
 		t.Fatalf("doctor's expiry check: %+v", expiry)
 	}
 	withStore(t, cfg, func(*sqlite.Store) {}) // the store the proxy kept while its certificate was valid
-	if user, _, err := RevokeUser(context.Background(), cfg, discard, fixtureTenant+":11111111-1111-1111-1111-11111111111a"); err != nil || user == "" {
+	if user, _, _, err := RevokeUser(context.Background(), cfg, discard, fixtureTenant+":11111111-1111-1111-1111-11111111111a"); err != nil || user == "" {
 		t.Fatalf("revoke-user with an expired certificate: %q, %v", user, err)
 	}
 }
