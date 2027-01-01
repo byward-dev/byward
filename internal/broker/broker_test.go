@@ -667,6 +667,7 @@ func TestTheErrorPageShowsOnlySchemeHostAndPathOfARedirectURI(t *testing.T) {
 		{"only the query differs", "https://app.example/cb?MESSAGE", "sent https://app.example/cb; they differ in a part not shown here, such as the query"},
 		{"text that is no URI", "MESSAGE, please call us", "redirect URI <invalid URL> rejected: not an absolute URI"},
 		{"a bidi override and a Braille blank in the path", "https://evil.example/a\u202eb\u2800c", "redirect URI https://evil.example/a%E2%80%AEb%E2%A0%80c rejected: not an absolute URI"},
+		{"an @ in the path", "https://evil.example/@MESSAGE/cb", "registered https://app.example/cb, sent https://evil.example/…"},
 		{"a long path", long, "sent " + long[:199] + "…"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -684,6 +685,21 @@ func TestTheErrorPageShowsOnlySchemeHostAndPathOfARedirectURI(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A registered redirect URI may have an @ in its path: the page still says which host each one names (#1309).
+func TestTheErrorPageNamesTheHostsOfRedirectURIsWithAnAtSign(t *testing.T) {
+	for sent, want := range map[string]string{
+		"https://evil.example/@team/cb": "registered https://app.example/…, sent https://evil.example/… Reference:",
+		"https://app.example/@other/cb": "registered https://app.example/…, sent https://app.example/…; they differ in a part not shown here, such as the query Reference:",
+	} {
+		e := newEnv(t)
+		e.reg.reregister(clientID, "https://app.example/@team/cb")
+		b, _ := io.ReadAll(e.do(t, "GET", "/authorize?"+url.Values{"client_id": {clientID}, "redirect_uri": {sent}}.Encode(), nil, nil).Body)
+		if text := visibleText(string(b)); !strings.Contains(text, want) {
+			t.Errorf("for %s the page says %s\nwant %q", sent, text, want)
+		}
 	}
 }
 

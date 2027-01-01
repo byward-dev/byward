@@ -19,6 +19,6 @@ func DefaultIgnorable(r rune) bool {
 }
 
 // Blank reports whether r shows as an empty space although it is neither White_Space nor
-// default-ignorable: U+2800 BRAILLE PATTERN BLANK and U+1D159 MUSICAL SYMBOL NULL NOTEHEAD (#1309).
-// strconv.IsPrint accepts both.
-func Blank(r rune) bool { return r == '\u2800' || r == '\U0001D159' }
+// default-ignorable: U+2800 BRAILLE PATTERN BLANK, U+FFFC OBJECT REPLACEMENT CHARACTER and U+1D159 MUSICAL
+// SYMBOL NULL NOTEHEAD (#1309). strconv.IsPrint accepts all three.
+func Blank(r rune) bool { return r == '\u2800' || r == '\uFFFC' || r == '\U0001D159' }

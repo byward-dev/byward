@@ -52,7 +52,7 @@ func (e *RedirectError) logText() string { return e.Text(logging.URL) }
 func (e *RedirectError) LogValue() slog.Value { return slog.StringValue(e.logText()) }
 
 // Text is the explanation with each URI as show shows it. When the sent URI then looks like a registered
-// one, it says that they differ in what is not shown.
+// one, it says that they differ in what is not shown, unless neither is shown at all (logging.InvalidURL).
 func (e *RedirectError) Text(show func(string) string) string {
 	if e.Reason == ReasonNotRegistered {
 		registered := make([]string, len(e.Registered))
@@ -60,7 +60,7 @@ func (e *RedirectError) Text(show func(string) string) string {
 			registered[i] = show(u)
 		}
 		sent, differ := show(e.Sent), ""
-		if slices.Contains(registered, sent) {
+		if sent != logging.InvalidURL && slices.Contains(registered, sent) {
 			differ = "; they differ in a part not shown here, such as the query"
 		}
 		return fmt.Sprintf("redirect URI not registered: registered %s, sent %s%s", strings.Join(registered, ", "), sent, differ)

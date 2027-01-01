@@ -199,6 +199,19 @@ func TestRedirectErrorDiagnostics(t *testing.T) {
 	}
 }
 
+// Two URIs that aren't shown at all only look the same: nothing is said about where they differ (#1309).
+func TestARedirectErrorComparesOnlyURIsItShows(t *testing.T) {
+	for sent, want := range map[string]string{
+		"https://b.example/@x": "registered <invalid URL>, sent <invalid URL>",
+		"https://a.example/cb": "registered <invalid URL>, sent https://a.example/cb",
+	} {
+		re := &RedirectError{Reason: ReasonNotRegistered, Registered: []string{"https://a.example/@x"}, Sent: sent}
+		if got := re.logText(); got != "redirect URI not registered: "+want {
+			t.Errorf("logText = %q, want it to end after %q", got, want)
+		}
+	}
+}
+
 // A *RedirectError logged as it is, not through logText, still shows each URI as logs may: scheme,
 // host and path, never user information or a query (ADR-0009 §8), through the proxy's own logger.
 func TestADirectlyLoggedRedirectErrorShowsItsURIsAsLogsMay(t *testing.T) {

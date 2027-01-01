@@ -39,7 +39,7 @@ babs allows custom schemes as an opt-in.
 7. **Limits:** at most 10 redirect URIs per registration, 512 characters each (configurable).
 8. **Diagnostics:** errors say "registered X, sent Y"; logs record scheme, host and path, never
    the query; a mismatch metric by reason. _Amended 2027-01-01 (#1309):_ the error page too shows only scheme, host and
-   path, cut to 200 characters each: anyone can send a user there with a text in the query, and a registered URI's
+   path (only scheme and host when an @ follows the host), cut to 200 characters each: anyone can send a user there with a text in the query, and a registered URI's
    query is no visitor's to read. _Amended 2026-11-17:_ no metric by reason was built, and
    none is planned. A refused redirect URI is reported to whoever sent it: the error page at
    `/authorize`, the OAuth error at `/token` and `/register`. Only DCR counts a refused redirect URI

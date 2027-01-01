@@ -30,8 +30,8 @@ so, with the date they were read; menu names may have changed since.
 2. **Your IdP's sign-in** follows. If you are already signed in there, it may pass without a question.
 3. **The browser returns to the client,** which can now use the server's tools.
 
-Under the app's name, **Trust** says how byward knows the app. A name in quotation marks is only what the app calls
-itself, whatever it says:
+Under the app's name, **Trust** says how byward knows the app. "An app calling itself “X”" means that the name is
+only the app's own word, whatever it says:
 
 - **"Identified by its web address"**: the app published a client metadata document (CIMD).
 - **"Trusted by your operator"**: your operator listed the app or its host as trusted. byward

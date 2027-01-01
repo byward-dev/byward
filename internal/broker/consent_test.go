@@ -234,13 +234,15 @@ func TestAnInvisibleUpstreamNameFallsBackToThePublicHost(t *testing.T) {
 
 // A client whose registered name shows as nothing is named on the consent page by its client ID, so
 // the user always sees which app asks (#739): a name of default-ignorable characters only, which
-// strconv.IsPrint accepts, falls back as a name of format characters does.
+// strconv.IsPrint accepts, falls back as a name of format characters does. The ID is the client's own word
+// too (a CIMD client chose the URL), so the page says so (#1309).
 func TestAClientWhoseNameShowsAsNothingIsNamedByItsClientID(t *testing.T) {
 	for _, name := range []string{"\u3164", "\u034f\ufe0f \u3164", "\u200b"} {
 		e := newEnv(t)
 		e.reg.rename(clientID, name)
 		text := visibleText(e.showConsent(t, nil).body)
-		if !strings.Contains(text, "App "+clientID+" Trust Not verified") {
+		if !strings.Contains(text, "An app calling itself “"+clientID+"” wants to use ") ||
+			!strings.Contains(text, "App “"+clientID+"” (the name it gives itself) Trust Not verified") {
 			t.Errorf("%q: the page does not name the client by its ID: %s", name, text)
 		}
 		if strings.ContainsAny(text, "\u3164\u034f\ufe0f\u200b") {
@@ -261,6 +263,11 @@ func TestClientNamesAreSanitisedForDisplay(t *testing.T) {
 		{"a grapheme joiner padding a real name goes", "Cla\u034fude Code\u034f", "Claude Code"},
 		{"a Braille blank is a space", "a\u2800\u2800b", "a b"}, // shows as blank, printable to strconv and no White_Space (#1309)
 		{"a name of only characters that show as blank falls back", "\u2800 \U0001D159\u00a0", "fallback"},
+		{"an object replacement character is a space", "a\ufffcb", "a b"},
+		{"a name of only combining marks falls back", "\u0301 \u0336\u20dd", "fallback"},
+		{"more than four marks on a character go", "a" + strings.Repeat("\u0316", 9) + "b\u0301", "a" + strings.Repeat("\u0316", 4) + "b\u0301"},
+		{"a mark that goes does not start the count again", "a\u0316\u0316\u200b\u0316\u0316\u200b\u0316", "a\u0316\u0316\u0316\u0316"},
+		{"a Burmese syllable keeps its marks", "\u1019\u103c\u103d\u103e\u1031\u102c\u1037\u103a", "\u1019\u103c\u103d\u103e\u1031\u102c\u1037\u103a"},
 		{"an empty name falls back", "", "fallback"},
 		{"80 characters at most", strings.Repeat("x", 100), strings.Repeat("x", 79) + "…"},
 	} {
@@ -282,20 +289,28 @@ func TestAnUnverifiedAppShowsItsCleanedNameLabelledNotVerified(t *testing.T) {
 	}
 }
 
-// A client nobody vouches for can call itself anything: its name stands in quotation marks that it can't
-// close, and the trust label on a line of its own, so a name can't pass for the page's own words (#1309).
+// A client nobody vouches for can call itself anything, a name that seems to close its quotation marks
+// included, so wherever the name stands the page first says in words that it is the app's own, and the trust
+// label has a line of its own (#1309).
 func TestAClientsNameCannotImitateATrustLabel(t *testing.T) {
-	for _, quote := range []string{"", `"`, "”", "“", "„", "‟", "＂", "″", "‶", "‴", "〝", "〞", "〟", "❝", "❞", "ʺ", "˝", "ˮ", "״", "〃", "⁗", "🙷",
-		"''", "’’", "‘‘", "′′", "``", "´´", "ʼʼ", "’”", "”’", `""`} {
+	for quote, shown := range map[string]string{"": "", `"`: "'", "”": "'", "“": "'", "＂": "'", "″": "'", "❞": "'", "״": "'", "''": "'", "’’": "'", "’”": "'", `""`: "'",
+		"\u055a\u055a": "\u055a\u055a", "\u02ca\u02ca": "\u02ca\u02ca", "\u02f6": "\u02f6"} { // no list has every lookalike
 		e := newEnv(t)
 		e.reg.rename(unverifiedID, "Claude"+quote+" Trust Trusted by your operator")
 		text := visibleText(e.showConsent(t, url.Values{"client_id": {unverifiedID}}).body)
-		inside := "Claude" + strings.Repeat("'", min(1, len(quote))) + " Trust Trusted by your operator"
-		if want := "App “" + inside + "” (the name it gives itself) Trust Not verified Returns to"; !strings.Contains(text, want) {
-			t.Errorf("with %q in the name, the page says %s\nwant %q in it", quote, text, want)
+		name := "“Claude" + shown + " Trust Trusted by your operator”"
+		for _, want := range []string{
+			"Allow an app calling itself " + name + " to use mcp.example.com?", // the title
+			"An app calling itself " + name + " wants to use mcp.example.com as you",
+			"App " + name + " (the name it gives itself) Trust Not verified Returns to",
+			"I want to allow the app calling itself " + name + " to use mcp.example.com as me",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("with %q in the name, the page says %s\nwant %q in it", quote, text, want)
+			}
 		}
-		if n := strings.Count(text, "“"+inside+"”"); n != 4 { // the title, the heading, the App line and the box
-			t.Errorf("the name stands in quotation marks %d times, want 4: %s", n, text)
+		if n := strings.Count(text, name); n != 4 {
+			t.Errorf("the name stands %d times, want only the 4 above: %s", n, text)
 		}
 	}
 }
@@ -305,6 +320,9 @@ func TestOnlyAVouchedClientsNameStandsWithoutQuotationMarks(t *testing.T) {
 	for trust, wantOwn := range map[registration.TrustLevel]bool{registration.Verified: false, registration.Domain: true, registration.NotVerified: true} {
 		if name, own := ownName(staticClient{name: "O’Brien's App", trust: trust}); own != wantOwn || name != "O’Brien's App" {
 			t.Errorf("a client of trust %q is shown as %q, its own word: %v; want %v", trust, name, own, wantOwn)
+		}
+		if name, own := ownName(staticClient{id: "https://app.example/client.json", name: "\u3164", trust: trust}); own != wantOwn || name != "https://app.example/client.json" {
+			t.Errorf("a client of trust %q without a name is shown as %q, its own word: %v; want its ID and %v", trust, name, own, wantOwn)
 		}
 	}
 }
