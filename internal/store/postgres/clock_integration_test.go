@@ -1,0 +1,201 @@
+//go:build integration
+
+package postgres
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/byward-dev/byward/internal/store"
+)
+
+// dbClock gives database db a clock_timestamp of its own, which the stores opened with ownClock read in place
+// of the server's: public comes before pg_catalog in their search_path
+// (postgresql.org/docs/current/runtime-config-client.html). set changes what it returns, an SQL expression.
+func dbClock(t *testing.T, srv *server, db string) (set func(sql string)) {
+	t.Helper()
+	c := srv.conn(t, db)
+	set = func(sql string) {
+		t.Helper()
+		_, err := c.Exec(ctx, "CREATE OR REPLACE FUNCTION public.clock_timestamp() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT "+sql+" $$")
+		must(t, err)
+	}
+	set("pg_catalog.clock_timestamp()")
+	return set
+}
+
+// ownClock is the DSN parameter with which a store reads dbClock's clock.
+const ownClock = "search_path=public,pg_catalog"
+
+// clockAhead is the server's clock moved ahead by d, for dbClock.
+func clockAhead(d time.Duration) string {
+	return fmt.Sprintf("pg_catalog.clock_timestamp() + interval '%d seconds'", int64(d/time.Second))
+}
+
+// openOnCallersTime opens a store on a new database whose clock decides nothing, so that only the times a
+// test passes do: greatest and least ignore a NULL (postgresql.org/docs/current/functions-conditional.html).
+// It is for tests with fixed times; a look for a restore fails on it.
+func openOnCallersTime(t *testing.T, srv *server) (*Store, string) {
+	t.Helper()
+	db := srv.newDatabase(t)
+	set := dbClock(t, srv, db)
+	s := srv.openOn(t, db, ownClock)
+	set("NULL::timestamptz")
+	return s, db
+}
+
+// A difference above the limit warns when a store opens, as an operator command does, and while it runs,
+// naming the side this host is on; once the clocks agree the log says so. It is no error.
+func aClockThatDiffersFromTheDatabasesWarns(t *testing.T, srv *server) {
+	const reason = `"reason":"store_clock_difference"`
+	for _, tc := range []struct {
+		name  string
+		ahead time.Duration // the database's clock
+		warns string        // "" for none
+	}{
+		{"within the limit", 5 * time.Second, ""},
+		{"this host two hours behind", 2 * time.Hour, "2h0m0s behind the database's"},
+		{"this host two hours ahead", -2 * time.Hour, "2h0m0s ahead of the database's"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := srv.newDatabase(t)
+			set := dbClock(t, srv, db)
+			check := func(out, when string) {
+				t.Helper()
+				if n := strings.Count(out, reason); tc.warns == "" && n != 0 || tc.warns != "" && (n != 1 || !strings.Contains(out, tc.warns)) {
+					t.Errorf("%s: want one warning %q (none when empty), got:\n%s", when, tc.warns, out)
+				}
+			}
+			running, runningLogs := openLogged(t, srv, db, ownClock)
+			set(clockAhead(tc.ahead))
+			_, openLogs := openLogged(t, srv, db, ownClock)
+			check(openLogs.String(), "at open")
+			look(t, running)
+			look(t, running)
+			check(runningLogs.String(), "while running")
+			set(clockAhead(0))
+			look(t, running)
+			if agreed := strings.Contains(runningLogs.String(), `"reason":"store_clock_agrees"`); agreed != (tc.warns != "") {
+				t.Errorf("said that the clocks agree again: %v, want it only after a warning:\n%s", agreed, runningLogs.String())
+			}
+		})
+	}
+}
+
+// A replica whose clock is a day fast collects: what is still live by the database's clock stays, in every
+// table it would have been deleted from.
+func aFastReplicasCollectionDeletesNothingEarly(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	c := srv.conn(t, db)
+	now := time.Now()
+	g := grant("live", "tid:a")
+	g.CreatedAt, g.ExpiresAt = now, now.Add(time.Hour)
+	_, _, err := s.CreateGrant(ctx, g, 0)
+	must(t, err)
+	g.ID = "revoked"
+	_, _, err = s.CreateGrant(ctx, g, 0)
+	must(t, err)
+	must(t, s.RevokeGrant(ctx, "revoked", now))
+	must(t, s.RevokeAll(ctx, now.Add(-time.Minute), now))
+	must(t, s.SpendLogin(ctx, sha256.Sum256([]byte("l")), now, now.Add(time.Minute)))
+	must(t, s.SpendAssertion(ctx, sha256.Sum256([]byte("a")), now, now.Add(time.Minute)))
+
+	must(t, s.Collect(ctx, now.Add(48*time.Hour)))
+	for table, want := range map[string]int{"grants": 1, "revocations": 2, "spent_logins": 1, "spent_assertions": 1} {
+		if n := count(t, c, table); n != want {
+			t.Errorf("%s: %d rows after the fast replica's collection, want %d", table, n, want)
+		}
+	}
+}
+
+// What a host whose clock is two hours behind writes is kept as long as anyone's: a revocation for its
+// whole retention, a spent record for as long as that host accepts what it spent. The cut-off itself
+// stays as that host gave it.
+func aSlowHostsRecordsAreKeptAsLongAsAnyones(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	c := srv.conn(t, db)
+	now := time.Now()
+	slow := now.Add(-2 * time.Hour)
+	g := grant("g", "tid:a")
+	g.CreatedAt, g.ExpiresAt = slow.Add(-time.Minute), now.Add(time.Hour)
+	_, _, err := s.CreateGrant(ctx, g, 0)
+	must(t, err)
+	must(t, s.RevokeGrant(ctx, "g", slow))
+	_, err = s.RevokeSubject(ctx, "tid:b", slow, slow)
+	must(t, err)
+	must(t, s.RevokeAll(ctx, slow, slow))
+	const life = 10 * time.Minute
+	must(t, s.SpendLogin(ctx, sha256.Sum256([]byte("l")), slow, slow.Add(life)))
+	must(t, s.SpendAssertion(ctx, sha256.Sum256([]byte("a")), slow, slow.Add(life)))
+	_, _, err = s.AnswerFlow(ctx, sha256.Sum256([]byte("f")), true, slow, slow.Add(life))
+	must(t, err)
+
+	revs, err := s.Revocations(ctx)
+	must(t, err)
+	if len(revs) != 3 {
+		t.Fatalf("%d revocations, want 3", len(revs))
+	}
+	for _, r := range revs {
+		if r.At.Before(now.Add(-time.Second)) || !r.Before.Equal(ts(slow)) {
+			t.Errorf("revocation %+v: want At by the database's clock and Before as given, %v", r, slow)
+		}
+	}
+	rows := func(from string) (n int) {
+		must(t, c.QueryRow(ctx, "SELECT count(*) FROM "+from+" AS r").Scan(&n))
+		return n
+	}
+	// The records as they are left just before the end of their keep by a correct clock, and after it.
+	for _, tc := range []struct {
+		rows string
+		keep time.Duration
+	}{
+		{"spent_logins", life + store.ClockMargin}, {"spent_assertions", life + store.ClockMargin}, {"consent_answers", life + store.ClockMargin},
+		{"(SELECT FROM revocations WHERE grant_id <> '')", store.GrantRevocationRetention}, {"(SELECT FROM revocations WHERE grant_id = '')", store.CutOffRetention},
+	} {
+		before := rows(tc.rows)
+		_, err := s.collect(ctx, now.Add(tc.keep-time.Second), collectBatch)
+		must(t, err)
+		if n := rows(tc.rows); n != before || n == 0 {
+			t.Errorf("%s: %d rows a second before their keep ends, want all %d", tc.rows, n, before)
+		}
+		_, err = s.collect(ctx, now.Add(tc.keep+time.Minute), collectBatch)
+		must(t, err)
+		if n := rows(tc.rows); n != 0 {
+			t.Errorf("%s: %d rows a minute after their keep ended, want none", tc.rows, n)
+		}
+	}
+}
+
+// A replica whose clock is eight days behind the database's keeps its heartbeat through the collections of
+// the others, so it takes nothing for a restore.
+func aReplicaEightDaysBehindKeepsItsHeartbeat(t *testing.T, srv *server) {
+	db := srv.newDatabase(t)
+	dbClock(t, srv, db)(clockAhead(8 * 24 * time.Hour))
+	slow := srv.openOn(t, db, ownClock)
+	look(t, slow)
+	must(t, srv.openOn(t, db, ownClock).Collect(ctx, time.Now().Add(8*24*time.Hour))) // a replica on the database's time
+	look(t, slow)
+	var n int
+	must(t, srv.conn(t, db).QueryRow(ctx, "SELECT count(*) FROM meta WHERE key = $1", slow.heart.key).Scan(&n))
+	if n != 1 {
+		t.Fatal("the slow replica's heartbeat is gone")
+	}
+}
+
+// The heartbeat right after a new epoch carries the database's clock too.
+func aNewEpochsHeartbeatCarriesTheDatabasesClock(t *testing.T, srv *server) {
+	db := srv.newDatabase(t)
+	dbClock(t, srv, db)(clockAhead(8 * 24 * time.Hour))
+	s := srv.openOn(t, db, ownClock)
+	if restored, _, err := s.StartEpoch(ctx, 1); err != nil || !restored {
+		t.Fatalf("StartEpoch: restored=%v, %v", restored, err)
+	}
+	var v int64
+	must(t, srv.conn(t, db).QueryRow(ctx, "SELECT value FROM meta WHERE key = $1", s.heart.key).Scan(&v))
+	if at := time.UnixMicro(v); at.Before(time.Now().Add(7 * 24 * time.Hour)) {
+		t.Fatalf("the heartbeat carries %v, want the database's time, 8 days on", at)
+	}
+}

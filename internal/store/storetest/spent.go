@@ -30,7 +30,7 @@ var spentRecords = []struct {
 }
 
 // CollectDropsExpiredSpent checks that Collect drops spent logins, spent client assertions and
-// consent answers once they expire, so no record outgrows a lifetime's worth. An expired one already counts as
+// consent answers once store.ClockMargin has passed since they expired, no sooner, so no record outgrows a lifetime's worth. An expired one already counts as
 // absent, so Run cannot see it collected: open returns a new store with rows, the adapter's own
 // count of a record's rows in that store, which shows it.
 func CollectDropsExpiredSpent(t *testing.T, open func(t *testing.T) (store.Store, func(Spent) int)) {
@@ -38,13 +38,13 @@ func CollectDropsExpiredSpent(t *testing.T, open func(t *testing.T) (store.Store
 		t.Run(string(tc.kind), func(t *testing.T) {
 			s, rows := open(t)
 			must(t, tc.spend(s, ctx, sha256.Sum256([]byte("x")), t0, t0.Add(time.Minute)))
-			must(t, s.Collect(ctx, t0.Add(30*time.Second)))
+			must(t, s.Collect(ctx, t0.Add(time.Minute+store.ClockMargin-tick)))
 			if n := rows(tc.kind); n != 1 {
-				t.Fatalf("before expiry: %d rows, want 1", n)
+				t.Fatalf("before the margin ends: %d rows, want 1", n)
 			}
-			must(t, s.Collect(ctx, t0.Add(time.Minute)))
+			must(t, s.Collect(ctx, t0.Add(time.Minute+store.ClockMargin)))
 			if n := rows(tc.kind); n != 0 {
-				t.Fatalf("at expiry: %d rows, want 0", n)
+				t.Fatalf("at its end: %d rows, want 0", n)
 			}
 		})
 	}

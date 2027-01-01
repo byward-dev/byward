@@ -39,7 +39,8 @@ type Options struct {
 	// exist or holds none, store.ErrOlderSchema or store.ErrNewerSchema at another version.
 	MustExist bool
 	// Log takes the warnings that the store relay's LISTEN connection receives no notifications
-	// (notify.go), and that a lost heartbeat leaves a restore in doubt (FindRestore); nil discards them.
+	// (notify.go), that a lost heartbeat leaves a restore in doubt (FindRestore), and that this host's clock
+	// and the database's differ (clock.go); nil discards them.
 	Log *slog.Logger
 }
 
@@ -49,6 +50,7 @@ type Store struct {
 	mark   mark       // this replica's view of store_writes and the epoch, for restore detection
 	listen *listener  // the relay's LISTEN connection (notify.go)
 	heart  *heartbeat // finds the restores mark cannot (heartbeat.go)
+	clock  clockWatch // compares this host's clock with the database's (clock.go)
 	log    *slog.Logger
 }
 
@@ -85,10 +87,13 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 	}, log), log: log, heart: newHeartbeat()}
 	// The epoch at Open is the first one this replica has seen: a restore found by its first check
 	// starts a new epoch, unless another replica already has.
-	if err := pool.QueryRow(ctx, epochSQL).Scan(&s.mark.epoch); err != nil {
+	var dbNow time.Time
+	before := time.Now()
+	if err := pool.QueryRow(ctx, "SELECT "+epochSQL+", clock_timestamp()").Scan(&s.mark.epoch, &dbNow); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("postgres store: epoch: %w", err)
 	}
+	s.clock.observe(ctx, log, before, dbNow)
 	return s, nil
 }
 
@@ -289,7 +294,7 @@ func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at ti
 		if _, err := tx.Exec(ctx, "DELETE FROM consents WHERE subject = $1 AND approved_at < $2", subject, ts(before)); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO revocations (grant_id, subject, before, at) VALUES ('', $1, $2, $3)",
+		_, err = tx.Exec(ctx, "INSERT INTO revocations (grant_id, subject, before, at) VALUES ('', $1, $2, "+revokedAt("$3")+")",
 			subject, ts(before), ts(at))
 		return err
 	})
@@ -308,7 +313,7 @@ func (s *Store) RevokeAll(ctx context.Context, before, at time.Time) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM consents WHERE approved_at < $1", ts(before)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO revocations (grant_id, subject, scope, before, at) VALUES ('', '', 'all', $1, $2)",
+		_, err := tx.Exec(ctx, "INSERT INTO revocations (grant_id, subject, scope, before, at) VALUES ('', '', 'all', $1, "+revokedAt("$2")+")",
 			ts(before), ts(at))
 		return err
 	})
@@ -497,11 +502,17 @@ const collectBatch = 10000
 // Each call first commits one store_writes value, even when another replica collects: it is the
 // mark of a replica that has made no write of its own since it started, so a restore after its
 // first collection is still found (ADR-0007 §9). One per call, not one per pass (collect).
+//
+// What has expired is judged by the earlier of now and the database's clock (#1317): a replica whose clock
+// is fast deletes nothing early. With the database's clock behind, rows go later.
 func (s *Store) Collect(ctx context.Context, now time.Time) error {
-	if err := s.inTx(ctx, pgx.ReadCommitted, func(pgx.Tx) error { return nil }); err != nil {
+	var upTo time.Time
+	if err := s.inTx(ctx, pgx.ReadCommitted, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "SELECT least($1::timestamptz, clock_timestamp())", ts(now)).Scan(&upTo)
+	}); err != nil {
 		return fmt.Errorf("postgres store: collect: %w", err)
 	}
-	_, err := s.collect(ctx, now, collectBatch)
+	_, err := s.collect(ctx, upTo, collectBatch)
 	return err
 }
 
@@ -513,7 +524,7 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 // before CheckRestore sees it, and an expired row is no write a restore must find. Collect takes
 // the one value a collection needs.
 func (s *Store) collect(ctx context.Context, now time.Time, batch int) (passes int, err error) {
-	n := ts(now)
+	n, spent := ts(now), ts(now.Add(-store.ClockMargin))
 	for _, q := range []struct {
 		table, where string
 		arg          any
@@ -524,9 +535,9 @@ func (s *Store) collect(ctx context.Context, now time.Time, batch int) (passes i
 		{"revocations", "at <= $1 AND grant_id <> ''", ts(now.Add(-store.GrantRevocationRetention))},
 		{"revocations", "at <= $1 AND grant_id = ''", ts(now.Add(-store.CutOffRetention))},
 		{"consents", "expires_at <= $1", n},
-		{"spent_logins", "expires_at <= $1", n},
-		{"spent_assertions", "expires_at <= $1", n},
-		{"consent_answers", "expires_at <= $1", n},
+		{"spent_logins", "expires_at <= $1", spent},
+		{"spent_assertions", "expires_at <= $1", spent},
+		{"consent_answers", "expires_at <= $1", spent},
 		{"gateway_events", "at <= $1", ts(now.Add(-store.EventRetention))},
 		{"gateway_relay", "expires_at <= $1", n},
 		{"clients", "expires_at <= $1", n},
@@ -564,6 +575,18 @@ func (s *Store) collect(ctx context.Context, now time.Time, batch int) (passes i
 	return passes, nil
 }
 
+// revokedAt is the SQL for a revocation's at, given the placeholder of the caller's time: the later of that
+// and the database's clock. Its retention counts from at, so one written by a host whose clock is behind is
+// kept as long as any other (#1317). What it revokes, before, stays as the caller gave it.
+func revokedAt(at string) string { return "greatest(" + at + "::timestamptz, clock_timestamp())" }
+
+// spentUntil is the SQL for the expiry of a spent record, given the placeholders of the caller's expiry and
+// time: at least as long from now by the database's clock as the caller's clock gives it. A replica
+// whose clock is behind accepts what it spent for that long, and Collect keeps the record as long (#1317).
+func spentUntil(expiresAt, now string) string {
+	return "greatest(" + expiresAt + "::timestamptz, clock_timestamp() + (" + expiresAt + "::timestamptz - " + now + "::timestamptz))"
+}
+
 // SpendLogin implements store.Logins.
 func (s *Store) SpendLogin(ctx context.Context, hash [sha256.Size]byte, now, expiresAt time.Time) error {
 	if err := store.CheckSpend(now, expiresAt); err != nil {
@@ -572,7 +595,7 @@ func (s *Store) SpendLogin(ctx context.Context, hash [sha256.Size]byte, now, exp
 	return s.write(ctx, func(tx pgx.Tx) error {
 		// One conditional statement (ADR-0007 §2): it inserts, or replaces only an expired record;
 		// no row affected means a live one exists.
-		tag, err := tx.Exec(ctx, `INSERT INTO spent_logins (hash, expires_at) VALUES ($1, $2)
+		tag, err := tx.Exec(ctx, `INSERT INTO spent_logins (hash, expires_at) VALUES ($1, `+spentUntil("$2", "$3")+`)
 			ON CONFLICT (hash) DO UPDATE SET expires_at = excluded.expires_at WHERE spent_logins.expires_at <= $3`,
 			hash[:], ts(expiresAt), ts(now))
 		if err != nil {
@@ -591,7 +614,7 @@ func (s *Store) SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now,
 		return err
 	}
 	return s.write(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO spent_assertions (hash, expires_at) VALUES ($1, $2)
+		tag, err := tx.Exec(ctx, `INSERT INTO spent_assertions (hash, expires_at) VALUES ($1, `+spentUntil("$2", "$3")+`)
 			ON CONFLICT (hash) DO UPDATE SET expires_at = excluded.expires_at WHERE spent_assertions.expires_at <= $3`,
 			hash[:], ts(expiresAt), ts(now))
 		if err != nil {
@@ -699,7 +722,7 @@ func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bo
 	err = s.write(ctx, func(tx pgx.Tx) error { // write retries the whole function, so it sets both results each time
 		// As SpendLogin: it inserts, or replaces only an expired record; no row affected means a
 		// live answer exists, which this transaction then reads.
-		tag, err := tx.Exec(ctx, `INSERT INTO consent_answers (hash, allow, expires_at) VALUES ($1, $2, $3)
+		tag, err := tx.Exec(ctx, `INSERT INTO consent_answers (hash, allow, expires_at) VALUES ($1, $2, `+spentUntil("$3", "$4")+`)
 			ON CONFLICT (hash) DO UPDATE SET allow = excluded.allow, expires_at = excluded.expires_at
 			WHERE consent_answers.expires_at <= $4`,
 			hash[:], allow, ts(expiresAt), ts(now))
@@ -876,7 +899,7 @@ func endGrant(ctx context.Context, tx pgx.Tx, id string, at time.Time) error {
 	if tag.RowsAffected() == 0 {
 		return store.ErrNotFound
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO revocations (grant_id, subject, before, at) VALUES ($1, '', $2, $2)", id, ts(at))
+	_, err = tx.Exec(ctx, "INSERT INTO revocations (grant_id, subject, before, at) VALUES ($1, '', $2, "+revokedAt("$2")+")", id, ts(at))
 	return err
 }
 

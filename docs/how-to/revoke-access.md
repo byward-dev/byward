@@ -118,7 +118,7 @@ error and in each running proxy's audit stream ([where it is recorded](#where-an
   revocation per `user_key` and `reason` within a few seconds.
 
 A proxy records only the revocations made after it started, by the clock of the host that ran the
-command: one made while no proxy runs, or within a clock difference of a proxy's start, is only on
+command or, on PostgreSQL, the database's when that is later: one made while no proxy runs, or within a clock difference of a proxy's start, is only on
 the command's standard error. When you run the command as a job, collect its output too.
 
 ## One app

@@ -789,7 +789,7 @@ func (s *Store) Revocations(ctx context.Context) ([]store.Revocation, error) {
 
 // Collect implements store.Collector.
 func (s *Store) Collect(ctx context.Context, now time.Time) error {
-	n := micros(now)
+	n, spent := micros(now), micros(now.Add(-store.ClockMargin))
 	return s.write(ctx, func(tx *sql.Tx) error {
 		for _, q := range []struct {
 			sql string
@@ -801,9 +801,9 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			{"DELETE FROM revocations WHERE at <= ? AND grant_id <> ''", micros(now.Add(-store.GrantRevocationRetention))},
 			{"DELETE FROM revocations WHERE at <= ? AND grant_id = ''", micros(now.Add(-store.CutOffRetention))},
 			{"DELETE FROM consents WHERE expires_at <= ?", n},
-			{"DELETE FROM spent_logins WHERE expires_at <= ?", n},
-			{"DELETE FROM spent_assertions WHERE expires_at <= ?", n},
-			{"DELETE FROM consent_answers WHERE expires_at <= ?", n},
+			{"DELETE FROM spent_logins WHERE expires_at <= ?", spent},
+			{"DELETE FROM spent_assertions WHERE expires_at <= ?", spent},
+			{"DELETE FROM consent_answers WHERE expires_at <= ?", spent},
 			{"DELETE FROM gateway_events WHERE at <= ?", micros(now.Add(-store.EventRetention))},
 			{"DELETE FROM clients WHERE expires_at <= ?", n},
 			{"DELETE FROM clients WHERE used_at IS NULL AND created_at <= ?", micros(now.Add(-store.UnusedClientLifetime))},

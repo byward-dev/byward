@@ -1728,11 +1728,19 @@ func TestAuthorizeRefusesARequestItCannotKeepInTheLoginCookie(t *testing.T) {
 // deletes them with the grant (storetest RevokeGrantDeletesItsRowsAndRecordsARevocation,
 // RevokeSubjectCutsOffEarlierGrants).
 func TestRevocationsOutliveTheTokensAndLoginsTheyCover(t *testing.T) {
-	if lifetime := MaxAccessLifetime + token.Leeway; store.GrantRevocationRetention <= lifetime {
-		t.Errorf("store.GrantRevocationRetention %v is not longer than the access token lifetime %v", store.GrantRevocationRetention, lifetime)
+	if lifetime := MaxAccessLifetime + token.Leeway; store.GrantRevocationRetention < lifetime+store.ClockMargin {
+		t.Errorf("store.GrantRevocationRetention %v does not outlast the access token lifetime %v by the clock margin", store.GrantRevocationRetention, lifetime)
 	}
 	if store.CutOffRetention <= LoginLifetime {
 		t.Errorf("store.CutOffRetention %v is not longer than the login lifetime %v", store.CutOffRetention, LoginLifetime)
+	}
+}
+
+// Two replicas that are each just within the clock warning's limit of the database still accept each other's
+// tokens (#1317).
+func TestReplicasWithinTheClockLimitAreWithinTheLeewayOfEachOther(t *testing.T) {
+	if between := 2 * store.ClockLimit; between > token.Leeway || between > idp.Leeway {
+		t.Errorf("two replicas can be %v apart without a warning, over the leeway %v or %v", between, token.Leeway, idp.Leeway)
 	}
 }
 

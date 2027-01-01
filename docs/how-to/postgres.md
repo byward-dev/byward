@@ -153,6 +153,25 @@ replica it reached.
   most 8 MiB) and then its outcome (at most 16 MiB). Past that none is returned, and the store's
   cleanup deletes them.
 
+## Clocks
+
+**Synchronize the clocks of every replica, of the hosts that run operator commands and of the database (NTP).** Since
+v0.11.0, byward compares its own clock with the database's when it opens the store, operator commands included, and
+every 5 s while it runs. Above 15 s it warns (`"reason":"store_clock_difference"`), at most once an hour while
+that lasts, and says so when the clocks agree again (`"reason":"store_clock_agrees"`). Token checks allow 30 s
+between two clocks; two replicas within 15 s of the database stay inside that.
+
+byward never refuses to start or to serve for it, and `/readyz` stays ready: the database's clock may be the wrong one.
+`byward doctor` doesn't check it, since it never opens the store.
+
+| Wrong clock | What happens |
+|---|---|
+| A replica's, fast | It refuses tokens and sign-ins early. It deletes nothing early: expired rows go by the earlier of its clock and the database's |
+| A replica's, slow | It accepts tokens, and a rotated refresh token, for that much too long. More than 5 minutes slow, it can also accept a used sign-in or client assertion again that another replica had recorded, once that record is deleted |
+| The host's of `revoke-user` or `revoke-all`, slow | Sign-ins made in the last moments before the command can survive it, up to the difference. The revocation is kept as long as any other |
+| The database's, slow | Expired rows are deleted that much later, so the store grows meanwhile. Nothing is lost |
+| The database's, fast | The replicas warn. Nothing is deleted early |
+
 ## Backup and restore
 
 Back up with `pg_dump`, or with your database service's backups and point-in-time recovery.
@@ -181,9 +200,6 @@ epoch whatever the replicas found, and it is the only way to cover these cases:
   replica has run for longer: the new replica has stored one heartbeat, and only warns in the same way;
 - a replica that hasn't looked for over three days, such as on a suspended machine: it warns
   (`"reason":"store_heartbeat_expired"`) when its heartbeat is gone.
-
-**Keep the replicas' clocks synchronized (NTP).** A replica whose clock is 7 days or more behind another's loses its
-heartbeat each time the other removes old ones, every 5 minutes. It takes that for a restore, and everyone signs in again.
 
 **After a failover to an asynchronous standby, repeat the revocations of the last seconds.** It can lose the last
 committed transactions, a `revoke-user` or `revoke-all` among them, and byward can't always tell:

@@ -93,7 +93,7 @@ func (s *Store) StartEpoch(ctx context.Context, seen int64) (restored bool, epoc
 	if err != nil {
 		return false, 0, err
 	}
-	_ = s.beat(ctx, 0, time.Now()) // the epoch has started whatever becomes of it; the next look stores one
+	_ = s.beat(ctx, 0, r.now) // the epoch has started whatever becomes of it; the next look stores one
 	return r.restored, r.epoch, nil
 }
 
@@ -101,6 +101,7 @@ func (s *Store) StartEpoch(ctx context.Context, seen int64) (restored bool, epoc
 type restore struct {
 	restored bool
 	epoch    int64
+	now      time.Time // the database's clock
 }
 
 // findRestore reads the sequence and the heartbeat: found is true, with the epoch this replica has seen,
@@ -113,16 +114,18 @@ func (s *Store) findRestore(ctx context.Context) (seen int64, found bool, epoch 
 	writes, seen := s.mark.get()
 	var last, beat int64
 	var called bool
-	if err := s.pool.QueryRow(ctx, "SELECT last_value, is_called, "+epochSQL+", coalesce((SELECT value FROM meta WHERE key = $1), 0) FROM store_writes", s.heart.key).Scan(&last, &called, &epoch, &beat); err != nil {
+	var now time.Time // the database's clock, which every heartbeat carries (heartbeat.go)
+	before := time.Now()
+	if err := s.pool.QueryRow(ctx, "SELECT last_value, is_called, "+epochSQL+", coalesce((SELECT value FROM meta WHERE key = $1), 0), clock_timestamp() FROM store_writes", s.heart.key).Scan(&last, &called, &epoch, &beat, &now); err != nil {
 		return 0, false, 0, fmt.Errorf("postgres store: restore check: %w", err)
 	}
+	s.clock.observe(ctx, s.log, before, now)
 	if !called {
 		last = 0 // a sequence nothing has taken from yet
 	}
 	if last < writes {
 		return seen, true, seen, nil
 	}
-	now := time.Now()
 	switch s.heart.judge(beat, now) {
 	case older:
 		return seen, true, seen, nil
@@ -176,7 +179,7 @@ func (s *Store) newEpoch(ctx context.Context, seen int64) (restore, error) {
 			if _, err := tx.Exec(ctx, "DELETE FROM meta WHERE key = $1", s.heart.key); err != nil {
 				return err
 			}
-			return tx.QueryRow(ctx, "SELECT nextval('store_writes')").Scan(&writes)
+			return tx.QueryRow(ctx, "SELECT nextval('store_writes'), clock_timestamp()").Scan(&writes, &r.now)
 		})
 	})
 	if err != nil {
