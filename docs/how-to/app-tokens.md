@@ -144,6 +144,8 @@ hour, so set it per run.
 
 Every request, since an app has no grant (ADR-0022 §3, §4):
 
+- the token is at most 16 KiB: a longer one is refused unread. That is room for several hundred short app roles,
+  or some 90 of Entra's longest (120 characters);
 - the signature, from the tenant's keys, with `alg` `RS256` and header `typ` `JWT`;
 - `iss`: the v2 issuer of the configured tenant, and
   `ver` 2.0; `aud`: the proxy's client ID only;
@@ -164,7 +166,7 @@ other way.
 
 | Answer | When |
 |---|---|
-| `401 invalid_token` | the token is invalid, expired, issued 29 hours ago or more, a user's, or revoked, or the tenant's keys could not be fetched, or the revocation list could not be checked |
+| `401 invalid_token` | the token is invalid, longer than 16 KiB, expired, issued 29 hours ago or more, a user's, or revoked, or the tenant's keys could not be fetched, or the revocation list could not be checked |
 | `403 insufficient_scope` | the token is valid, but the caller lacks a role or is not on a list |
 
 ## What the upstream sees

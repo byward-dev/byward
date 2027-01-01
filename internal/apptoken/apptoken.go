@@ -35,12 +35,19 @@ const (
 	Delegated       = "delegated"
 	KeysUnavailable = "keys_unavailable"
 	// TooOld is a token past store.AppTokenMaxAge that has not expired.
-	TooOld        = "too_old"
+	TooOld = "too_old"
+	// TooLong is a token over MaxLen, refused unread.
+	TooLong       = "too_long"
 	Revoked       = "revoked"
 	DenyListStale = "deny_list_stale"
 	// The gate's refusals are "denied_" and the rule: denied_role, denied_client, denied_tenant.
 	deniedPrefix = "denied_"
 )
+
+// MaxLen bounds a token before anything of it is parsed: anyone can send one, and no rate limit comes
+// first (#1344). It is a proxy token's limit too (token.MaxLen). Entra documents no longest token; this
+// one holds some 90 app roles of the longest value Entra takes, 120 characters, and byward needs one.
+const MaxLen = 16 << 10
 
 // MaxTracked bounds the token IDs remembered for first-use audit records. While that many are
 // tracked, each request with an untracked token is recorded, until tracked tokens expire: more
@@ -91,6 +98,9 @@ func New(cfg Config) (*Validator, error) {
 // is good until its exp or store.AppTokenMaxAge after its iat, whichever is first, so no token
 // outlives the cut-off that covers it; the identity's ExpiresAt is that end. Only the exp has a leeway.
 func (v *Validator) Validate(ctx context.Context, raw string) (resource.Identity, error) {
+	if len(raw) > MaxLen {
+		return v.reject(resource.ErrInvalid, TooLong, nil)
+	}
 	app, err := v.cfg.Verifier.VerifyApp(ctx, raw)
 	if err != nil {
 		switch {

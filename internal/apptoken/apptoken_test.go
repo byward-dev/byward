@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ type fixture struct {
 	outcomes []string
 }
 
-func newFixture(t *testing.T, ver verifier, deny denyList) *fixture {
+func newFixture(t *testing.T, ver Verifier, deny denyList) *fixture {
 	t.Helper()
 	g, err := gate.NewApp(gate.AppRules{Roles: []string{"MCP.Invoke"}, ClientIDs: []string{caller}, Tenants: []string{tenant}})
 	if err != nil {
@@ -136,6 +137,18 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 				t.Fatalf("outcomes = %v, want [%s]", f.outcomes, tc.outcome)
 			}
 		})
+	}
+}
+
+// A token is read up to 16 KiB; one byte more and the verifier never sees it (#1344).
+func TestATokenOver16KiBIsRefusedUnread(t *testing.T) {
+	for n, want := range map[int]string{16384: "[accepted]", 16385: "[too_long]"} {
+		ver := &switchable{app: goodApp()}
+		f := newFixture(t, ver, denyList{})
+		_, err := f.v.Validate(context.Background(), strings.Repeat("x", n))
+		if read := ver.asked > 0; fmt.Sprint(f.outcomes) != want || read != (want == "[accepted]") || errors.Is(err, resource.ErrInvalid) == read {
+			t.Errorf("a token of %d bytes: outcomes %v, verifier asked %d times, err %v; want %s", n, f.outcomes, ver.asked, err, want)
+		}
 	}
 }
 
@@ -320,9 +333,15 @@ func TestAFullTrackingSetIsSweptAtMostOnceASecond(t *testing.T) {
 	}
 }
 
-type switchable struct{ app idp.App }
+type switchable struct {
+	app   idp.App
+	asked int // VerifyApp calls
+}
 
-func (s *switchable) VerifyApp(context.Context, string) (idp.App, error) { return s.app, nil }
+func (s *switchable) VerifyApp(context.Context, string) (idp.App, error) {
+	s.asked++
+	return s.app, nil
+}
 
 func TestAValidatorWithoutAVerifierGateOrDenyListRefusesToBuild(t *testing.T) {
 	g, _ := gate.NewApp(gate.AppRules{Roles: []string{"r"}})

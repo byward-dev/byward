@@ -105,6 +105,40 @@ func (p *appProxy) metric(t *testing.T, line string) bool {
 	return strings.Contains(internalMetrics(t, p.internal), line)
 }
 
+// An app-only token is read up to 16 KiB (#1344): one near it, valid and with many roles, is let in, and a
+// valid one just over it is refused before anything of it is parsed, in the client's words invalid.
+func TestAnAppTokenOver16KiBIsRefused(t *testing.T) {
+	p := newAppProxy(t, nil)
+	withPadding := func(n int) string {
+		p.fake.ChangeClient(p.withRole.ID, func(c *fakeidp.Client) {
+			c.AppRoles = map[string][]string{fixtureClientID: {"MCP.Invoke", strings.Repeat("x", n)}}
+		})
+		return p.token(t, p.withRole)
+	}
+	// Base64 makes a token's length skip one value in four, so these are the nearest on each side.
+	n := (16<<10 - len(withPadding(0))) * 3 / 4
+	for len(withPadding(n)) <= 16<<10 {
+		n++
+	}
+	over, within := withPadding(n), withPadding(n-1)
+	if len(within) < 16<<10-1 || len(over) > 16<<10+2 {
+		t.Fatalf("tokens of %d and %d bytes, want them next to 16,384", len(within), len(over))
+	}
+	if res := p.mcp(t, within); res.StatusCode != http.StatusOK {
+		t.Errorf("a token of %d bytes: %d, want 200", len(within), res.StatusCode)
+	}
+	res := p.mcp(t, over)
+	if res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.Header.Get("WWW-Authenticate"), `error="invalid_token"`) {
+		t.Errorf("a token of %d bytes: %d %q, want 401 invalid_token", len(over), res.StatusCode, res.Header.Get("WWW-Authenticate"))
+	}
+	if l := p.logs.String(); !strings.Contains(l, `"event":"app_token_rejected"`) || !strings.Contains(l, `"reason":"too_long"`) || strings.Contains(l, over) {
+		t.Errorf("want an app_token_rejected record with reason too_long, and no token:\n%.2000s", l)
+	}
+	if !p.metric(t, `byward_app_tokens_total{outcome="too_long"} 1`) {
+		t.Error("the refusal is not counted")
+	}
+}
+
 // An app with the required role reaches the upstream as a client principal: the assertion is
 // byward's, for the service principal, with the caller's application ID and its app role; its
 // first use is audited once and every use is counted (ADR-0022 §5, §7).
