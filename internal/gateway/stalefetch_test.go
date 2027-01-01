@@ -235,6 +235,26 @@ func TestAListFetchedLaterIsServedWithoutAChangeNotice(t *testing.T) {
 	}
 }
 
+// An answer that a change came during replaces a later failure though it is fetched anew itself: that costs no
+// extra wait for a down upstream, as an answer has every failure from before it fetched anew too (stale, #1413).
+func TestAMarkedAnswerOverALaterFailureCostsOneFetch(t *testing.T) {
+	b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}}, status: http.StatusBadGateway}
+	g := lateGateway(t, b)
+	b.late = func() {
+		g.changed("user\x00alice", "b", Tools)
+		b.failNext(1)
+		postAs(g, "user", "alice", "tools/list", "", time.Time{})
+	}
+	callResult(g, "alice", "b_old", time.Time{})
+	b.failNext(1)
+	for i, want := range []int{3, 3} { // the late list and the client's came before
+		callResult(g, "alice", "a_x", time.Time{})
+		if n := len(b.listedAt()); n != want {
+			t.Errorf("after call %d to another upstream, b was listed %d times, want %d", i+1, n, want)
+		}
+	}
+}
+
 // A failed list keeps the number of the last good list it holds the items of: an answer from before that one
 // does not replace it (#1413).
 func TestAnAnswerFromBeforeTheLastGoodListIsNotCached(t *testing.T) {
