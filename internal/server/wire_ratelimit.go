@@ -85,26 +85,11 @@ func rateLimitSweep(st openedStore, log *slog.Logger) func(context.Context) {
 }
 
 // sweepRateLimits runs sb.SweepRateLimits every rateLimitSweepEvery, each sweep bounded by
-// broker.StoreCallTimeout (#1180), until ctx ends; a failure is
-// logged once until a sweep succeeds again (logging.Failing). The loop is watchRestore's (wire_store.go), a second copy.
+// broker.StoreCallTimeout (#1180), until ctx ends (repeat).
 func sweepRateLimits(ctx context.Context, sb sharedBudgets, log *slog.Logger) {
-	t := time.NewTicker(rateLimitSweepEvery)
-	defer t.Stop()
-	var failing logging.Failing
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		sweepCtx, cancel := context.WithTimeout(ctx, broker.StoreCallTimeout)
-		err := sb.SweepRateLimits(sweepCtx)
-		cancel()
-		switch {
-		case err != nil && ctx.Err() == nil && failing.First():
-			log.ErrorContext(ctx, "sweeping the shared rate limits failed", "error", err.Error())
-		case err == nil:
-			failing.Recovered()
-		}
-	}
+	repeat(ctx, rateLimitSweepEvery, log, "sweeping the shared rate limits failed", func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, broker.StoreCallTimeout)
+		defer cancel()
+		return sb.SweepRateLimits(ctx)
+	})
 }

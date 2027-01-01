@@ -51,11 +51,11 @@ func TestARevocationTheStoreFailedIsRetriedUntilItIsSaved(t *testing.T) {
 		t.Fatal("the grant's access token still works on the replica that saw the reuse")
 	}
 
-	if err := e.b.retryUnsaved(t.Context()); !errors.Is(err, errStoreDown) {
+	if err := e.b.RetryRevocations(t.Context()); !errors.Is(err, errStoreDown) {
 		t.Fatalf("a retry while the store is down: %v, want the store's error", err)
 	}
 	e.now = e.now.Add(store.GrantRevocationRetention + time.Minute) // longer than the deny list keeps its own entry
-	if err := e.b.retryUnsaved(t.Context()); !errors.Is(err, errStoreDown) {
+	if err := e.b.RetryRevocations(t.Context()); !errors.Is(err, errStoreDown) {
 		t.Fatalf("a later retry: %v, want the store's error", err)
 	}
 	_, renewed := e.otherReplica(t).refresh(t, held["refresh_token"].(string), "") // which the other replica still grants
@@ -67,7 +67,7 @@ func TestARevocationTheStoreFailedIsRetriedUntilItIsSaved(t *testing.T) {
 	}
 
 	e.st.Fail(nil, "RevokeGrant")
-	if err := e.b.retryUnsaved(t.Context()); err != nil {
+	if err := e.b.RetryRevocations(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if !e.grantGone(t, grantID) || e.otherReplica(t).valid(t, renewed["access_token"].(string)) {
@@ -105,7 +105,7 @@ func TestAGrantWaitsForItsRetryOnce(t *testing.T) {
 	if list := e.b.unsaved.list(); len(list) != 0 {
 		t.Fatalf("still held after the client revoked the grant: %v", list)
 	}
-	if err := e.b.retryUnsaved(t.Context()); err != nil || !slices.Equal(e.outcomes(t), []string{"failure", "success"}) {
+	if err := e.b.RetryRevocations(t.Context()); err != nil || !slices.Equal(e.outcomes(t), []string{"failure", "success"}) {
 		t.Fatalf("a pass with nothing held: %v, outcomes %v; want the client's own revocation recorded once", err, e.outcomes(t))
 	}
 }
@@ -119,7 +119,7 @@ func TestARetryOfAGrantThatIsGoneIsDoneWithoutASuccessRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.st.Fail(nil, "RevokeGrant")
-	if err := e.b.retryUnsaved(t.Context()); err != nil {
+	if err := e.b.RetryRevocations(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got, list := e.outcomes(t), e.b.unsaved.list(); !slices.Equal(got, []string{"failure"}) || len(list) != 0 {
@@ -137,7 +137,7 @@ func TestAFailedRetryGoesBehindTheOthers(t *testing.T) {
 		e.b.unsaved.add(unsavedRevocation{grantID: id})
 	}
 	e.st.Fail(errStoreDown, "RevokeGrant")
-	if err := e.b.retryUnsaved(t.Context()); !errors.Is(err, errStoreDown) {
+	if err := e.b.RetryRevocations(t.Context()); !errors.Is(err, errStoreDown) {
 		t.Fatalf("the pass: %v, want the store's error", err)
 	}
 	var order []string
@@ -172,41 +172,17 @@ func TestPastItsBoundAFailedRevocationIsLoggedAndRecordedButNotRetried(t *testin
 	}
 }
 
-// RetryRevocations makes a pass every 5 s, each store call ending at its bound, and logs a failure
-// once until a pass succeeds. Fake time in the bubble.
-func TestTheRetryRunsEveryFiveSecondsAndLogsAFailureOnce(t *testing.T) {
+// A pass over a store that hangs ends at one store call's bound, whatever waits behind the first.
+func TestAPassOverAStoreThatHangsEndsAtOneBound(t *testing.T) {
 	e := newEnv(t)
-	const failed = "retrying the revocations that failed before failed; trying on"
 	synctest.Test(t, func(t *testing.T) {
 		e.st.Hang("RevokeGrant")
 		e.b.unsaved.add(unsavedRevocation{grantID: "g1"})
-		ctx, stop := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() { defer close(done); e.b.RetryRevocations(ctx) }()
-		defer func() { stop(); <-done }()
-
-		time.Sleep(10*time.Second - time.Nanosecond) // the first pass, at 5 s, is at its bound
-		synctest.Wait()
-		if got := e.logRecords(t, failed); len(got) != 0 {
-			t.Fatalf("logged before the bound: %v", got)
-		}
-		time.Sleep(12 * time.Second) // and the passes after it
-		synctest.Wait()
-		if got := e.logRecords(t, failed); len(got) != 1 || !strings.Contains(got[0]["error"].(string), context.DeadlineExceeded.Error()) {
-			t.Fatalf("log records %v, want one with the deadline", got)
-		}
-		e.st.Resume("RevokeGrant")
-		time.Sleep(15 * time.Second)
-		synctest.Wait()
-		if list := e.b.unsaved.list(); len(list) != 0 {
-			t.Fatalf("still held once the store answers: %v", list)
-		}
-		e.st.Fail(errStoreDown, "RevokeGrant")
 		e.b.unsaved.add(unsavedRevocation{grantID: "g2"})
-		time.Sleep(11 * time.Second)
-		synctest.Wait()
-		if got := e.logRecords(t, failed); len(got) != 2 {
-			t.Fatalf("%d failures logged, want the new one logged too", len(got))
+		start := time.Now()
+		err := e.b.RetryRevocations(t.Context())
+		if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took != 5*time.Second {
+			t.Fatalf("the pass: %v after %v, want the deadline after 5 s", err, took)
 		}
 	})
 }

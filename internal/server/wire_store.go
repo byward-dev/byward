@@ -56,7 +56,7 @@ var wireStore = openStore
 const collectEvery = 5 * time.Minute
 
 // runBackground keeps the revocation list fresh, removes expired store rows and runs each job that
-// is not nil (the restore watch, the shared rate limits' sweep), until ctx ends; it returns only
+// is not nil (the restore watch, the shared rate limits' sweep, the retry of failed revocations), until ctx ends; it returns only
 // when all have stopped, so Run closes the store after the last write.
 func runBackground(ctx context.Context, st store.Collector, deny *denylist.List, log *slog.Logger, jobs ...func(context.Context)) {
 	var wg sync.WaitGroup
@@ -80,35 +80,18 @@ const restoreCheckEvery = 5 * time.Second
 // the refresh tokens from before the restore working.
 const newEpochTimeout = 30 * time.Second
 
-// watchRestore runs rc.FindRestore now, which stores the replica's first heartbeat (#1318), and every
-// restoreCheckEvery, bounded by broker.StoreCallTimeout, and
-// after a restore it found rc.StartEpoch, bounded by newEpochTimeout (#1180), until ctx ends. The replica that starts
-// the new epoch logs and audits it, as a restore found at startup is; a failure is logged once until
-// a check succeeds again.
-// setting and value name the PostgreSQL store and its database in the log.
-func watchRestore(ctx context.Context, rc restoreChecker, log *slog.Logger, rec *audit.Log, setting, value string) {
-	t := time.NewTicker(restoreCheckEvery)
+// repeat runs pass now and then every interval until ctx ends; a failure is logged as failed, once
+// until a pass succeeds again. pass bounds its own store calls.
+func repeat(ctx context.Context, every time.Duration, log *slog.Logger, failed string, pass func(context.Context) error) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	var failing logging.Failing
 	for {
-		checkCtx, cancel := context.WithTimeout(ctx, broker.StoreCallTimeout)
-		seen, found, err := rc.FindRestore(checkCtx)
-		cancel()
-		var restored bool
-		var epoch int64
-		if err == nil && found {
-			epochCtx, cancel := context.WithTimeout(ctx, newEpochTimeout)
-			restored, epoch, err = rc.StartEpoch(epochCtx, seen)
-			cancel()
-		}
-		switch {
+		switch err := pass(ctx); {
 		case err != nil && ctx.Err() == nil && failing.First():
-			log.ErrorContext(ctx, "checking the store for a restore failed", "error", err.Error())
+			log.ErrorContext(ctx, failed, "error", err.Error())
 		case err == nil:
 			failing.Recovered()
-			if restored {
-				logRestore(log, rec, epoch, setting, value, "restored from an older copy, found while running")
-			}
 		}
 		select {
 		case <-ctx.Done():
@@ -116,6 +99,29 @@ func watchRestore(ctx context.Context, rc restoreChecker, log *slog.Logger, rec 
 		case <-t.C:
 		}
 	}
+}
+
+// watchRestore runs rc.FindRestore now, which stores the replica's first heartbeat (#1318), and every
+// restoreCheckEvery, bounded by broker.StoreCallTimeout, and
+// after a restore it found rc.StartEpoch, bounded by newEpochTimeout (#1180), until ctx ends. The replica that starts
+// the new epoch logs and audits it, as a restore found at startup is.
+// setting and value name the PostgreSQL store and its database in the log.
+func watchRestore(ctx context.Context, rc restoreChecker, log *slog.Logger, rec *audit.Log, setting, value string) {
+	repeat(ctx, restoreCheckEvery, log, "checking the store for a restore failed", func(ctx context.Context) error {
+		checkCtx, cancel := context.WithTimeout(ctx, broker.StoreCallTimeout)
+		defer cancel()
+		seen, found, err := rc.FindRestore(checkCtx)
+		if err != nil || !found {
+			return err
+		}
+		epochCtx, cancel := context.WithTimeout(ctx, newEpochTimeout)
+		defer cancel()
+		restored, epoch, err := rc.StartEpoch(epochCtx, seen)
+		if err == nil && restored {
+			logRestore(log, rec, epoch, setting, value, "restored from an older copy, found while running")
+		}
+		return err
+	})
 }
 
 // logRestore reports a new epoch started for a restore: a warning for the operator, and the

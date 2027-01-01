@@ -178,8 +178,11 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	}
 	log.Info("broker ready", "reason", "keys "+fmt.Sprint(len(ring.KeyIDs()))+", signing with "+ring.SigningKeyID()+"")
 	w.broker = b
+	retryRevocations := func(ctx context.Context) {
+		repeat(ctx, broker.RetryRevocationsEvery, log, "retrying the revocations that failed before failed; trying on", b.RetryRevocations)
+	}
 	a := &auth{register: b.Register, checks: readiness(ring, st), background: func(ctx context.Context, jobs ...func(context.Context)) {
-		runBackground(ctx, st, deny, log, append(jobs, restoreWatch(cfg, st, log, o.Audit), rateLimitSweep(st, log), b.RetryRevocations)...)
+		runBackground(ctx, st, deny, log, append(jobs, restoreWatch(cfg, st, log, o.Audit), rateLimitSweep(st, log), retryRevocations)...)
 	}, lastRevocations: b.LastRevocations, closeStore: st.Close, events: st,
 		w: w, deny: deny, app: app}
 	a.jwks = jwksDocs(parts.assertionKeys)

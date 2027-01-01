@@ -14,10 +14,10 @@ import (
 	"github.com/byward-dev/byward/internal/store"
 )
 
-// retryRevocationsEvery is how often the revocations the store failed to save are tried again: as
+// RetryRevocationsEvery is how often the revocations the store failed to save are tried again: as
 // often as the deny list syncs, so one saved by a retry reaches the other replicas about as soon as
 // any revocation does.
-const retryRevocationsEvery = 5 * time.Second
+const RetryRevocationsEvery = 5 * time.Second
 
 // maxUnsavedRevocations bounds the revocations this replica holds for a retry, one per grant. An entry
 // needs a live grant whose revocation failed, and no grant can be stored while writes fail, so one user
@@ -103,32 +103,12 @@ func (b *Broker) notRevoked(r *http.Request, clientID, grantID, why string, err 
 	}
 }
 
-// RetryRevocations tries the revocations the store failed to save again, every retryRevocationsEvery
-// until ctx ends (#1319). A failure is logged once until a pass succeeds.
-func (b *Broker) RetryRevocations(ctx context.Context) {
-	t := time.NewTicker(retryRevocationsEvery)
-	defer t.Stop()
-	var failing logging.Failing
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		switch err := b.retryUnsaved(ctx); {
-		case err == nil:
-			failing.Recovered()
-		case ctx.Err() == nil && failing.First():
-			b.cfg.Log.ErrorContext(ctx, "retrying the revocations that failed before failed; trying on", "error", err)
-		}
-	}
-}
-
-// retryUnsaved is one pass over the revocations held for a retry. It renews each grant's deny-list
-// entry, which the list forgets after store.GrantRevocationRetention. Each store call is bounded by
-// StoreCallTimeout, and the pass stops at its first failure, with that grant put behind the others: a
-// store that hangs costs one bound a pass, and one grant that keeps failing does not hold up the rest.
-func (b *Broker) retryUnsaved(ctx context.Context) error {
+// RetryRevocations is one pass over the revocations the store failed to save (#1319), which the server
+// makes every RetryRevocationsEvery. It renews each grant's deny-list entry, which the list forgets after
+// store.GrantRevocationRetention. Each store call is bounded by StoreCallTimeout, and the pass stops at
+// its first failure, with that grant put behind the others: a store that hangs costs one bound a pass,
+// and one grant that keeps failing does not hold up the rest.
+func (b *Broker) RetryRevocations(ctx context.Context) error {
 	pending := b.unsaved.list()
 	for _, u := range pending {
 		b.deny.Add(u.grantID)
@@ -178,9 +158,10 @@ func (b *Broker) retryRevocation(ctx context.Context, u unsavedRevocation) error
 	case err != nil:
 		return err
 	default:
-		b.unsaved.remove(u.grantID)
-		b.cfg.Audit.Record(nil, audit.Event{Name: audit.GrantRevoked, Outcome: audit.Success, Reason: u.why, ClientID: u.clientID, GrantID: u.grantID, Resource: u.resource})
-		b.cfg.Log.InfoContext(ctx, "a revocation that failed before is saved", "grant_id", u.grantID)
+		if b.unsaved.remove(u.grantID) { // else a request revoked the grant meanwhile, and recorded it
+			b.cfg.Audit.Record(nil, audit.Event{Name: audit.GrantRevoked, Outcome: audit.Success, Reason: u.why, ClientID: u.clientID, GrantID: u.grantID, Resource: u.resource})
+			b.cfg.Log.InfoContext(ctx, "a revocation that failed before is saved", "grant_id", u.grantID)
+		}
 	}
 	return nil
 }

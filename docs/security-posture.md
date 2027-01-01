@@ -383,7 +383,7 @@ returns to a denied host: every sign-in stage refuses it, whichever of its redir
     `temporarily_unavailable`. Nor can a second Allow on the same consent page, which seals the same
     login again: the page can be answered for 10 minutes and that cookie opens for 10 more (#1319). The
     records are bounded by the callback's rate limit, 30 a minute for each client address by default:
-    at most 600 in those 20 minutes, and expired ones are deleted every 5 minutes. If the store cannot record the login, the callback stops: a page,
+    about 630 in those 20 minutes, a full minute's budget at once included, and expired ones are deleted every 5 minutes. If the store cannot record the login, the callback stops: a page,
     or `temporarily_unavailable` for a silent sign-in. Accepted: during such a store outage the
     login stays unrecorded, so a client that kept the HttpOnly `__Host-` cookie after being told to
     delete it could finish that sign-in once the store is back; it needs both the outage and that

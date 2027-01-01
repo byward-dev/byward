@@ -5,59 +5,40 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/testutil/memstore"
 	"github.com/byward-dev/byward/internal/token"
 )
 
-// unwritable is a store that cannot revoke a grant while down.
-type unwritable struct {
-	openedStore
-	down *atomic.Bool
-}
-
-func (s unwritable) RevokeGrant(ctx context.Context, id string, at time.Time) error {
-	if s.down.Load() {
-		return errors.New("the store is down")
-	}
-	return s.openedStore.RevokeGrant(ctx, id, at)
-}
-
 // The wired server saves a revocation the store failed (#1319): its background work retries it while it
-// runs, and the last try before the store closes saves one a request left after the background work
+// runs, every 5 s, and the last try before the store closes saves one a request left after the background work
 // ended, as at a shutdown. Fake time in the bubble.
 func TestTheServerSavesARevocationTheStoreFailed(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		down time.Duration // how long the store goes on failing
 		save func(a *auth, stopBackground func())
+		logs int // the retries' failures in the log
 	}{
-		{"while it runs", func(*auth, func()) { time.Sleep(6 * time.Second) }}, // one retry, every 5 s
-		{"at its last try", func(a *auth, stopBackground func()) { stopBackground(); a.lastRevocations(context.Background()) }},
+		{"while it runs", 11 * time.Second, func(*auth, func()) { time.Sleep(5 * time.Second) }, 1}, // two retries fail, the third saves it
+		{"at its last try", 0, func(a *auth, stopBackground func()) { stopBackground(); a.lastRevocations(context.Background()) }, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				st := unwritable{down: &atomic.Bool{}}
-				orig := wireStore
-				defer func() { wireStore = orig }()
-				wireStore = func(ctx context.Context, cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
-					var err error
-					st.openedStore, err = orig(ctx, cfg, log, rec)
-					return st, err
-				}
+				st := memstore.New()
+				withWiredStore(t, plainStore{st})
 				cfg := loadConfig(t, "https://mcp.example.com/mcp")
-				records := &logsink.Buffer{}
-				a, err := buildAuth(t.Context(), cfg, discard, Observability{Audit: audit.New(slog.New(slog.NewJSONHandler(records, nil)), nil, time.Now)})
+				records, logs := &logsink.Buffer{}, &logsink.Buffer{}
+				a, err := buildAuth(t.Context(), cfg, slog.New(slog.NewJSONHandler(logs, nil)), Observability{Audit: audit.New(slog.New(slog.NewJSONHandler(records, nil)), nil, time.Now)})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -87,25 +68,25 @@ func TestTheServerSavesARevocationTheStoreFailed(t *testing.T) {
 				}
 				time.Sleep(2 * time.Minute) // past the grace: presenting the first again is a reuse
 
-				st.down.Store(true)
+				st.Fail(errors.New("the store is down"), "RevokeGrant")
 				mux := http.NewServeMux()
 				a.register(mux)
 				form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {g.ClientID}}
-				r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/token", strings.NewReader(form.Encode()))
-				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-				w := httptest.NewRecorder()
-				mux.ServeHTTP(w, r)
-				if w.Code != http.StatusBadRequest {
-					t.Fatalf("the reuse: %d %s, want 400", w.Code, w.Body)
+				if status, body := postForm(mux, "https://mcp.example.com/token", form); status != http.StatusBadRequest {
+					t.Fatalf("the reuse: %d %v, want 400", status, body)
 				}
 				if _, err := st.Grant(t.Context(), g.ID); err != nil {
 					t.Fatalf("the grant while the store is down: %v, want it kept", err)
 				}
-				st.down.Store(false)
+				time.Sleep(tc.down)
+				st.Fail(nil, "RevokeGrant")
 				tc.save(a, stopBackground)
 				synctest.Wait()
 				if _, err := st.Grant(t.Context(), g.ID); !errors.Is(err, store.ErrNotFound) {
 					t.Fatalf("the grant after the store is back: %v, want ErrNotFound", err)
+				}
+				if n := strings.Count(logs.String(), "retrying the revocations that failed before failed"); n != tc.logs {
+					t.Errorf("the retries' failures were logged %d times, want %d", n, tc.logs)
 				}
 				var outcomes []any
 				for _, rec := range grantRevokedRecords(t, records.String()) {
