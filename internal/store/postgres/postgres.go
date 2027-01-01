@@ -468,7 +468,10 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 
 // rotatedOften reports whether the grant r rotates a token of holds r.MaxRotated rotated ones. It
 // counts before the rotation's transaction: in it, under SERIALIZABLE, the rows and index pages the
-// count read would make concurrent rotations of other grants fail and retry (#1319).
+// count read would make concurrent rotations of other grants fail and retry (#1319). Each of n
+// rotations of one grant at the same time can count it just below the limit and go on, so it can pass
+// the limit by n-1. The broker refreshes a grant once at a time on each replica, so n is at most the
+// number of replicas, and the next rotation ends the grant.
 func (s *Store) rotatedOften(ctx context.Context, r store.RotateRequest) (bool, error) {
 	if r.MaxRotated <= 0 {
 		return false, nil

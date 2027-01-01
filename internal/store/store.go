@@ -321,8 +321,9 @@ type RefreshTokens interface {
 	// other reuse revokes Old's grant as RevokeGrant does, with Now as its at, and returns
 	// ErrReused. Any rotation that would be allowed but finds MaxRotated rotated tokens of the grant
 	// revokes it the same way and returns ErrRotatedTooOften; an adapter may count them just before
-	// the step, so rotations racing at the limit may pass it. Old unknown, idle-expired or from an older epoch is ErrNotFound; Next for another
-	// grant is ErrInvalid; an existing Next hash is ErrExists.
+	// the step, so n rotations at the same time may pass it by n-1. Old unknown, idle-expired or from
+	// an older epoch is ErrNotFound; Next for another grant is ErrInvalid; an existing Next hash is
+	// ErrExists.
 	RotateRefreshToken(ctx context.Context, r RotateRequest) error
 }
 

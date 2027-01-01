@@ -415,7 +415,10 @@ call up.
 2. **At shutdown there is one last try,** once the requests have finished, within the exit's one deadline (ADR-0018 §9).
 3. **A refresh of a grant that holds 50,000 rotated tokens, not counting idled-out ones, ends the grant** as a reuse does. It is a
    constant: refreshing as each token expires makes 336 at the defaults, and 25,632 at the settings' limits.
-   PostgreSQL counts before the rotation's transaction, so refreshes racing at the limit may pass it by a few.
+   PostgreSQL counts before the rotation's transaction, since a count inside it made the rotations of other grants
+   fail and retry. Refreshes of one grant at the same time can then each count 49,999 and go on. A replica refreshes a
+   grant once at a time, so the grant can pass 50,000 by at most the number of replicas less one, and its
+   next refresh ends it.
 
 **Considered.**
 
