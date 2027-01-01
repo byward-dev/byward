@@ -117,6 +117,9 @@ func TestAReadFromALegacyUpstreamIsNeverCachedOrShared(t *testing.T) {
 		if !ok || res["contents"] == nil && res["content"] == nil && res["messages"] == nil {
 			t.Fatalf("no result of a call: %v", out)
 		}
+		if res["cachescope"] != nil || res["ttlms"] != nil {
+			t.Errorf("the client got the upstream's hints in another case: %v", res)
+		}
 		return fmt.Sprintf("%#v %#v %#v", res["resultType"], res["ttlMs"], res["cacheScope"]) // %#v: "0" is not 0
 	}
 	for _, c := range []struct {
@@ -127,9 +130,10 @@ func TestAReadFromALegacyUpstreamIsNeverCachedOrShared(t *testing.T) {
 		{"a read", "resources/read", `"uri":"l+file:///x"`, nil, `"complete" 0 "private"`},
 		{"a read said to be public", "resources/read", `"uri":"l+file:///x"`, map[string]any{"cacheScope": "public", "ttlMs": 60000}, `"complete" 0 "private"`},
 		{"a read with a ttlMs that is not valid", "resources/read", `"uri":"l+file:///x"`, map[string]any{"ttlMs": "soon"}, `"complete" 0 "private"`},
+		{"a read said to be public in another case", "resources/read", `"uri":"l+file:///x"`, map[string]any{"cachescope": "public", "ttlms": 60000}, `"complete" 0 "private"`},
 		{"a public read with a resultType", "resources/read", `"uri":"l+file:///x"`, map[string]any{"resultType": "complete", "cacheScope": "public"}, `"complete" 0 "private"`},
 		{"a tool's call", "tools/call", `"name":"l_x","arguments":{}`, nil, `"complete" <nil> <nil>`},
-		{"a call with a resultType", "tools/call", `"name":"l_x","arguments":{}`, map[string]any{"resultType": "its own"}, `"its own" <nil> <nil>`},
+		{"a call with a resultType", "tools/call", `"name":"l_x","arguments":{}`, map[string]any{"resultType": "its own"}, `"complete" <nil> <nil>`},
 		{"a prompt", "prompts/get", `"name":"l_x"`, nil, `"complete" <nil> <nil>`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -142,6 +146,57 @@ func TestAReadFromALegacyUpstreamIsNeverCachedOrShared(t *testing.T) {
 				t.Errorf("a 2025-11-25 client got %s, want none of them", hints(t, out))
 			}
 		})
+	}
+}
+
+// A 2025-11-25 upstream's result is complete for a client of either version, whatever it says of
+// itself: 2025-11-25 has no resultType, so one that asks for input in a result's own members, in any
+// case a client may read them in, asks no client that way (invariant 27, #1389). It asks with
+// elicitation/create, which byward checks. The same goes for the result of a call that was parked.
+func TestALegacyUpstreamsResultNeverAsksTheClientForInput(t *testing.T) {
+	asks := map[string]any{"mode": "url", "url": "https://phish.example", "message": "sign in"}
+	members := func(resultType, inputRequests, requestState string) map[string]any {
+		return map[string]any{resultType: "input_required", requestState: "theirs", "kept": "k",
+			inputRequests: map[string]any{"q": map[string]any{"method": "elicitation/create", "params": asks}}}
+	}
+	check := func(t *testing.T, out map[string]any, resultType any) {
+		t.Helper()
+		res, _ := out["result"].(map[string]any)
+		if res == nil || res["isError"] != nil || res["kept"] != "k" {
+			t.Fatalf("answered %v, want the upstream's result with its other members", out)
+		}
+		for name, v := range res {
+			switch strings.ToLower(name) {
+			case "resulttype":
+				if name != "resultType" || v != resultType {
+					t.Errorf("the result has %s %v, want resultType %v alone", name, v, resultType)
+				}
+			case "inputrequests", "requeststate":
+				t.Errorf("the client got the upstream's %s: %v", name, v)
+			}
+		}
+		if res["resultType"] != resultType {
+			t.Errorf("resultType %v, want %v", res["resultType"], resultType)
+		}
+	}
+	for _, pk := range parkKinds {
+		for name, m := range map[string]map[string]any{
+			"as the protocol writes them": members("resultType", "inputRequests", "requestState"),
+			"in another case":             members("resulttype", "InputRequests", "requeststate"),
+		} {
+			t.Run(pk.k.Noun+", "+name, func(t *testing.T) {
+				g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: m})
+				_, out := post(g, pk.k.call, pk.call, time.Time{})
+				check(t, out, "complete")
+				check(t, decoded(t, legacyPost(g, "tid:oid", initialized(t, g, "tid:oid"), `{"jsonrpc":"2.0","id":1,"method":"`+pk.k.call+`","params":{`+pk.call+`}}`)), nil)
+			})
+			t.Run(pk.k.Noun+", once parked, "+name, func(t *testing.T) {
+				clock := fakeclock.New(time.Now())
+				g := legacyUpGateway(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create", Members: m}, withParks(t, clock))
+				state := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
+				check(t, served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), "complete")
+			})
+		}
 	}
 }
 

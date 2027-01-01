@@ -1191,20 +1191,32 @@ func legacyParams(params map[string]json.RawMessage) map[string]json.RawMessage 
 	return p
 }
 
+// inputMembers are the members of a result with which Version asks a client for input (MRTR).
+// 2025-11-25 defines none of them: its server asks with a request of its own, which byward checks
+// (exchange.read).
+var inputMembers = []string{"resultType", "inputRequests", "requestState"}
+
 // complete is a legacy result of method in Version's terms: with resultType "complete", which
-// 2025-11-25 has no word for, unless it names one. A resources/read also gets the caching hints
+// 2025-11-25 has no word for, and none of inputMembers the upstream sent, or it would ask the client
+// for input past byward's checks (invariant 27, #1389). A resources/read also gets the caching hints
 // Version requires of it (2026-07-28 caching), as a result not to be cached or shared between
 // callers: they replace any the upstream sent, since 2025-11-25 gives them no meaning, and a "public"
-// read made as one user could be served to another. A result that is not an object is left as it is.
+// read made as one user could be served to another. What is replaced goes in any case, as a client
+// may read it in any. A result that is not an object is left as it is.
 func complete(method string, result json.RawMessage) json.RawMessage {
 	var r map[string]json.RawMessage
 	if json.Unmarshal(result, &r) != nil || r == nil {
 		return result
 	}
-	if _, named := r["resultType"]; !named {
-		r["resultType"] = json.RawMessage(`"complete"`)
+	drop := func(names ...string) {
+		maps.DeleteFunc(r, func(k string, _ json.RawMessage) bool {
+			return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(k, n) })
+		})
 	}
+	drop(inputMembers...)
+	r["resultType"] = json.RawMessage(`"complete"`)
 	if method == Resources.call {
+		drop("ttlMs", "cacheScope")
 		r["ttlMs"], r["cacheScope"] = json.RawMessage(`0`), json.RawMessage(`"private"`)
 	}
 	return answer.Encode(r)
