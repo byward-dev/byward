@@ -1,13 +1,17 @@
-# Serve several MCP servers as one (gateway mode, preview)
+# Serve several MCP servers as one (gateway mode)
 
-Preview, since v0.9.0 ([upgrade guide](upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url)).
+Since v0.9.0; v0.9 called it a preview ([upgrade guide](upgrade.md#v09-gateway-mode-one-gateway-at-the-same-url)).
 How to put several MCP servers behind one byward URL, as one MCP server: one sign-in, one consent, one
 list of tools, prompts and resources. Background: [ADR-0036](../adr/0036-resource-modes.md). Terms:
 [CONTEXT.md](../../CONTEXT.md) (**gateway mode**, **direct mode**).
 
-## What the preview serves
+**Real clients:** only Claude Code has used gateway mode so far: 2.1.311 on v0.10.0-rc.2, on 2027-01-01,
+with Microsoft Entra ID and two HTTP upstreams, one for each MCP version below. It signed in once, called
+tools of both, answered a form question from each, picked up a new tool by itself, and kept working while
+one upstream was down. Claude.ai, VS Code and the other [clients](connect-a-client.md) have not been run
+with it.
 
-Gateway mode is being built in slices. What v0.9.0 serves:
+## What gateway mode serves
 
 - **2026-07-28 and 2025-11-25 clients.** A 2025-11-25 client initializes and gets a session of the
   gateway resource's own, sealed and bound to the caller and the resource. It opens at any replica;
@@ -336,9 +340,15 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   ([security posture](../security-posture.md#known-gaps), [#969](https://github.com/byward-dev/byward/issues/969)).
 - **A 2025-11-25 upstream's elicitation reaches a 2025-11-25 client only in a sealed session.** In
   a session of the replica's own (the upstream had not answered at `initialize`, its session ID was
-  over 256 characters, or it ended the sealed one), the client's answer could reach another replica,
-  which does not hold that session, so the elicitation gets `-32602`
+  over 256 characters or not visible ASCII, or it ended the sealed one), the client's answer could
+  reach another replica, which does not hold that session, so the elicitation gets `-32602`. A session
+  with a stdio upstream is never sealed, so its elicitation always gets that answer
   ([security posture](../security-posture.md#known-gaps), [#978](https://github.com/byward-dev/byward/issues/978)).
+- **A 2025-11-25 upstream's `elicitation/create` in URL mode never reaches a 2026-07-28 client.** Only
+  a form parks. byward answers the upstream `-32602`, with an `upstream_request_refused` audit record
+  whose reason is `not_declared`, and the call goes on without the user's input. A call the upstream
+  fails with `-32042` instead reaches the client as that error. A 2025-11-25 client that declared
+  `url` gets the question in a sealed session.
 - **A gateway resource in front of another byward's gateway resource refuses its parked calls'
   states.** That one's `requestState` starts with `byw_rs_`, as this one's own does, so the client's
   answer is refused as `-32602` here and the call ends without the user's input
@@ -347,6 +357,28 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   of that user's calls are in flight, since its messages don't say which call they belong to. The answer
   still reaches the question it answers ([security posture](../security-posture.md#known-gaps),
   [#1271](https://github.com/byward-dev/byward/issues/1271)).
+- **Some list changes are not announced.** A 2026-07-28 client then sees the change once its list's
+  `ttlMs` has passed; a 2025-11-25 client, whose lists carry no `ttlMs`, when it next lists. The
+  client is not told of a change that:
+  - any upstream makes while the client has no stream open, such as between its token's expiry and its
+    reconnect ([#1349](https://github.com/byward-dev/byward/issues/1349));
+  - a 2025-11-25 upstream makes once the caller's token has expired, or once the caller has sent it no
+    request for 10 minutes, even while the client's own stream is open: byward's session with it, or its `GET`
+    stream there, has ended. The caller's next request there starts it again; a client that only opens its
+    own stream again does not ([#1349](https://github.com/byward-dev/byward/issues/1349));
+  - a 2025-11-25 upstream makes while byward waits to ask again for a `GET` stream that failed there, up to 30 s;
+  - a 2025-11-25 upstream sends while one replica takes over its `GET` stream from another that
+    stopped: up to 30 s, or longer after a host or network failure
+    ([security posture](../security-posture.md#known-gaps));
+  - a 2026-07-28 upstream makes while byward has no listen open there
+    ([security posture](../security-posture.md#known-gaps));
+  - a stdio upstream makes, or a 2025-11-25 upstream that offers no `GET` stream.
+- **Resource templates list as empty.** An upstream's templates are not shown, and reading a URI made
+  from one gets "Resource not found", unless the caller's resources list holds that URI
+  ([#1250](https://github.com/byward-dev/byward/issues/1250)).
+- **Resource subscriptions, argument completion and log levels are not served.** `resources/subscribe`,
+  `resources/unsubscribe`, `completion/complete` and `logging/setLevel` get `-32601` "Method not
+  found".
 - **A Go SDK client loses its session, or its list changes, after some token lifetimes.** byward ends a
   gateway client's stream when its token expires. The Go SDK (v1.9.1) counts each ended `GET` stream of a
   2025-11-25 session as a failure, resets the count only for a new event ID, which byward's own gateway
@@ -362,7 +394,8 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   arguments of a call into these headers. byward passes them to a 2026-07-28 upstream as the client sent them, and at a
   direct resource to any HTTP upstream: MCP has a server in between forward one it doesn't recognize and otherwise
   ignore it. MCP requires the upstream server to compare those its tool declares and to refuse a mismatch. If something between byward and
-  the upstream routes or limits by such a header, remember that a signed-in user can set it to anything.
+  the upstream routes or limits by such a header, remember that a signed-in user can set it to anything
+  ([security posture](../security-posture.md#known-gaps)).
 - **A 2025-11-25 client can't call a tool that needs `Mcp-Param-*` headers.** When a 2026-07-28 upstream's tool
   declares `x-mcp-header` and the upstream checks the header, it refuses the call with `-32020`: such a client
   doesn't send these headers, and byward doesn't add them. The client is told that the tool needs headers it can't send. A 2026-07-28 client, or a direct resource, isn't

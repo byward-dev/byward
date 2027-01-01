@@ -14,9 +14,8 @@ Terms: [CONTEXT.md](../../CONTEXT.md).
 - **Without a resources file nothing changes.** byward serves one upstream at `BYWARD_PUBLIC_URL`,
   as before.
 - **To merge several servers behind one URL**, as one MCP server with one tool list, see
-  [gateway mode](gateway.md), a preview. For tool-level permissions, use a gateway behind byward
-  instead:
-  [agentgateway behind byward](behind-byward/agentgateway.md).
+  [gateway mode](gateway.md). It can also allow tools by role or group. For a policy language, put a
+  gateway behind byward instead: [agentgateway behind byward](behind-byward/agentgateway.md).
 
 ## 1. Write the resources file
 

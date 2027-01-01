@@ -126,7 +126,7 @@ What changed in each byward release, for the operators who run it. The format fo
   the same way. `byward check --offline` connects to no database, so it can't report either. See
   [upgrading](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s).
 - **A gateway upstream that answers byward's version probe with 401 or 403 is unavailable** ([#1220](https://github.com/byward-dev/byward/pull/1220), [#1205](https://github.com/byward-dev/byward/issues/1205)).
-  Gateway mode, a preview since v0.9, asks each upstream with `server/discover` which MCP version it
+  Gateway mode asks each upstream with `server/discover` which MCP version it
   speaks. byward took a 401 or 403 for a 2025-11-25 server's answer, and sent the probe with the
   query of the client whose request came first. It now takes a 401 or 403 for no answer, and sends no
   query. So an upstream is unavailable when something before it refuses a method it doesn't know, or
@@ -185,6 +185,12 @@ What changed in each byward release, for the operators who run it. The format fo
   sign-in cannot read no longer passes doctor.
 
 ### Changed
+
+- **Gateway mode is no longer a preview** ([#1360](https://github.com/byward-dev/byward/pull/1360), [#1177](https://github.com/byward-dev/byward/issues/1177)).
+  From this release, a change to a gateway resource's keys in the resources file (`upstreams`, `tools`
+  and the rest) that can stop a working deployment is listed as Breaking, as for any other setting.
+  Tool groups (`"merged-addons": ["groups"]`) stay a preview: they follow a draft MCP extension. See the
+  [gateway how-to](docs/how-to/gateway.md).
 
 - **A gateway call whose `requestState` resumes nothing is audited as a failure** ([#1222](https://github.com/byward-dev/byward/pull/1222), [#1184](https://github.com/byward-dev/byward/issues/1184)).
   Its `mcp_request_handled` record had `outcome` `success`; one answered at another replica than the
@@ -649,7 +655,7 @@ What changed in each byward release, for the operators who run it. The format fo
     upstreams given, or, for the server you serve today, at `BYWARD_PUBLIC_URL`'s own path so the URL
     stays; `$schema` names the schema at the release's own tag. The
     [gateway how-to](docs/how-to/gateway.md) covers what the preview serves, and the
-    [upgrade guide](docs/how-to/upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url) the move from one
+    [upgrade guide](docs/how-to/upgrade.md#v09-gateway-mode-one-gateway-at-the-same-url) the move from one
     server in direct mode to one gateway at the same URL. `docs/examples/shapes/` has an example file
     per deployment shape, each loaded by a test ([#1030](https://github.com/byward-dev/byward/pull/1030), [#966](https://github.com/byward-dev/byward/issues/966)).
   - A 2025-11-25 client's sessions with its 2025-11-25 upstreams are opened at its `initialize`, all

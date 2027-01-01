@@ -89,6 +89,7 @@ The order of the next releases, with no dates promised:
     ([#869](https://github.com/byward-dev/byward/issues/869)).
 - **v0.10 (planned for late January 2027):** hardening, from the work finished before the MCP
   2027-03-30 soft freeze. That includes:
+  - gateway mode leaving preview ([#1177](https://github.com/byward-dev/byward/issues/1177)); its tool groups stay one;
   - a warning when PostgreSQL notifications don't arrive behind a transaction-mode pooler
     ([#1121](https://github.com/byward-dev/byward/issues/1121));
   - `byward doctor` loading a generic OpenID Connect provider's key set ([#1149](https://github.com/byward-dev/byward/issues/1149));

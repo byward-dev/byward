@@ -44,7 +44,7 @@ byward handles sign-in and access, not everything an MCP gateway can do: it has 
 rate limiting of MCP traffic, and no vault of third-party credentials. One byward can front several MCP
 servers, each at its own URL with its own sign-in and consent
 ([several MCP servers](docs/how-to/several-resources.md), since v0.7), or merged behind one URL with
-allow lists of tools by role or group ([gateway mode](docs/how-to/gateway.md), a preview, since v0.9). byward
+allow lists of tools by role or group ([gateway mode](docs/how-to/gateway.md), since v0.9). byward
 authenticates and gates access; beyond those allow lists, your MCP server decides what each user may do
 ([scope and non-goals](docs/adr/0001-scope-auth-only-proxy-entra-first-class.md)).
 

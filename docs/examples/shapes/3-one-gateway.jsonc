@@ -1,7 +1,7 @@
 // Shape 3: one protected resource in front of several MCP servers (gateway mode, ADR-0036).
 // Clients see one MCP server at https://mcp.example.com/mcp with every upstream's tools, prompts and
 // resources under prefixed names: weather_forecast, files_read, files+file:///notes.txt.
-// Preview: see docs/how-to/gateway.md for what is served today and what is planned.
+// See docs/how-to/gateway.md for what gateway mode serves and its known gaps.
 {
   "$schema": "https://raw.githubusercontent.com/byward-dev/byward/main/docs/reference/resources-file.schema.json",
   "resources": [

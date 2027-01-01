@@ -353,7 +353,7 @@ Prints a starting [resources file](settings.md#resources-file): one gateway-mode
 - **With `--upstream`,** the resource is at `"path": "/mcp"`, with one HTTP upstream per `--upstream`,
   in order.
 - **Without `--upstream`,** it is the move from one server in direct mode to one gateway at the same
-  URL ([upgrade guide](../how-to/upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url)): the
+  URL ([upgrade guide](../how-to/upgrade.md#v09-gateway-mode-one-gateway-at-the-same-url)): the
   upstream is `BYWARD_UPSTREAM_URL`, named `main`, and the resource's `path` is `BYWARD_PUBLIC_URL`'s
   own path, exactly as written, so the URL stays. A public URL whose path no resource can have (`/`, a
   trailing `/`, a `%`-escape, a path byward serves itself) is refused with exit 2, naming the setting
