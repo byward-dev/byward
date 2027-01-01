@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/byward-dev/byward/internal/envproxy"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/isolation"
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/tokensocket"
@@ -161,18 +163,42 @@ func checkUpstream(cfg *config.Config, u *config.Upstream) error {
 	if u.Command == nil {
 		return readUpstreamTLS(cfg, u)
 	}
+	_, err := offlineStdioManager(cfg, u)
+	return err
+}
+
+// offlineStdioManager is the stdio upstream's manager as startup makes it, for the checks that start
+// no process.
+func offlineStdioManager(cfg *config.Config, u *config.Upstream) (*stdio.Manager, error) {
 	host := hostIsolation()
 	iso, _, err := planIsolation(cfg, u, host)
 	if err != nil {
-		return fmt.Errorf("stdio upstream: %w", err)
+		return nil, fmt.Errorf("stdio upstream: %w", err)
 	}
 	// With the plan's Isolation, as at startup: the manager then refuses an env that sets HOME or TMPDIR.
 	sc := stdio.Config{Name: stdioName(u), Command: u.Command, Env: u.Env, Isolation: iso, TempDir: host.tempDir}
 	if u.DownstreamTokens() {
 		sc.DownstreamToken = offlineDownstreamToken
 	}
-	_, err = newStdioManager(cfg, u, sc)
-	return err
+	return newStdioManager(cfg, u, sc)
+}
+
+// sessionDirFails makes doctor's upstream result a failure when byward cannot make a stdio process's
+// session directory (#1292), as on a read-only root without a volume at the temporary directory: no
+// process starts then, and every MCP request gets 502. Only doctor asks: check --offline writes
+// nothing, and may run on another machine. checkUpstream has already refused a manager that startup
+// would refuse.
+func sessionDirFails(cfg *config.Config, u *config.Upstream, res *doctor.Result) {
+	m, err := offlineStdioManager(cfg, u)
+	if err != nil {
+		return
+	}
+	if err := m.CheckSessionDir(); err != nil {
+		dir := os.TempDir()
+		res.Status = doctor.Fail
+		res.Message += fmt.Sprintf("; but byward cannot create a session directory in its temporary directory %s, so no process can start and every MCP request gets 502: %v", dir, logging.FileError(err))
+		res.Fix = "make " + dir + " writable for byward's user, such as with a volume mounted there, or set TMPDIR to a directory that is (docs/how-to/stdio-upstream.md)"
+	}
 }
 
 // stdioIsolationResults are doctor's stdio isolation results; none for an HTTP upstream. checkUpstream
@@ -233,6 +259,7 @@ func upstreamResult(cfg *config.Config, u *config.Upstream, proxy func(*http.Req
 	if u.DownstreamTokens() {
 		res.Message += "; each process can ask its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) for " + downstreamTokenDesc(u) + " (" + downstreamTokenFix(u) + ")"
 	}
+	sessionDirFails(cfg, u, &res)
 	return res
 }
 
