@@ -196,8 +196,9 @@ A resource with `upstreams` is in gateway mode. Start from `byward init resource
 
 The other shapes have examples beside it, each loaded by a test as startup loads it:
 [one server](../examples/shapes/1-one-server.env),
-[several resources](../examples/shapes/2-several-resources.jsonc) and
-[resources of either mode](../examples/shapes/4-mixed.jsonc).
+[several resources](../examples/shapes/2-several-resources.jsonc),
+[resources of either mode](../examples/shapes/4-mixed.jsonc) and
+[groups by team](../examples/shapes/5-groups-by-team.jsonc) ([guide](#group-servers-by-team)).
 
 ## 2. Point byward at it
 
@@ -330,6 +331,87 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   Access a rule or caller set newly gives, or a name pointed at another server, fails it; narrowing
   never does. What counts is in the
   [commands reference](../reference/commands.md#effective-access).
+
+## Group servers by team
+
+Give each team one URL for its servers, and only to that team. Each group is a gateway resource with a
+`gate-roles` of its own; a server for everyone stands beside them without one. The example is
+[5-groups-by-team.jsonc](../examples/shapes/5-groups-by-team.jsonc):
+
+| URL | Servers behind it | Who gets a token |
+|---|---|---|
+| `https://mcp.example.com/mcp/engineering` | `tickets`, `builds` | users with the role `Engineering.User` |
+| `https://mcp.example.com/mcp/finance` | `invoices`, `budgets` | users with the role `Finance.User` |
+| `https://mcp.example.com/mcp/handbook` | one server, in direct mode | everyone who can sign in |
+
+```jsonc
+{"name": "finance", "path": "/mcp/finance", "resource-name": "Finance tools", "scope": "finance",
+ "scope-description": "Use the finance team's invoices and budgets.",
+ "gate-roles": ["Finance.User"],
+ "upstreams": [
+   {"name": "invoices", "upstream-url": "http://invoices:3002/mcp"},
+   {"name": "budgets", "upstream-url": "http://budgets:3003/mcp"},
+ ]},
+```
+
+1. **Create a role per team at the IdP** and assign it to the team. With Entra, these are app roles on
+   byward's one app registration.
+   - **For the handbook, with Entra:** if **Assignment required** is on for the app (`byward init entra` turns
+     it on), only people assigned to the app can sign in, and Global Administrators. Assign everyone who should
+     use the handbook too, for example a group of all staff. Others get Entra's error AADSTS50105, not byward's
+     page.
+   - **With another IdP,** it must send the roles and groups in the ID token, and each value must match exactly:
+     Keycloak sends a group as `/staff` by default. Your IdP's guide shows how:
+     [Keycloak](keycloak.md#2-roles-and-groups-in-the-token), [Okta](okta.md),
+     [Auth0](auth0.md#2-roles-in-the-id-token), [others](oidc.md#4-who-may-sign-in).
+   - **Groups instead of roles:** write `gate-groups`. With Entra, these are the groups' object IDs, and
+     [Entra must send them](access-gate.md#entra-recommended-setup). With both keys, a user must pass both.
+   - **Google** sends neither roles nor groups, so this setup doesn't work with it.
+2. **Don't put the team roles in `BYWARD_GATE_ROLES`.** The proxy-wide gate settings apply to every resource,
+   so a user without one of those roles couldn't use the handbook.
+   - **With Entra,** leave them unset. Everyone who can sign in to the app can then use the handbook: with
+     **Assignment required** off, that is your whole tenant, guests too unless you restrict them. byward warns at
+     each start that its gate is empty.
+   - **With another IdP,** byward refuses to start while the handbook has no gate. Give it one that all your
+     staff pass, such as `"gate-groups": ["staff"]`. Set `BYWARD_GATE_ALLOW_EMPTY=true` only if everyone with an
+     account at the IdP may use the handbook ([empty gate](access-gate.md#empty-gate)).
+3. **Check who gets what** with `byward check --offline --explain` ([step 6](#6-see-who-can-reach-which-tool)).
+   Each line of a group shows its role, such as `if roles in Finance.User (resource gate)`. It can't see what
+   the IdP sends, so also sign in once as a user of each team.
+
+**What users do.** They add each URL they need to their client as a server of its own, and sign in to
+each. With Claude Code:
+
+```sh
+claude mcp add --transport http finance https://mcp.example.com/mcp/finance
+claude mcp add --transport http handbook https://mcp.example.com/mcp/handbook
+```
+
+Someone in both teams adds both groups. A token for one URL gets `401` at every other.
+
+**What someone without the role sees.** After signing in, the browser shows "You don't have access to this
+server. Ask your operator for access." They get no token and see none of the group's tools. The client
+isn't told, so it waits until its own sign-in times out. (A client that signs in silently, with
+`prompt=none`, gets the error `access_denied` instead, and no page is shown.) The URLs themselves are
+[not secret](several-resources.md#1-write-the-resources-file).
+
+**When someone loses the role,** their next refresh fails. The client has to sign in again, which ends at the
+same page ([how to cut them off at once](several-resources.md#3-decide-who-may-use-which-server)).
+
+**A gate, tool permissions, or both:**
+
+| You want | Use |
+|---|---|
+| A whole group of servers for one team | `gate-roles` or `gate-groups` on the resource |
+| One endpoint for several teams, with different tools for each | `callers`, and `tools` rules on the upstreams |
+| A group for one team, with some tools for only part of it | Both: the gate decides who gets the endpoint, and the rules narrow the tools inside it. A user must pass both. |
+
+Once an upstream has any rule, everything no rule allows is hidden: its other tools, and its prompts and
+resources too. So also write a rule for what the rest of the team may use, and `prompts` and `resources` rules
+if the server has them. An upstream without rules stays open to everyone the gate admits.
+
+Of the MCP clients, only Claude Code has been run with gateway mode so far, and that run had one gateway
+resource, not one per team.
 
 ## Known gaps
 

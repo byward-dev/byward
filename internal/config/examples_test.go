@@ -22,7 +22,7 @@ var idpBase = []string{
 // valid under the generated schema an editor reads, so an example the docs link to never drifts
 // from what byward accepts (ADR-0036 §9).
 func TestEachDeploymentShapesExampleLoadsAsDocumented(t *testing.T) {
-	files := []string{"1-one-server.env", "2-several-resources.jsonc", "3-one-gateway.jsonc", "4-mixed.jsonc"}
+	files := []string{"1-one-server.env", "2-several-resources.jsonc", "3-one-gateway.jsonc", "4-mixed.jsonc", "5-groups-by-team.jsonc"}
 	entries, err := os.ReadDir(shapesDir)
 	if err != nil {
 		t.Fatal(err)
@@ -37,12 +37,12 @@ func TestEachDeploymentShapesExampleLoadsAsDocumented(t *testing.T) {
 	secrets := []string{"FINANCE_TOKEN=s3cret-finance", "WEATHER_API_KEY=s3cret-weather", "TICKETS_TOKEN=s3cret-tickets"}
 	for _, tc := range []struct {
 		file string
-		want []string // each upstream: its resource's name and path, its label (none for the flat one), its URL or command, and its credential
+		want []string // each upstream: its resource's name, path and gate-roles, its label (none for the flat one), its URL or command, and its credential
 	}{
 		{"1-one-server.env", []string{"/mcp |  | http://tickets:3001/mcp"}},
 		{"2-several-resources.jsonc", []string{
-			"tickets /mcp | resource tickets | http://tickets:3001/mcp",
-			"finance /mcp/finance | resource finance | http://finance:3002/mcp s3cret-finance",
+			"tickets /mcp Tickets.User | resource tickets | http://tickets:3001/mcp",
+			"finance /mcp/finance Finance.User | resource finance | http://finance:3002/mcp s3cret-finance",
 		}},
 		{"3-one-gateway.jsonc", []string{
 			"tools /mcp | resource tools, upstream weather | http://weather:9000/mcp s3cret-weather",
@@ -53,6 +53,13 @@ func TestEachDeploymentShapesExampleLoadsAsDocumented(t *testing.T) {
 			"tools /mcp | resource tools, upstream tickets | http://tickets:3001/mcp s3cret-tickets",
 			"finance /mcp/finance | resource finance | http://finance:3002/mcp",
 			"files /mcp/files | resource files | /usr/local/bin/files-mcp --stdio",
+		}},
+		{"5-groups-by-team.jsonc", []string{
+			"engineering /mcp/engineering Engineering.User | resource engineering, upstream tickets | http://tickets:3001/mcp",
+			"engineering /mcp/engineering Engineering.User | resource engineering, upstream builds | http://builds:9000/mcp",
+			"finance /mcp/finance Finance.User | resource finance, upstream invoices | http://invoices:3002/mcp",
+			"finance /mcp/finance Finance.User | resource finance, upstream budgets | http://budgets:3003/mcp",
+			"handbook /mcp/handbook | resource handbook | http://handbook:9000/mcp",
 		}},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
@@ -88,7 +95,8 @@ func TestEachDeploymentShapesExampleLoadsAsDocumented(t *testing.T) {
 				if u.URL != nil {
 					target = u.URL.String()
 				}
-				got = append(got, strings.TrimSpace(r.Name+" "+c.URL(r).Path+" | "+u.Label()+" | "+target+" "+u.Credential))
+				who := strings.TrimSpace(r.Name + " " + c.URL(r).Path + " " + strings.Join(r.Gate.Roles, ","))
+				got = append(got, strings.TrimSpace(who+" | "+u.Label()+" | "+target+" "+u.Credential))
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("upstreams =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))

@@ -81,7 +81,8 @@ type severalOptions struct {
 	// gatewayResource (ADR-0036), each a 2026-07-28 MCP server with one tool (gatewayUpstream); ups
 	// stay keyed by resourceA and resourceB, and down turns each off.
 	gateway bool
-	// top adds keys to the file's top level, beside resources, such as callers.
+	// top adds keys to the file's top level, beside resources, such as callers; its own resources
+	// replace a and b, whose upstreams ups then still holds, unused.
 	top map[string]any
 }
 

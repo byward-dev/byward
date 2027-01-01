@@ -115,7 +115,7 @@ Images and archives are signed with cosign and carry build provenance; how to ve
 | Connect my identity provider | [Entra quickstart](docs/how-to/quickstart-entra.md) · [Okta](docs/how-to/okta.md) · [Keycloak](docs/how-to/keycloak.md) · [Google](docs/how-to/google.md) · [Auth0](docs/how-to/auth0.md) · [several identity providers](docs/how-to/several-identity-providers.md) |
 | Deploy it | [deploy](docs/how-to/deploy.md) · [hardening checklist](docs/how-to/harden-a-deployment.md) |
 | Put a stdio MCP server behind it | [stdio upstreams](docs/how-to/stdio-upstream.md) |
-| Serve several MCP servers from one byward | [several MCP servers](docs/how-to/several-resources.md) |
+| Serve several MCP servers from one byward | [several MCP servers](docs/how-to/several-resources.md) · [grouped by team](docs/how-to/gateway.md#group-servers-by-team) |
 | Control who gets in, and revoke access | [access gate](docs/how-to/access-gate.md) · [revoke access](docs/how-to/revoke-access.md) |
 | Call downstream APIs as the user | [downstream APIs (On-Behalf-Of)](docs/how-to/downstream-apis.md) |
 | Look up a setting, command or metric | [settings](docs/reference/settings.md) · [commands](docs/reference/commands.md) · [observability](docs/reference/observability.md) |

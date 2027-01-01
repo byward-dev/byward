@@ -1,0 +1,29 @@
+// Shape 5: MCP servers grouped by team, each group at its own endpoint.
+// "engineering" and "finance" are gateways over two servers each, for the users with that team's
+// role; "handbook" is one server in direct mode, for everyone who can sign in.
+// Leave BYWARD_GATE_ROLES unset: it applies to every resource, so it would close the handbook to
+// users without one of its roles. With an IdP other than Entra, give the handbook a gate that all
+// your staff pass, or byward refuses to start.
+// Guide: docs/how-to/gateway.md, "Group servers by team".
+{
+  "$schema": "https://raw.githubusercontent.com/byward-dev/byward/main/docs/reference/resources-file.schema.json",
+  "resources": [
+    {"name": "engineering", "path": "/mcp/engineering", "resource-name": "Engineering tools", "scope": "engineering",
+     "scope-description": "Use the engineering team's tickets and builds.",
+     "gate-roles": ["Engineering.User"],
+     "upstreams": [
+       {"name": "tickets", "upstream-url": "http://tickets:3001/mcp"},
+       {"name": "builds", "upstream-url": "http://builds:9000/mcp"},
+     ]},
+    {"name": "finance", "path": "/mcp/finance", "resource-name": "Finance tools", "scope": "finance",
+     "scope-description": "Use the finance team's invoices and budgets.",
+     "gate-roles": ["Finance.User"],
+     "upstreams": [
+       {"name": "invoices", "upstream-url": "http://invoices:3002/mcp"},
+       {"name": "budgets", "upstream-url": "http://budgets:3003/mcp"},
+     ]},
+    {"name": "handbook", "path": "/mcp/handbook", "resource-name": "Handbook", "scope": "handbook",
+     "scope-description": "Search the company handbook.",
+     "upstream-url": "http://handbook:9000/mcp"},
+  ],
+}
