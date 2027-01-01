@@ -1,11 +1,11 @@
 package gateway
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,8 +43,9 @@ var changing = map[string]func(t *testing.T, events store.Events, log *slog.Logg
 	},
 	"a 2026-07-28 upstream's listen": func(t *testing.T, events store.Events, log *slog.Logger) changingUpstream {
 		f := &listenedUpstream{}
-		g := New(Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: f}}, Resource: "g", Changes: NewHub(),
-			Events: events, Replica: "r1", Log: log, ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxListItems: 100})
+		c := listenedConfig(f)
+		c.Events, c.Replica, c.Log = events, "r1", log
+		g := New(c)
 		holdAs(t, g, "alice", time.Hour)
 		return changingUpstream{g, "a", func(msg string) { f.to("alice") <- msg }}
 	},
@@ -190,7 +191,7 @@ func TestAWaitingListChangeFetchesTheCallersListAnewAtOnce(t *testing.T) {
 	})
 }
 
-// Close publishes the changes that wait to be combined, without waiting combineFor out, and returns
+// Close tells and publishes the changes that wait to be combined, without waiting combineFor out, and returns
 // once they are written, so none is lost and no write reaches the store once the server has closed it.
 // The server's lifetime has ended by then, which must not end the writes.
 func TestClosePublishesTheListChangesThatWait(t *testing.T) {
@@ -204,6 +205,8 @@ func TestClosePublishesTheListChangesThatWait(t *testing.T) {
 					}
 				})
 				up := start(t, events, slog.New(slog.DiscardHandler))
+				streams, cancel := up.g.c.Changes.Subscribe("g", "user\x00alice")
+				defer cancel()
 				synctest.Wait()
 				lifetime, end := context.WithCancel(context.Background())
 				defer end()
@@ -221,6 +224,9 @@ func TestClosePublishesTheListChangesThatWait(t *testing.T) {
 				if got, want := eventKinds(t, events, up.name), []string{"tools", "tools", "prompts"}; !slices.Equal(got, want) {
 					t.Errorf("events %q when Close returned, want %q", got, want)
 				}
+				if got := received(streams); len(got) != 3 {
+					t.Errorf("the caller's stream heard %v when Close returned, want the 3 changes", got)
+				}
 				if took := time.Since(began); took >= combineFor {
 					t.Errorf("Close took %v, want it not to wait %v out", took, combineFor)
 				}
@@ -237,10 +243,15 @@ func TestAListChangeHeardWhileClosingIsToldAtOnce(t *testing.T) {
 	g.c.Resource, g.c.Changes, g.c.Events, g.c.Replica = "g", NewHub(), events, "r1"
 	streams, cancel := g.c.Changes.Subscribe("g", "user\x00alice")
 	defer cancel()
+	others, cancelOthers := g.c.Changes.Subscribe("g", "user\x00bob")
+	defer cancelOthers()
 	g.stopCombining()
 	g.states["a"].heard("user\x00alice", Tools)
 	if got := received(streams); len(got) != 1 {
 		t.Errorf("the caller's stream heard %v when heard returned, want the tools change", got)
+	}
+	if got := received(others); len(got) != 0 {
+		t.Errorf("another caller's stream heard %v, want nothing", got)
 	}
 	if got := eventKinds(t, events, "a"); !slices.Equal(got, []string{"tools"}) {
 		t.Errorf("events %q when heard returned, want the tools change", got)
@@ -254,7 +265,7 @@ type answerTo struct {
 }
 
 // scriptedEvents is a store that answers its writes as listed, the last of them for every later one too.
-// Its fields are read once the publishing goroutine is idle (synctest.Wait).
+// Its fields are read once nothing publishes: after synctest.Wait, or once Close or heard returned.
 type scriptedEvents struct {
 	store.Events
 	mu      sync.Mutex // two upstreams' writes may be under way at once
@@ -285,10 +296,29 @@ func (s *scriptedEvents) PublishEvent(ctx context.Context, e store.Event) (int64
 // scriptedGateway is a gateway resource with upstreams a and b that publishes to a store answering as
 // listed. Its log is production's, which drops a key it does not know.
 func scriptedGateway(t *testing.T, answers ...answerTo) (*Gateway, *scriptedEvents, *logsink.Buffer) {
+	t.Helper()
 	events, logs := &scriptedEvents{Events: memstore.New(), answers: answers}, &logsink.Buffer{}
 	g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
 	g.c.Resource, g.c.Changes, g.c.Events, g.c.Log = "g", NewHub(), events, logging.New(logs, "json")
 	return g, events, logs
+}
+
+// moreUnpublishedLine finds the upstream and the count in a log line that says how many more changes of its
+// were not published.
+var moreUnpublishedLine = regexp.MustCompile(`"upstream":"([^"]*)","suppressed":(\d+)`)
+
+// checkUnpublished checks that the log has one lines that a change was not published, and a line of how many
+// more for each of more, "<upstream> <count>".
+func checkUnpublished(t *testing.T, logs *logsink.Buffer, one int, more ...string) {
+	t.Helper()
+	log := logs.String()
+	var got []string
+	for _, m := range moreUnpublishedLine.FindAllStringSubmatch(log, -1) {
+		got = append(got, m[1]+" "+m[2])
+	}
+	if n := strings.Count(log, `"a list change was not published`); n != one || !slices.Equal(got, more) {
+		t.Errorf("%d lines that a change was not published, and %q more, want %d and %q: %s", n, got, one, more, log)
+	}
 }
 
 // However slow the store is, a caller's streams on this replica are told of a change within a second,
@@ -344,13 +374,13 @@ func TestListChangesWaitForAStoreThatFails(t *testing.T) {
 		answers   []answerTo      // the first is for dave's change, told in a round before the others'
 		tried     []time.Duration // from dave's
 		taken     []string
-		unwritten int    // log lines that one was not published
-		more      string // the log's count of more; "" for none
+		unwritten int      // log lines that one was not published
+		more      []string // the log's counts of more, as checkUnpublished has them
 	}{
-		{"slow", []answerTo{{4 * s, true}}, []time.Duration{0, 4 * s, 8 * s, 12 * s}, []string{"dave", "alice", "bob", "carol"}, 0, ""},
-		{"silent, then answering", []answerTo{{time.Hour, false}, {time.Hour, false}, {0, true}}, []time.Duration{0, 6 * s, 12 * s, 12 * s}, []string{"bob", "carol"}, 1, `"suppressed":1`},
-		{"refusing", []answerTo{{0, true}, {0, false}}, []time.Duration{0, s, 2 * s, 3 * s}, []string{"dave"}, 1, `"suppressed":2`},
-		{"refusing now and then", []answerTo{{0, true}, {0, false}, {0, true}, {0, false}}, []time.Duration{0, s, 2 * s, 2 * s}, []string{"dave", "bob"}, 2, ""},
+		{"slow", []answerTo{{4 * s, true}}, []time.Duration{0, 4 * s, 8 * s, 12 * s}, []string{"dave", "alice", "bob", "carol"}, 0, nil},
+		{"silent, then answering", []answerTo{{time.Hour, false}, {time.Hour, false}, {0, true}}, []time.Duration{0, 6 * s, 12 * s, 12 * s}, []string{"bob", "carol"}, 1, []string{"a 1"}},
+		{"refusing", []answerTo{{0, true}, {0, false}}, []time.Duration{0, s, 2 * s, 3 * s}, []string{"dave"}, 1, []string{"a 2"}},
+		{"refusing now and then", []answerTo{{0, true}, {0, false}, {0, true}, {0, false}}, []time.Duration{0, s, 2 * s, 2 * s}, []string{"dave", "bob"}, 2, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -371,16 +401,25 @@ func TestListChangesWaitForAStoreThatFails(t *testing.T) {
 				if !slices.Equal(tried, c.tried) || !slices.Equal(events.taken, c.taken) {
 					t.Errorf("tried at %v, taken %q; want %v, %q", tried, events.taken, c.tried, c.taken)
 				}
-				log := logs.String()
-				if got := strings.Count(log, `"a list change was not published`); got != c.unwritten {
-					t.Errorf("%d lines that a change was not published, want %d: %s", got, c.unwritten, log)
-				}
-				if got := strings.Contains(log, `"suppressed"`); got != (c.more != "") || !strings.Contains(log, c.more) {
-					t.Errorf("logs %s, want how many more: %s", log, cmp.Or(c.more, "none"))
-				}
+				checkUnpublished(t, logs, c.unwritten, c.more...)
 			})
 		})
 	}
+}
+
+// Failures further apart than what waits together are each logged, so an outage is not one line at its start.
+func TestListChangesThatFailFurtherApartAreEachLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, _, logs := scriptedGateway(t, answerTo{0, false})
+		for range 3 {
+			g.states["a"].heard("user\x00alice", Tools)
+			time.Sleep(time.Minute)
+		}
+		if err := g.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		checkUnpublished(t, logs, 3)
+	})
 }
 
 // The queue of writes holds a caller's list once, however many rounds tell it while the store is silent.
@@ -415,8 +454,9 @@ func TestCloseGivesUpTheListChangesAListenerStillHolds(t *testing.T) {
 			<-release
 			_, _ = w.Write([]byte(strings.Repeat("data: "+notice("tools")+"\n\n", 4)))
 		}))
-		g := New(Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: f}}, Resource: "g", Changes: NewHub(),
-			Events: events, Replica: "r1", Log: logging.New(logs, "json"), ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxListItems: 100})
+		c := listenedConfig(f)
+		c.Events, c.Replica, c.Log = events, "r1", logging.New(logs, "json")
+		g := New(c)
 		holdAs(t, g, "alice", time.Hour)
 		synctest.Wait()
 		began := time.Now()
@@ -430,27 +470,41 @@ func TestCloseGivesUpTheListChangesAListenerStillHolds(t *testing.T) {
 		if took := time.Since(began); took != publishTimeout || len(events.tried) != 1 {
 			t.Errorf("Close took %v over %d writes, want %v over 1", took, len(events.tried), publishTimeout)
 		}
-		if !strings.Contains(logs.String(), `"suppressed":3`) {
-			t.Errorf("logs %s, want 3 more not published", logs.String())
-		}
+		checkUnpublished(t, logs, 1, "a 3")
 	})
 }
 
-// Once a write that began after Close had fails, a change of any upstream's still reaches this replica's
-// streams, but is not written.
+// Once a write that began after Close had fails, one that waited or one of a listener's, a change of any
+// upstream's still reaches its caller's streams on this replica, and no other's, but is not written.
 func TestChangesHeardAfterCloseGaveUpReachTheStreamsOnly(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		g, events, _ := scriptedGateway(t, answerTo{time.Hour, false})
-		streams, cancel := g.c.Changes.Subscribe("g", "user\x00alice")
-		defer cancel()
-		g.stopCombining()
-		g.states["a"].heard("user\x00alice", Tools)
-		g.states["a"].heard("user\x00alice", Prompts)
-		g.states["b"].heard("user\x00alice", Tools)
-		if got := received(streams); len(got) != 3 || len(events.tried) != 1 {
-			t.Errorf("the caller's stream heard %v over %d writes, want the 3 changes over 1", got, len(events.tried))
-		}
-	})
+	for name, waited := range map[string]bool{"after one that waited": true, "after a listener's": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g, events, _ := scriptedGateway(t, answerTo{0, true}, answerTo{time.Hour, false})
+				streams, cancel := g.c.Changes.Subscribe("g", "user\x00alice")
+				defer cancel()
+				others, cancelOthers := g.c.Changes.Subscribe("g", "user\x00bob")
+				defer cancelOthers()
+				g.states["a"].heard("user\x00dave", Tools) // a round of its own, which the next change waits for
+				synctest.Wait()
+				if waited {
+					g.states["a"].heard("user\x00alice", Tools)
+					g.stopCombining()
+				} else {
+					g.stopCombining()
+					g.states["a"].heard("user\x00alice", Tools)
+				}
+				g.states["a"].heard("user\x00alice", Prompts)
+				g.states["b"].heard("user\x00alice", Tools)
+				if got := received(streams); len(got) != 3 || len(events.tried) != 2 {
+					t.Errorf("the caller's stream heard %v over %d writes, want the 3 changes over 2, dave's and the one that failed", got, len(events.tried))
+				}
+				if got := received(others); len(got) != 0 {
+					t.Errorf("another caller's stream heard %v, want nothing", got)
+				}
+			})
+		})
+	}
 }
 
 // A write of one upstream's that fails once Close began also drops what waits behind another's write under
@@ -475,24 +529,24 @@ func TestCloseGivesUpEveryUpstreamsListChanges(t *testing.T) {
 		if took := time.Since(began); took != slow || !slices.Equal(events.taken, []string{"dave"}) || len(events.tried) != 2 {
 			t.Errorf("Close returned after %v, the store took %q of %d writes; want %v, dave's of 2", took, events.taken, len(events.tried), slow)
 		}
-		if log := logs.String(); !strings.Contains(log, `"upstream":"b","suppressed":2`) {
-			t.Errorf("logs %s, want 2 more of b's not published", log)
-		}
+		checkUnpublished(t, logs, 1, "b 2")
 	})
 }
 
 // A write that failed before Close began does not end the others: Close tries them, as the store may answer
-// again. While it still refuses, Close tries one of them only, and counts it with the rest.
+// again. While it still refuses, Close tries one of them only, and counts it with the rest. When that one is the
+// first to fail, it has the log line, and only the rest are counted.
 func TestCloseTriesTheStoreAgainAfterAnEarlierFailure(t *testing.T) {
 	waiting := []string{"bob", "carol", "erin", "frank"}
 	for name, c := range map[string]struct {
 		answers []answerTo // the first is for dave's change, told in a round before the others'
 		taken   []string
 		tried   int
-		more    string // the log's count of more; "" for none
+		more    []string // the log's counts of more beside the first failure's line
 	}{
-		"answering again": {[]answerTo{{0, true}, {0, false}, {0, true}}, append([]string{"dave"}, waiting...), 6, ""},
-		"still refusing":  {[]answerTo{{0, true}, {0, false}}, []string{"dave"}, 3, `"suppressed":4`},
+		"answering again":     {[]answerTo{{0, true}, {0, false}, {0, true}}, append([]string{"dave"}, waiting...), 6, nil},
+		"still refusing":      {[]answerTo{{0, true}, {0, false}}, []string{"dave"}, 3, []string{"a 4"}},
+		"first refusing then": {[]answerTo{{0, true}, {2 * time.Second, true}, {0, false}}, []string{"dave", "alice"}, 3, []string{"a 3"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -500,7 +554,7 @@ func TestCloseTriesTheStoreAgainAfterAnEarlierFailure(t *testing.T) {
 				g.states["a"].heard("user\x00dave", Tools)
 				synctest.Wait()
 				for _, who := range append([]string{"alice"}, waiting...) {
-					g.states["a"].heard("user\x00"+who, Tools) // told a second later: alice's write fails then, and the others wait
+					g.states["a"].heard("user\x00"+who, Tools) // told a second later: alice's write fails or is under way then, and the others wait
 				}
 				time.Sleep(combineFor + combineFor/2)
 				synctest.Wait()
@@ -510,9 +564,7 @@ func TestCloseTriesTheStoreAgainAfterAnEarlierFailure(t *testing.T) {
 				if !slices.Equal(events.taken, c.taken) || len(events.tried) != c.tried {
 					t.Errorf("the store took %q of %d writes, want %q of %d", events.taken, len(events.tried), c.taken, c.tried)
 				}
-				if log := logs.String(); strings.Contains(log, `"suppressed"`) != (c.more != "") || !strings.Contains(log, c.more) {
-					t.Errorf("logs %s, want how many more: %s", log, cmp.Or(c.more, "none"))
-				}
+				checkUnpublished(t, logs, 1, c.more...)
 			})
 		})
 	}
@@ -534,9 +586,7 @@ func TestCloseGivesUpTheListChangesASilentStoreDoesNotTake(t *testing.T) {
 		if took := time.Since(began); took != 2*publishTimeout || len(events.tried) != 2 {
 			t.Errorf("Close took %v over %d writes, want %v over 2", took, len(events.tried), 2*publishTimeout)
 		}
-		if !strings.Contains(logs.String(), `"suppressed":2`) {
-			t.Errorf("logs %s, want 2 more not published", logs.String())
-		}
+		checkUnpublished(t, logs, 1, "a 2")
 	})
 }
 

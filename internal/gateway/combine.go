@@ -27,7 +27,7 @@ type combined struct {
 }
 
 // waiting are changes by upstream name, in the order they came. An entry, also an empty one, stays while
-// a goroutine takes from it.
+// a goroutine takes from it, as in stdio's outbox, which holds bytes instead and combines none.
 type waiting map[string][]callerList
 
 // callerList is one caller's list of one kind.

@@ -136,13 +136,18 @@ func (f *listenedUpstream) state() (subjects []string, open int) {
 	return slices.Clone(f.subjects), f.open
 }
 
+// listenedConfig is a gateway resource "g" over h, upstream a, with a hub.
+func listenedConfig(h http.Handler) Config {
+	return Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: h}}, Resource: "g", Changes: NewHub(),
+		ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxListItems: 100}
+}
+
 // listenedGateway is a gateway over f, upstream a, with a hub, served to callers whose tokens live
 // for ttl; edit changes its configuration first.
 func listenedGateway(t *testing.T, f http.Handler, ttl time.Duration, edit func(*Config)) (*Gateway, *httptest.Server) {
 	t.Helper()
-	c := Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: f}}, Resource: "g", Changes: NewHub(),
-		ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100,
-		RetryFirst: time.Millisecond, RetryMax: 20 * time.Millisecond, EraFor: time.Hour}
+	c := listenedConfig(f)
+	c.MaxCallBytes, c.RetryFirst, c.RetryMax, c.EraFor = 1<<20, time.Millisecond, 20*time.Millisecond, time.Hour
 	if edit != nil {
 		edit(&c)
 	}
