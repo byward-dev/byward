@@ -59,6 +59,9 @@
 // second, it reads the rest of stdin to its end and writes "rest COUNT LAST" to stderr, the count
 // of bytes and the last one quoted, so the test can see what was written after the N.
 //
+// Flag -actearly has serveMCP act on a message before its newline: with more than 4 KiB of one read, and
+// no newline yet, it writes "acted" to stderr and exits with status 3.
+//
 // Flag -stubborn keeps running after stdin closes and after SIGTERM, printing "stdin closed" and
 // "got SIGTERM" to stdout when they happen. Mode "sleep" (first
 // argument) blocks forever, ignoring SIGTERM; it is the grandchild.
@@ -66,6 +69,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -151,6 +155,8 @@ func main() {
 			signal.Notify(holdDiscover, syscall.SIGUSR1)
 		case "-invaliddiscover":
 			invalidDiscover = true
+		case "-actearly":
+			actEarly = true
 		case "-tools":
 			probeTools = true
 		}
@@ -235,11 +241,7 @@ func main() {
 			reply("blocking")
 			hang()
 		case "pause":
-			resume := make(chan os.Signal, 1)
-			signal.Notify(resume, syscall.SIGUSR1) // before the reply, so a signal sent after it is caught
-			reply("paused")
-			<-resume
-			signal.Stop(resume)
+			pauseReading(func() { reply("paused") })
 		case "crash":
 			os.Exit(3)
 		case "open":
@@ -482,6 +484,9 @@ var discoverResult = map[string]any{"resultType": "complete", "supportedVersions
 // -invaliddiscover, serveMCP holds its -32602 the same way.
 var holdDiscover chan os.Signal
 
+// actEarly (flag -actearly) makes serveMCP act on the first part of a long message and exit.
+var actEarly bool
+
 // exitOnDiscover (flag -exitondiscover, given before -modern) makes serveModern exit with status 3
 // when it reads server/discover, without answering it.
 var exitOnDiscover bool
@@ -490,6 +495,16 @@ var exitOnDiscover bool
 // reads stdin, so a write to it waits once the pipe is full). version is the
 // protocol version its InitializeResult names (flag -version=; "none" leaves it out).
 var initMode, version = "", "2025-11-25"
+
+// pauseReading runs answer, then waits for SIGUSR1. Stdin's only reader calls it, so no read is under
+// way meanwhile, as one can be in a process suspended by SIGSTOP.
+func pauseReading(answer func()) {
+	resume := make(chan os.Signal, 1)
+	signal.Notify(resume, syscall.SIGUSR1) // before the answer, so a signal sent after it is caught
+	answer()
+	<-resume
+	signal.Stop(resume)
+}
 
 func serveMCP() {
 	if initMode == "block" {
@@ -545,7 +560,16 @@ func serveMCP() {
 	last := json.RawMessage("null")
 	initialized := false
 	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	sc.Buffer(make([]byte, 1<<20), 8<<20)
+	if actEarly {
+		sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+			if len(data) > 4<<10 && bytes.IndexByte(data, '\n') < 0 {
+				fmt.Fprintln(os.Stderr, "acted")
+				os.Exit(3)
+			}
+			return bufio.ScanLines(data, atEOF)
+		})
+	}
 	for sc.Scan() {
 		var m message
 		if json.Unmarshal(sc.Bytes(), &m) != nil {
@@ -597,6 +621,10 @@ func serveMCP() {
 				continue
 			}
 			invalid(m.ID)
+			continue
+		}
+		if m.Method == "pauseread" {
+			pauseReading(func() { result(m.ID, "paused") })
 			continue
 		}
 		switch m.Method {
@@ -788,6 +816,9 @@ func serveMCP() {
 //	stray       writes a notification unrelated to any request, then the result
 //	crash       exits with status 3
 //	env         the environment as the result
+//	holds       how many requests it holds
+//	pauseread   "paused", then nothing is read from stdin until SIGUSR1 (serveMCP has it too)
+//	pingflood   params.n pings, then it never reads stdin again, and gives no result
 //	burst       params.n notifications/progress for the token, written with no gap, then the result
 //	discovers   how many server/discover requests it has answered
 //	strayresponse  a response with an id nobody sent, then the result
@@ -852,7 +883,7 @@ func serveModern() {
 		RequestID json.RawMessage `json:"requestId"`
 	}
 	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	sc.Buffer(make([]byte, 1<<20), 8<<20)
 	n := 0
 	var discovers atomic.Int64
 	for sc.Scan() {
@@ -882,10 +913,23 @@ func serveModern() {
 			result(m.ID, "blocking")
 			hang()
 		}
+		if m.Method == "pauseread" {
+			pauseReading(func() { result(m.ID, "paused") })
+			continue
+		}
+		if m.Method == "pingflood" { // here, by stdin's only reader, so it reads nothing more
+			var f struct{ N int }
+			_ = json.Unmarshal(m.Params, &f)
+			for i := range f.N {
+				write(message{ID: json.RawMessage(strconv.Itoa(i)), Method: "ping"})
+			}
+			hang()
+		}
 		if m.Method == "hold" { // registered in stdin order, before any later "release" is read
 			cmu.Lock()
 			held = append(held, m.ID)
 			cmu.Unlock()
+			fmt.Fprintln(os.Stderr, "holding")
 			continue
 		}
 		// Closed here, by stdin's only reader, and before the answer: once it is answered, every write
@@ -970,6 +1014,11 @@ func serveModern() {
 					result(hid, "released")
 				}
 				result(id, "ok")
+			case "holds":
+				cmu.Lock()
+				n := len(held)
+				cmu.Unlock()
+				result(id, n)
 			case "cancelled":
 				cmu.Lock()
 				ids := append([]json.RawMessage(nil), cancelled...)

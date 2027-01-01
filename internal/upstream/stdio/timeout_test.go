@@ -72,6 +72,9 @@ func TestARequestTheUpstreamNeverAnswersGetsTheRelaysTimeoutAnswerAsItsLastEvent
 			if n := b.loggedTimeouts(); n != 1 {
 				t.Fatalf("%d timeouts logged, want 1", n)
 			}
+			if why := b.log.with("upstream did not answer in time")[0].attrs["reason"]; why != "no answer within 7s" {
+				t.Errorf("logged with reason %q", why)
+			}
 			// The process was not stopped: it serves the next request of its session or user.
 			if got := readEvents(t, era.post(t, b, sid, era.echo)); len(got) != 1 || !strings.Contains(got[0], `"x":1`) {
 				t.Fatalf("after the timeout, echo got %q", got)
@@ -156,13 +159,13 @@ func TestAQuietSubscriptionOutlivesTheRequestTimeout(t *testing.T) {
 func TestASubscriptionsFirstAnswerIsNeverTimed(t *testing.T) {
 	// The acknowledgement normally comes at once; a subscription is not timed even before it.
 	c := newFakeClock()
-	if f := awaitFirstAnswer(c, requestTimeout, "subscriptions/listen"); f.elapsed() != nil || len(c.timers) != 0 {
+	if f := awaitFirstAnswer(c, c.Now(), requestTimeout, "subscriptions/listen"); f.elapsed() != nil || len(c.timers) != 0 {
 		t.Fatal("subscriptions/listen is timed")
 	}
-	if f := awaitFirstAnswer(c, requestTimeout, "tools/call"); f.elapsed() == nil || !c.armedAt(requestTimeout) {
+	if f := awaitFirstAnswer(c, c.Now(), requestTimeout, "tools/call"); f.elapsed() == nil || !c.armedAt(requestTimeout) {
 		t.Fatal("tools/call is not timed")
 	}
-	if f := awaitFirstAnswer(c, 0, "tools/call"); f.elapsed() != nil {
+	if f := awaitFirstAnswer(c, c.Now(), 0, "tools/call"); f.elapsed() != nil {
 		t.Fatal("a zero timeout times a request")
 	}
 }
@@ -224,7 +227,7 @@ func (c *firedClock) AfterFunc(_ time.Duration, f func()) Timer {
 
 func TestATimeoutFiringAsTheFirstAnswerArrivesNeitherPanicsNorAnswers(t *testing.T) {
 	c := &firedClock{}
-	f := awaitFirstAnswer(c, requestTimeout, "tools/call")
+	f := awaitFirstAnswer(c, c.Now(), requestTimeout, "tools/call")
 	f.arrived()
 	c.callback() // the timer's own goroutine, late: it must not close what arrived cleared
 	if f.elapsed() != nil {

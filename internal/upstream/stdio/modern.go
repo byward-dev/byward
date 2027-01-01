@@ -5,6 +5,7 @@ package stdio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -106,7 +107,7 @@ func (m requestMeta) checkRequest(msg []byte) error {
 type userConn struct {
 	p       *Process
 	log     *slog.Logger
-	timeout time.Duration // the request timeout: how long a request waits for its first answer
+	timeout time.Duration // BridgeConfig.RequestTimeout
 
 	ids      *atomic.Uint64  // the Bridge's: proxy ids never repeat across userConns
 	draining <-chan struct{} // the Bridge's: closed when byward starts shutting down (a request may see shutdown first, as its context's cause)
@@ -187,7 +188,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 		return
 	}
 	if env.Kind() == mcpmessage.KindNotification {
-		if err := p.Send(r.Context(), msg); err != nil {
+		if err := sendWithin(r.Context(), p, c.timeout, msg, nil); err != nil {
 			upstreamFailed(w, r, c.log, relayFailed, err)
 			return
 		}
@@ -320,9 +321,21 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 	if meta.token != nil {
 		token = meta.token.Value(msg)
 	}
+	began := c.p.clock.Now()
 	q := c.register(meta.id.Value(msg), token, meta.logs, listen)
 	defer c.unregister(q)
-	if err := c.p.Send(r.Context(), mcpmessage.Replace(msg, mcpmessage.Edit{At: meta.id, Val: []byte(q.proxyID)}, mcpmessage.Edit{At: meta.token, Val: []byte(q.proxyTok)})); err != nil {
+	// timedOut logs that the upstream sent nothing in time, and is the relay's timeout answer.
+	timedOut := func(why string) []byte {
+		c.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", why+" within "+c.timeout.String())
+		answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
+		return answer.Timeout(method, q.id)
+	}
+	if err := sendWithin(r.Context(), c.p, c.timeout, mcpmessage.Replace(msg, mcpmessage.Edit{At: meta.id, Val: []byte(q.proxyID)}, mcpmessage.Edit{At: meta.token, Val: []byte(q.proxyTok)}), func() { c.cancel(q) }); err != nil {
+		if errors.Is(err, errNotRead) { // the upstream never had the whole request: nothing to cancel there
+			out := mcpstream.Start(r.Context(), w)
+			_ = out.Write(timedOut(notRead))
+			return
+		}
 		upstreamFailed(w, r, c.log, relayFailed, err)
 		return
 	}
@@ -352,7 +365,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 	endListen := func() { finish(exitAnswer(r.Context(), q, true)); c.cancel(q) }
 	// endToken ends one whose token has ended the same way, but passes on nothing more of the upstream's.
 	endToken := func() { _ = out.Write(answer.ListenComplete(q.id)); c.cancel(q) }
-	first := awaitFirstAnswer(c.p.clock, c.timeout, method)
+	first := awaitFirstAnswer(c.p.clock, began, c.timeout, method)
 	defer first.arrived()
 	for {
 		select {
@@ -386,9 +399,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 			// client leaves, and the relay's timeout answer is the stream's last message. The process
 			// keeps serving its other requests.
 			c.cancel(q)
-			c.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+c.timeout.String())
-			answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
-			_ = out.Write(answer.Timeout(method, q.id))
+			_ = out.Write(timedOut(noAnswer))
 			return
 		case <-c.ended:
 			finish(exitAnswer(r.Context(), q, c.p.endedByChoice()))
@@ -470,7 +481,7 @@ func (c *userConn) unregister(q *modernRequest) {
 // cancel tells the upstream to stop work on q, which nobody will read any more.
 func (c *userConn) cancel(q *modernRequest) {
 	c.unregister(q)
-	c.p.sendDetached([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":` + q.proxyID + `}}`))
+	c.p.cancel([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":` + q.proxyID + `}}`))
 }
 
 // pump routes every upstream message until stdout closes.
@@ -492,7 +503,7 @@ func (c *userConn) route(msg []byte) {
 		c.routeResponse(msg, string(compactID(env.ID)))
 	case mcpmessage.KindRequest: // a modern server MUST NOT write requests to stdout (2026-07-28 stdio)
 		c.log.Warn("upstream sent a request, which the modern era does not allow", "reason", "upstream_request", "method", env.Method)
-		c.p.sendDetached(answer.Error(env.ID, mcpmessage.CodeInternalError, "server-to-client requests are not part of MCP 2026-07-28"))
+		c.p.answer(answer.Error(env.ID, mcpmessage.CodeInternalError, "server-to-client requests are not part of MCP 2026-07-28"))
 	case mcpmessage.KindNotification:
 		c.routeNotification(msg, env.Method)
 	}

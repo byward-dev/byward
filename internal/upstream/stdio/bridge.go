@@ -42,7 +42,7 @@ const (
 	maxQuestionKey = 256
 	// maxQueued notifications wait for the client to open a stream; past it the oldest is dropped.
 	maxQueued = 256
-	// writeTimeout bounds a detached send to the process, as it bounds each write to an HTTP stream.
+	// writeTimeout bounds a message of byward's own to the process (outbox), as it bounds each write to an HTTP stream.
 	writeTimeout = mcpstream.WriteTimeout
 	// busyRetryAfter is the Retry-After, in seconds, when a process cap is full.
 	busyRetryAfter = "10"
@@ -54,8 +54,8 @@ type BridgeConfig struct {
 	// Identity is the signed-in user of a request; false when there is none.
 	Identity func(*http.Request) (Identity, bool)
 	Log      *slog.Logger
-	// RequestTimeout bounds the wait for the upstream's first answer to a request
-	// (stdio-request-timeout); 0 never times one.
+	// RequestTimeout bounds the wait for the upstream to read a request and send its first answer, and
+	// the write of any other message (stdio-request-timeout); 0 never times one.
 	RequestTimeout time.Duration
 	// AnswerPings has the bridge answer every ping of the upstream's itself, for a gateway resource,
 	// whose core reads no stream of a parked call (#1272). Without it, a ping goes to
@@ -201,7 +201,7 @@ func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key s
 		if env.Kind() == mcpmessage.KindResponse {
 			s.answered(env.ID) // before the upstream reads it: it may ask again at once
 		}
-		if err := s.p.Send(r.Context(), msg); err != nil {
+		if err := sendWithin(r.Context(), s.p, s.timeout, msg, nil); err != nil {
 			s.sendFailed(w, r, err)
 			return
 		}
@@ -379,7 +379,7 @@ type session struct {
 	user        string // Identity.user
 	p           *Process
 	log         *slog.Logger
-	timeout     time.Duration // the request timeout: how long a request waits for its first answer
+	timeout     time.Duration // BridgeConfig.RequestTimeout
 	answerPings bool          // BridgeConfig.AnswerPings
 
 	mu        sync.Mutex
@@ -470,6 +470,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			}
 		}()
 	}
+	began := s.p.clock.Now()
 	st := newStream(id)
 	st.token = progressKey(msg, pathToken)
 	if !s.addPost(st) {
@@ -484,23 +485,6 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		}
 		return
 	}
-	if err := s.p.Send(r.Context(), msg); err != nil {
-		s.dropPost(st)
-		if initialize {
-			if shutdown.AnswerIfEnded(w, r) {
-				reason = requestEnded
-			} else {
-				reason = "send_failed"
-				// Send stops a process that can no longer take messages once the grace period passes,
-				// unless it exits first: a process that crashes at its start stays logged as a crash (#571).
-				stop = !errors.Is(err, ErrExited)
-				http.Error(w, "upstream unavailable", http.StatusBadGateway)
-			}
-			return
-		}
-		s.sendFailed(w, r, err)
-		return
-	}
 	var out *mcpstream.Writer // started on the first message, so initialize can still go without a session ID
 	begin := func() {
 		if out == nil {
@@ -510,9 +494,6 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			started := mcpstream.Start(r.Context(), w)
 			out = &started
 		}
-	}
-	if !initialize {
-		begin()
 	}
 	// send writes m; a message that cannot be written is handled as undeliverable. A write that fails
 	// because the request ended is not a failure of the process, whatever else went wrong (#549).
@@ -534,7 +515,47 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			answer.MarkProxyAnswer(r.Context(), exitFailure(s.p.endedByChoice()))
 		}
 	}
-	first := awaitFirstAnswer(s.p.clock, s.timeout, method)
+	// timedOut answers a request the upstream sent nothing for in time, or did not read: the relay's
+	// timeout answer is the stream's last message, and the stream ends. The request leaves the session,
+	// so its late answer is one for no waiting request. The process keeps serving the session, unless
+	// it read only a part of the message (Send).
+	timedOut := func(why string) {
+		s.dropPost(st)
+		s.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", why+" within "+s.timeout.String())
+		answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
+		if initialize { // nothing was sent yet: a plain JSON answer, without a session ID, and no session
+			reason = "upstream_timeout"
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(answer.Timeout(method, id))
+			return
+		}
+		_ = send(answer.Timeout(method, id))
+	}
+	if err := sendWithin(r.Context(), s.p, s.timeout, msg, nil); err != nil {
+		if errors.Is(err, errNotRead) {
+			timedOut(notRead)
+			return
+		}
+		s.dropPost(st)
+		if initialize {
+			if shutdown.AnswerIfEnded(w, r) {
+				reason = requestEnded
+			} else {
+				reason = "send_failed"
+				// Send stops a process that can no longer take messages once the grace period passes,
+				// unless it exits first: a process that crashes at its start stays logged as a crash (#571).
+				stop = !errors.Is(err, ErrExited)
+				http.Error(w, "upstream unavailable", http.StatusBadGateway)
+			}
+			return
+		}
+		s.sendFailed(w, r, err)
+		return
+	}
+	if !initialize {
+		begin()
+	}
+	first := awaitFirstAnswer(s.p.clock, began, s.timeout, method)
 	defer first.arrived()
 	for {
 		select {
@@ -577,19 +598,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			succeeded = ok && send(m) && answered
 			return
 		case <-first.elapsed():
-			// The upstream sent nothing in time: the relay's timeout answer is the stream's last
-			// message, and the stream ends. The request leaves the session, so its late answer is one
-			// for no waiting request. The process keeps serving the session.
-			s.dropPost(st)
-			s.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+s.timeout.String())
-			answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
-			if initialize { // nothing was sent yet: a plain JSON answer, without a session ID, and no session
-				reason = "upstream_timeout"
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write(answer.Timeout(method, id))
-				return
-			}
-			_ = send(answer.Timeout(method, id))
+			timedOut(noAnswer)
 			return
 		case <-st.done:
 			// The session ended: stdout closed (Process stops a process that does not exit by
@@ -684,12 +693,13 @@ func (s *session) listen(w http.ResponseWriter, r *http.Request, end *resource.T
 
 // sendFailed answers a request whose message could not be sent: a request that ended is answered
 // by how it ended, with nothing logged (shutdown.AnswerIfEnded); else 404 if the process has exited
-// or can take no more messages (ErrExited), and 502 otherwise.
+// or can take no more messages (ErrExited), and 502 otherwise. A message the process has a part of gets
+// 502 too: after a 404 a client, or a gateway, sends it again, and it could run twice (#1403).
 func (s *session) sendFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if shutdown.AnswerIfEnded(w, r) { // first: a process stopping as the request ends is not why it ended (#552)
 		return
 	}
-	if errors.Is(err, ErrExited) {
+	if errors.Is(err, ErrExited) && !errors.Is(err, errPartlySent) {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
@@ -981,7 +991,7 @@ func (s *session) undeliverable(msg []byte, reason string) {
 		return
 	}
 	s.log.Warn("upstream request answered with an error: no client stream", "reason", reason, "method", env.Method)
-	s.p.sendDetached(answer.Error(env.ID, mcpmessage.CodeInternalError, "client not connected"))
+	s.p.answer(answer.Error(env.ID, mcpmessage.CodeInternalError, "client not connected"))
 }
 
 // progressKey is the progress token at path in msg, as the key a request is found by: idKey, so a

@@ -99,7 +99,7 @@ type Upstream struct {
 	Env     map[string]string
 	// StdioStreamIdleTimeout lets the stdio caps evict a process held only by quiet streams; 0 never.
 	StdioStreamIdleTimeout time.Duration
-	// StdioRequestTimeout bounds the wait for a stdio upstream's first answer to a request.
+	// StdioRequestTimeout bounds the wait for a stdio upstream to read a request and send its first answer.
 	StdioRequestTimeout time.Duration
 	// StdioIsolation is auto, on or off: whether each stdio upstream process is confined with
 	// Landlock (ADR-0003 as amended for #182). StdioIsolationPaths are the operator's extra paths.

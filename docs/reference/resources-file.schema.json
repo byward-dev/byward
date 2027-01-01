@@ -220,7 +220,7 @@
                 "type": "string"
               },
               "stdio-request-timeout": {
-                "description": "stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7)",
+                "description": "stdio upstream: how long the upstream process may take to read a request and send the first message of its answer; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; a process that has read only a part of the message by then is stopped; the wait for the answer to a subscription (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7)",
                 "minLength": 1,
                 "type": "string"
               },
@@ -544,7 +544,7 @@
                       "type": "array"
                     },
                     "stdio-request-timeout": {
-                      "description": "stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7)",
+                      "description": "stdio upstream: how long the upstream process may take to read a request and send the first message of its answer; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; a process that has read only a part of the message by then is stopped; the wait for the answer to a subscription (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7)",
                       "minLength": 1,
                       "type": "string"
                     },

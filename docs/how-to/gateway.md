@@ -447,10 +447,6 @@ resource, not one per team.
   of that user's calls are in flight, since its messages don't say which call they belong to. The answer
   still reaches the question it answers ([security posture](../security-posture.md#known-gaps),
   [#1271](https://github.com/byward-dev/byward/issues/1271)).
-- **A tool call to a 2025-11-25 stdio server can run twice** if the server starts on the message before its
-  final newline arrives and then exits. byward takes the call for one that did not run, and sends it again,
-  once, to a new process. A server that reads whole lines doesn't do this: it was seen only with a server made to do so
-  ([security posture](../security-posture.md#known-gaps), [#1403](https://github.com/byward-dev/byward/issues/1403), planned for v0.11).
 - **Some list changes are not announced.** A 2026-07-28 client then sees the change once its list's
   `ttlMs` has passed; a 2025-11-25 client, whose lists carry no `ttlMs`, when it next lists. The
   client is not told of a change that:

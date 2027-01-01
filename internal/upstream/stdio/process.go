@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -27,6 +28,9 @@ var (
 	// After a write that failed for a reason other than its context, Send stops the process after
 	// the grace period, unless it exits first.
 	ErrExited = errors.New("stdio: upstream process exited")
+	// errPartlySent comes with an ErrExited of Send's when a part of the message was written, or all of it
+	// but its newline: the process may have acted on it (#1403).
+	errPartlySent = errors.New("stdio: a part of the message was written")
 	// ErrInvalidMessage is returned by Send for an empty message or one with an embedded newline,
 	// which would break newline-delimited framing.
 	ErrInvalidMessage = errors.New("stdio: message is empty or contains a newline")
@@ -53,6 +57,7 @@ const (
 	stopNotModern          stopReason = "not_modern"
 	stopPartialWrite       stopReason = "partial_write"
 	stopStdinClosed        stopReason = "stdin_closed"
+	stopStdinUnread        stopReason = "stdin_unread"
 	stopMessageTooLarge    stopReason = "message_too_large"
 	stopStdoutClosed       stopReason = "stdout_closed"
 )
@@ -71,7 +76,10 @@ type Process struct {
 	abandon  chan struct{} // closed when the stdout reader must give up delivering
 	done     chan struct{}
 	readers  sync.WaitGroup
-	wmu      sync.Mutex // serialises writes to stdin
+	turn     chan struct{} // holds a token while a message is written to stdin: a wait for it can be given up
+
+	answers       *outbox // to the process's own requests
+	cancellations *outbox // of requests whose client is gone, or that byward gave up
 
 	mu       sync.Mutex
 	idle     Timer
@@ -104,9 +112,16 @@ type processOptions struct {
 func startProcess(cmd *exec.Cmd, stdin, stdout, stderr *os.File, sessionDir string, o processOptions, onExit func()) *Process {
 	p := &Process{
 		pid: cmd.Process.Pid, log: o.log, clock: o.clock, idleFor: o.idleFor, grace: o.grace, maxMsg: o.maxMsg,
-		stdin: stdin, messages: make(chan []byte, 16), abandon: make(chan struct{}), done: make(chan struct{}),
+		stdin: stdin, messages: make(chan []byte, 16), abandon: make(chan struct{}), done: make(chan struct{}), turn: make(chan struct{}, 1),
 		traffic: o.clock.Now(), reaped: o.reaped,
 	}
+	p.answers = &outbox{max: maxAnswers, maxBytes: maxAnswerBytes, full: func() { p.stop(stopStdinUnread) }}
+	dropped := logging.NewLimiter(1, time.Minute, 1, o.clock.Now) // a client can cause these at will
+	p.cancellations = &outbox{max: maxCancellations, full: func() {
+		if ok, suppressed := dropped.Allow(""); ok {
+			o.log.Warn("cancellation not sent: the upstream process does not read its stdin", "reason", "cancellations_full", "suppressed", suppressed)
+		}
+	}}
 	p.mu.Lock() // the timer may fire before the assignment completes; stop reads p.idle under p.mu
 	p.idle = o.clock.AfterFunc(o.idleFor, func() {
 		p.mu.Lock()
@@ -144,11 +159,12 @@ func (p *Process) Err() error {
 	return p.waitErr
 }
 
-// Send writes msg and a newline to the process's stdin. ctx bounds the write; a message whose
-// write ctx's end cuts short breaks framing, so the process is then stopped. A write that fails
-// for another reason means the process's reader is gone: it can take no more messages, so it is
-// stopped after the grace period, unless it exits first, rather than hold its slot until the idle
-// timeout (#562), and a crash is logged as one (#571).
+// Send writes msg and a newline to the process's stdin. ctx bounds the write and the wait for the
+// messages before it, which a process that does not read holds up (#1325); a message whose write
+// ctx's end cuts short breaks framing, so the process is then stopped. A write that fails for another
+// reason means the process's reader is gone: it can take no more messages, so it is stopped after the
+// grace period, unless it exits first, rather than hold its slot until the idle timeout (#562), and a
+// crash is logged as one (#571).
 func (p *Process) Send(ctx context.Context, msg []byte) error {
 	err := p.send(ctx, msg)
 	if err == nil {
@@ -157,54 +173,116 @@ func (p *Process) Send(ctx context.Context, msg []byte) error {
 	return err
 }
 
+// pipeAtomic is what POSIX has every pipe take whole or not at all (the least PIPE_BUF). A message
+// shorter than it is written together with its newline, so its write is never cut partway: a client's
+// cancellation cannot stop the process that way.
+const pipeAtomic = 512
+
+// rest is what becomes of a message whose context ends when a part of it is written: the remainder is
+// written in the background, until a time, as a cut message would cost everyone on the process its calls.
+type rest struct {
+	until time.Time
+	done  func() // called once the message is written whole that way; may be nil
+}
+
 // send is Send without counting the message as traffic.
-func (p *Process) send(ctx context.Context, msg []byte) error {
+func (p *Process) send(ctx context.Context, msg []byte) error { return p.sendOr(ctx, msg, rest{}) }
+
+// sendOr is send, except that a message partly written when ctx ends is finished as r says.
+func (p *Process) sendOr(ctx context.Context, msg []byte, r rest) error {
 	if len(msg) == 0 || bytes.IndexByte(msg, '\n') >= 0 {
 		return ErrInvalidMessage
 	}
-	p.wmu.Lock()
-	defer p.wmu.Unlock()
+	select {
+	case p.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	finishing := false
+	defer func() {
+		if !finishing {
+			<-p.turn
+		}
+	}()
 	if p.isStopping() {
 		return ErrExited
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	ended := make(chan struct{}) // closed once the request's end has set its deadline
-	stop := context.AfterFunc(ctx, func() { _ = p.stdin.SetWriteDeadline(time.Unix(1, 0)); close(ended) })
-	n, err := p.stdin.Write(msg) // then the newline: no copy of a message up to the body limit
+	line, end := msg, newline // two writes: no copy of a message up to the body limit
+	if len(msg) < pipeAtomic {
+		line, end = append(bytes.Clone(msg), '\n'), nil
+	}
+	n, err := p.writeWithin(ctx, line, end)
 	if err == nil {
-		_, err = p.stdin.Write(newline) // n == len(msg) > 0: a newline the request's end cuts breaks framing
+		return nil
+	}
+	ctxErr := ctx.Err() // read once: returned whenever the request ended, whether or not that cut the write
+	if n > 0 && errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(r.until) {
+		finishing = true
+		go p.finish(context.WithoutCancel(ctx), line[n:], end, r)
+		return ctxErr
+	}
+	p.writeFailed(n, err)
+	if ctxErr != nil {
+		return ctxErr
+	}
+	if n > 0 {
+		return fmt.Errorf("%w: %w: %v", ErrExited, errPartlySent, err)
+	}
+	return fmt.Errorf("%w: %v", ErrExited, err)
+}
+
+// finish writes what is left of a message, holding its turn, until r.until; ctx must outlive the request.
+func (p *Process) finish(ctx context.Context, line, end []byte, r rest) {
+	defer func() { <-p.turn }()
+	ctx, cancel := context.WithDeadline(ctx, r.until)
+	defer cancel()
+	if _, err := p.writeWithin(ctx, line, end); err != nil {
+		p.writeFailed(1, err) // the part before it is written
+		return
+	}
+	p.touch()
+	if r.done != nil {
+		r.done()
+	}
+}
+
+// writeWithin writes line, then end, to stdin until ctx ends, and returns how much of line it wrote.
+func (p *Process) writeWithin(ctx context.Context, line, end []byte) (n int, err error) {
+	ended := make(chan struct{}) // closed once ctx's end has set its deadline
+	stop := context.AfterFunc(ctx, func() { _ = p.stdin.SetWriteDeadline(time.Unix(1, 0)); close(ended) })
+	if len(line) > 0 {
+		n, err = p.stdin.Write(line)
+	}
+	if err == nil && len(end) > 0 {
+		_, err = p.stdin.Write(end)
 	}
 	if !stop() {
-		<-ended // the end may come as the write finishes: its deadline must not outlive this Send (#547)
+		<-ended // the end may come as the write finishes: its deadline must not outlive this write (#547)
 	}
 	_ = p.stdin.SetWriteDeadline(time.Time{})
-	if err != nil {
-		ctxErr := ctx.Err() // read once: returned whenever the request ended, whether or not that cut the write
-		switch {
-		case errors.Is(err, os.ErrDeadlineExceeded): // the request's end cut the write
-			if n > 0 {
-				p.stop(stopPartialWrite)
-			}
-		default:
-			// Not cut by the request's end (it may have ended too): the process's reader is gone. It
-			// closed its stdin or has just exited and is not reaped yet (or byward is already
-			// stopping it), so framing no longer matters, whether part of the message went out or
-			// not (#571). As for a closed stdout, the stop waits a grace period, which an exit
-			// cancels, so a crash is still logged as one.
-			p.mu.Lock()
-			if !p.stopping && !p.exited {
-				p.timers = append(p.timers, p.clock.AfterFunc(p.grace, func() { p.stop(stopStdinClosed) }))
-			}
-			p.mu.Unlock()
+	return n, err
+}
+
+// writeFailed stops the process for a write that failed with err when n bytes of its message were written.
+func (p *Process) writeFailed(n int, err error) {
+	if errors.Is(err, os.ErrDeadlineExceeded) { // its time ended
+		if n > 0 { // a newline that is cut breaks framing too
+			p.stop(stopPartialWrite)
 		}
-		if ctxErr != nil {
-			return ctxErr
-		}
-		return fmt.Errorf("%w: %v", ErrExited, err)
+		return
 	}
-	return nil
+	// Not cut by its time (which may have ended too): the process's reader is gone. It closed its stdin
+	// or has just exited and is not reaped yet (or byward is already stopping it), so framing no longer
+	// matters, whether part of the message went out or not (#571). As for a closed stdout, the stop
+	// waits a grace period, which an exit cancels, so a crash is still logged as one.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.stopping && !p.exited {
+		p.timers = append(p.timers, p.clock.AfterFunc(p.grace, func() { p.stop(stopStdinClosed) }))
+	}
 }
 
 func (p *Process) isStopping() bool {
@@ -310,22 +388,18 @@ func (p *Process) stopLocked(reason stopReason) {
 	}))
 }
 
-// sendDetached sends msg in the background, bounded by writeTimeout. Code that reads the
-// process's output uses it: the upstream may be blocked writing to us, so a write from there
-// could deadlock.
-func (p *Process) sendDetached(msg []byte) { detach(p.Send, msg) }
+// answer sends msg, byward's own answer to a request of the process's, in the background. A process
+// that sends requests and reads none of the answers is stopped once too many wait (maxAnswers).
+func (p *Process) answer(msg []byte) { p.answers.add(p.Send, msg) }
 
-// pong answers the upstream's ping id, as sendDetached sends. Neither the ping (readStdout) nor this
+// cancel sends msg, a cancellation, in the background. Past maxCancellations it is dropped, never the
+// process stopped: a client causes them, and the process may serve that user's other clients, or
+// without authentication anyone's.
+func (p *Process) cancel(msg []byte) { p.cancellations.add(p.Send, msg) }
+
+// pong answers the upstream's ping id, as answer does. Neither the ping (readStdout) nor this
 // answer is traffic: an upstream that sends keep-alives would never idle out (#1272).
-func (p *Process) pong(id json.RawMessage) { detach(p.send, answer.Pong(id)) }
-
-func detach(send func(context.Context, []byte) error, msg []byte) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
-		defer cancel()
-		_ = send(ctx, msg)
-	}()
-}
+func (p *Process) pong(id json.RawMessage) { p.answers.add(p.send, answer.Pong(id)) }
 
 // isPing reports whether env is a ping of the upstream's.
 func isPing(env mcpmessage.Envelope) bool {
@@ -345,7 +419,7 @@ func countsAsTraffic(msg []byte) bool {
 
 // signalLocked signals the process and its group. It does nothing once the process has exited, which
 // wait records before it reaps it, so a reused PID is not signalled. It is recorded after the reap only where the
-// wait for the exit fails on a process that still runs, or something other than byward's own wait reaps it, which
+// wait for the exit fails, or something other than byward's own wait reaps it, which
 // nothing does today: a stop in between can still signal a reused PID. Callers hold p.mu.
 func (p *Process) signalLocked(sig syscall.Signal) {
 	if !p.exited {
