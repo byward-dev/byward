@@ -600,9 +600,10 @@ func TestAModernUpstreamTakenForLegacyIsProbedAgainOnTheNextRequest(t *testing.T
 }
 
 // Only an initialize answer a 2026-07-28 server gives drops a 2025-11-25 verdict (#1168): HTTP 400,
-// 404 or 405, a JSON-RPC error for a method or params it does not take, or Version. A failure that
+// 404 or 405, a JSON-RPC error for a method, params or a version it does not take, or Version. A failure that
 // says nothing of the era keeps it, so one caller's failure, a busy upstream or a caller giving up,
-// does not make every caller's next request probe again, and fail if that probe gets no verdict.
+// does not make every caller's next request probe again, and fail if that probe gets no verdict. A stdio
+// upstream's verdict is its caller's alone, and 2026-07-28 leaves its error code open: any drops it (#1409).
 func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.T) {
 	refuse := func(status int) func(http.ResponseWriter, json.RawMessage) {
 		return func(w http.ResponseWriter, _ json.RawMessage) { http.Error(w, "refused", status) }
@@ -615,6 +616,7 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 		init    func(http.ResponseWriter, json.RawMessage) // the upstream's answer to initialize; a session's when nil
 		version string                                     // the version a session's initialize answers
 		giveUp  bool
+		stdio   bool
 		probes  int
 	}{
 		{name: "HTTP 400", init: refuse(http.StatusBadRequest), probes: 2},
@@ -622,6 +624,9 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 		{name: "HTTP 405", init: refuse(http.StatusMethodNotAllowed), probes: 2},
 		{name: "method not found", init: refuseRPC(-32601), probes: 2},
 		{name: "invalid params", init: refuseRPC(-32602), probes: 2},
+		{name: "unsupported version", init: refuseRPC(-32022), probes: 2},
+		{name: "any error of a stdio upstream's", init: refuseRPC(-32603), stdio: true, probes: 2},
+		{name: "an older version of a stdio upstream's", version: "2025-06-18", stdio: true, probes: 1},
 		{name: "the 2026-07-28 version", version: Version, probes: 2},
 		{name: "an internal error", init: refuseRPC(-32603), probes: 1},
 		{name: "an invalid request", init: refuseRPC(-32600), probes: 1},
@@ -652,7 +657,11 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 				}
 				l.ServeHTTP(w, r)
 			})
-			g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
+			only := onlyL
+			if tc.stdio {
+				only = onlyStdioL
+			}
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), h, only)
 			var edit []func(*http.Request)
 			if tc.giveUp {
 				hold, entered := make(chan struct{}), make(chan string, 1)
@@ -1122,39 +1131,63 @@ func TestAnAnswerBywardWroteItselfDecidesNoEra(t *testing.T) {
 	}
 }
 
-// An initialize byward answered itself is no refusal of the upstream's, whatever its status (#1205),
-// here 404: the 2025-11-25 verdict is kept, and the request is not sent as 2026-07-28 instead.
+// An initialize byward answered itself is no refusal of the upstream's, whatever its status (#1205):
+// the 2025-11-25 verdict is kept, and the request is not sent as 2026-07-28 instead. Nor are the JSON-RPC
+// errors the stdio bridge writes with HTTP 200, though any of a stdio server's own is (#1409).
 func TestAnInitializeBywardAnsweredItselfIsNoRefusal(t *testing.T) {
-	l := &fakelegacy.Upstream{}
-	var versioned, refused atomic.Int32
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		id, _ := resource.IdentityFrom(r.Context())
-		switch {
-		case r.Header.Get(mcpheader.ProtocolVersion) == Version && !bytes.Contains(body, []byte(`"server/discover"`)):
-			versioned.Add(1)
-		case id.Subject == "tid:mallory" && bytes.Contains(body, []byte(`"initialize"`)):
-			refused.Add(1)
-			answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
-			http.Error(w, "byward's own", http.StatusNotFound)
-			return
-		}
-		l.ServeHTTP(w, r)
-	})
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
-	postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
-	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
-		t.Errorf("another caller listed %v, want l_x", listed(t, Tools, out))
-	}
-	if refused.Load() == 0 {
-		t.Fatal("mallory's list sent no initialize: the scenario did not happen")
-	}
-	if _, _, probes := l.Record(); probes != 1 {
-		t.Errorf("%d probes, want 1: byward's own answer drops no verdict", probes)
-	}
-	if n := versioned.Load(); n != 0 {
-		t.Errorf("%d requests sent as 2026-07-28, want none", n)
+	for _, tc := range []struct {
+		name   string
+		only   func(*Config)
+		reason string
+		own    func(w http.ResponseWriter, id json.RawMessage)
+		probes int // one for an HTTP upstream, one for each caller of a stdio one
+	}{
+		{"a 404", onlyL, answer.FailedRefused, func(w http.ResponseWriter, _ json.RawMessage) { http.Error(w, "byward's own", http.StatusNotFound) }, 1},
+		{"a stdio server's timeout", onlyStdioL, answer.FailedTimeout, func(w http.ResponseWriter, id json.RawMessage) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(answer.Timeout("initialize", id))
+		}, 2},
+		{"a stdio process that exited", onlyStdioL, answer.FailedExited, func(w http.ResponseWriter, id json.RawMessage) {
+			rpcError(w, http.StatusOK, id, mcpmessage.CodeInternalError, "upstream process exited")
+		}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &fakelegacy.Upstream{}
+			var versioned, refused atomic.Int32
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				id, _ := resource.IdentityFrom(r.Context())
+				switch {
+				case r.Header.Get(mcpheader.ProtocolVersion) == Version && !bytes.Contains(body, []byte(`"server/discover"`)):
+					versioned.Add(1)
+				case id.Subject == "tid:mallory" && bytes.Contains(body, []byte(`"initialize"`)):
+					refused.Add(1)
+					var m struct{ ID json.RawMessage }
+					_ = json.Unmarshal(body, &m)
+					answer.MarkProxyAnswer(r.Context(), tc.reason)
+					tc.own(w, m.ID)
+					return
+				}
+				l.ServeHTTP(w, r)
+			})
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), h, tc.only)
+			for range 2 {
+				postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
+			}
+			if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
+				t.Errorf("another caller listed %v, want l_x", listed(t, Tools, out))
+			}
+			if refused.Load() != 2 {
+				t.Fatalf("mallory's two lists sent %d initializes, want one each", refused.Load())
+			}
+			if _, _, probes := l.Record(); probes != tc.probes {
+				t.Errorf("%d probes, want %d: byward's own answer drops no verdict", probes, tc.probes)
+			}
+			if n := versioned.Load(); n != 0 {
+				t.Errorf("%d requests sent as 2026-07-28, want none", n)
+			}
+		})
 	}
 }
 

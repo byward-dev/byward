@@ -239,7 +239,8 @@ func (b *Bridge) connFor(key string, p *Process, id Identity) *userConn {
 // speaksModern decides the era of c, user's process, once: modern when an earlier process of the same
 // user was (eras), else as its own probe finds. The verdict is kept for that user alone (#1323). A process
 // that answers the probe as no modern server, or does not answer it in time, is stopped, and that
-// verdict is kept for legacyVerdictTTL, and on while the user has a legacy-era MCP session. A probe that could not be sent, or whose process ended
+// verdict is kept for legacyVerdictTTL, and on while the user has a legacy-era MCP session, unless a
+// refused initialize ends it (eras.refuted). A probe that could not be sent, or whose process ended
 // before answering, says nothing about the era (#568): it returns the error and sets no verdict,
 // so the user's next process's probe decides. On such an error it stops nothing itself: a process that
 // cannot take the probe can take no request either; until it ends, each request on it fails as

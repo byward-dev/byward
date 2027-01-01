@@ -20,6 +20,7 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/isolation"
+	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/faketokensocket"
 	"github.com/byward-dev/byward/internal/testutil/landlockhost"
@@ -360,6 +361,24 @@ func TestACallAStdioProcessHadAPartOfWhenItExitedIsNotSentAgain(t *testing.T) {
 	}
 }
 
+// modernPost is h's answer to a 2026-07-28 request for method, of the tool name unless it is empty; params
+// adds to its params, after a comma. As parkingCall sends its one call.
+func modernPost(ctx context.Context, h http.Handler, method, name, params string) *httptest.ResponseRecorder {
+	if name != "" {
+		params = `,"name":"` + name + `"` + params
+	}
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`+params+`}}`))
+	r.Header = mcpHeader("")
+	r.Header.Set("MCP-Protocol-Version", gateway.Version)
+	r.Header.Set("Mcp-Method", method)
+	if name != "" {
+		r.Header.Set("Mcp-Name", name)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
 // #1325: a stdio upstream whose process does not read its stdin is left out of a gateway's list when the
 // list's own time is up, and not when the request timeout is, which is far longer; the others are listed.
 // Another client's call, left half written, holds up every message to the process.
@@ -381,22 +400,12 @@ func TestAListLeavesOutAStdioUpstreamThatDoesNotReadInTheListTimeout(t *testing.
 	b := stdio.NewBridge(stdio.BridgeConfig{Manager: m, RequestTimeout: time.Minute, Identity: func(*http.Request) (stdio.Identity, bool) {
 		return stdio.Identity{Subject: "alice", Issuer: "https://idp.example"}, true
 	}})
-	// As parkingCall sends its one call, for any method.
-	post := func(ctx context.Context, h http.Handler, method, params string) *httptest.ResponseRecorder {
-		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`+params+`}}`))
-		r.Header = mcpHeader("")
-		r.Header.Set("MCP-Protocol-Version", gateway.Version)
-		r.Header.Set("Mcp-Method", method)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		return w
-	}
-	if w := post(t.Context(), b, "pauseread", ""); !strings.Contains(w.Body.String(), `"paused"`) {
+	if w := modernPost(t.Context(), b, "pauseread", "", ""); !strings.Contains(w.Body.String(), `"paused"`) {
 		t.Fatalf("pauseread answered %d %s", w.Code, w.Body)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second) // this client leaves with its call partly written
 	defer cancel()
-	post(ctx, b, "echo", `,"pad":"`+strings.Repeat("a", 2<<20)+`"`)
+	modernPost(ctx, b, "echo", "", `,"pad":"`+strings.Repeat("a", 2<<20)+`"`)
 
 	var mu sync.Mutex
 	omitted := map[string]string{}
@@ -413,7 +422,7 @@ func TestAListLeavesOutAStdioUpstreamThatDoesNotReadInTheListTimeout(t *testing.
 		},
 	})
 	began := time.Now()
-	w := post(t.Context(), g, "tools/list", "")
+	w := modernPost(t.Context(), g, "tools/list", "", "")
 	if took := time.Since(began); took < listTimeout || took > 20*listTimeout {
 		t.Errorf("the list took %v, want about its own timeout, %v, far from the request timeout, 1m", took, listTimeout)
 	}
@@ -424,5 +433,90 @@ func TestAListLeavesOutAStdioUpstreamThatDoesNotReadInTheListTimeout(t *testing.
 	defer mu.Unlock()
 	if len(omitted) != 1 || omitted["a"] != gateway.OmittedTimeout {
 		t.Errorf("left out %v, want a alone, for its timeout", omitted)
+	}
+}
+
+// steppedClock is a fake clock for the bridge, whose timers still run in real time.
+type steppedClock struct{ *fakeclock.Clock }
+
+func (steppedClock) AfterFunc(d time.Duration, f func()) stdio.Timer { return time.AfterFunc(d, f) }
+
+// #1409: once a stdio server is updated to 2026-07-28, a gateway resource serves the first call it makes of
+// a new process, whatever error code that process refuses initialize with: 2026-07-28 leaves the code to
+// the server. A 2025-11-25 server that refuses one initialize with such a code for a reason of its own is
+// not taken for a 2026-07-28 one: the next call is served as before.
+func TestAGatewayFollowsAStdioServersInitializeRefusalWhateverItsCode(t *testing.T) {
+	bin, err := fakeStdio()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, code string
+		updated    bool
+	}{
+		{"updated, method not found", "-32601", true},
+		{"updated, unsupported version", "-32022", true},
+		{"updated, a code of its own", "-32000", true},
+		{"a passing error of a 2025-11-25 server", "-32000", false},
+		{"a passing unsupported version of a 2025-11-25 server", "-32022", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("TMPDIR", faketokensocket.Dir(t))
+			dir := t.TempDir()
+			newer, code := filepath.Join(dir, "newer"), filepath.Join(dir, "code")
+			clock := steppedClock{fakeclock.New(time.Now())}
+			// The bridge as in TestAListLeavesOutAStdioUpstreamThatDoesNotReadInTheListTimeout (a 2nd copy).
+			m, err := stdio.New(stdio.Config{Command: []string{bin, "-tools", "-initcode=" + code, "-modernif=" + newer, "-mcp"}, Clock: clock, Log: slog.New(slog.DiscardHandler)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				_ = m.Shutdown(ctx)
+			})
+			b := stdio.NewBridge(stdio.BridgeConfig{Manager: m, RequestTimeout: time.Minute, Identity: func(*http.Request) (stdio.Identity, bool) {
+				return stdio.Identity{Subject: "alice", Issuer: "https://idp.example"}, true
+			}})
+			g := gateway.New(gateway.Config{
+				Upstreams:   []gateway.Upstream{{Name: "a", Handler: b}},
+				ListTimeout: 10 * time.Second, CacheFor: time.Hour, MaxListBytes: 1 << 20, MaxListItems: 100, MaxCallBytes: 1 << 20, Lifetime: t.Context(), Now: clock.Now,
+			})
+			call := func(tool, args string) string {
+				return modernPost(t.Context(), g, "tools/call", "a_"+tool, `,"arguments":`+args).Body.String()
+			}
+			const served = "BYWARD_SUBJECT=alice"
+			if got := call("env", `{}`); !strings.Contains(got, served) {
+				t.Fatalf("the call of the 2025-11-25 server: %s", got)
+			}
+			clock.Advance(30 * time.Second) // the bridge's record is then old enough to end
+			if err := os.WriteFile(code, []byte(c.code), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.updated {
+				if err := os.WriteFile(newer, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			call("env", `{"crash":true}`) // the process ends, and the next call needs a new one
+			got := call("elicit", `{}`)
+			if c.updated {
+				if !strings.Contains(got, `"resultType":"input_required"`) {
+					t.Errorf("the first call of the updated server: %s, want its 2026-07-28 answer", got)
+				}
+				return
+			}
+			if !strings.Contains(got, "temporarily unavailable") {
+				t.Errorf("the call whose initialize was refused: %s, want unavailable", got)
+			}
+			if err := os.Remove(code); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if got := call("env", `{}`); !strings.Contains(got, served) {
+					t.Errorf("a call once the 2025-11-25 server takes initialize again: %s, want its result", got)
+				}
+			}
+		})
 	}
 }

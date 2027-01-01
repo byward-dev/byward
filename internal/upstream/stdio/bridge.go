@@ -309,7 +309,7 @@ func (b *Bridge) start(w http.ResponseWriter, r *http.Request, id Identity) (*se
 		b.startFailed(w, r, id, err)
 		return nil, nil
 	}
-	s := &session{key: key, user: id.user(), p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, byToken: map[string]*stream{}, timeout: b.c.RequestTimeout, answerPings: b.c.AnswerPings}
+	s := &session{key: key, user: id.user(), p: p, eras: &b.eras, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, byToken: map[string]*stream{}, timeout: b.c.RequestTimeout, answerPings: b.c.AnswerPings}
 	b.mu.Lock()
 	b.sessions[key] = s
 	b.mu.Unlock()
@@ -400,6 +400,7 @@ type session struct {
 	key         string
 	user        string // Identity.user
 	p           *Process
+	eras        *eras // the bridge's
 	log         *slog.Logger
 	timeout     time.Duration // BridgeConfig.RequestTimeout
 	answerPings bool          // BridgeConfig.AnswerPings
@@ -594,6 +595,9 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			answered := true
 			if initialize { // only here: parsing a large result just to relay it costs for nothing
 				if env, err := mcpmessage.ParseEnvelope(m); err != nil || env.Error != nil {
+					// Any code: a 2026-07-28 server chooses its own (2026-07-28 versioning). Before the client
+					// reads the error: it may send its request again at once.
+					s.eras.refuted(s.user)
 					answered, reason = false, "initialize_error"
 					if out == nil {
 						w.Header().Set("Content-Type", "application/json")
@@ -602,6 +606,9 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 					}
 				} else {
 					s.recordVersion(env.Result) // before the result reaches the client
+					if s.negotiated() >= modernVersion {
+						s.eras.refuted(s.user)
+					}
 				}
 			}
 			ok := true

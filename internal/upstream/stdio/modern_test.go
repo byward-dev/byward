@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -306,6 +308,105 @@ func TestAUserWithALiveLegacySessionIsNotProbedAgain(t *testing.T) {
 	ask("alice")
 	if got := b.stops("not_modern"); got != 4 {
 		t.Errorf("%d probed processes stopped once alice's sessions had ended, want 4", got)
+	}
+}
+
+// A server that restarted as a 2026-07-28 one refuses a 2025-11-25 client's initialize: the user's
+// next 2026-07-28 request asks their new process, and is served, instead of getting the fallback 400
+// for the rest of legacyVerdictTTL (#1409), or past it while another session of theirs lives on an old
+// process.
+func TestAUsersRefusedInitializeEndsTheirNotModernVerdict(t *testing.T) {
+	for _, liveSession := range []bool{false, true} {
+		t.Run(fmt.Sprintf("live session %v", liveSession), func(t *testing.T) {
+			upgraded := filepath.Join(t.TempDir(), "upgraded")
+			b := newBridge(t, func(c *Config) { c.Command = []string{fakeBin, "-modernif=" + upgraded, "-mcp"} })
+			list := func(user string, want int) {
+				t.Helper()
+				if res := b.modern(t, user, modernBody(`1`, "tools/list", "", "")); res.StatusCode != want {
+					t.Fatalf("%s's 2026-07-28 request: status %d, want %d", user, res.StatusCode, want)
+				}
+			}
+			list("alice", http.StatusBadRequest)
+			list("bob", http.StatusBadRequest)
+			age := legacyVerdictFloor
+			if liveSession { // all that keeps the verdicts at this age
+				b.initialize(t, "alice")
+				b.initialize(t, "bob")
+				age = legacyVerdictTTL
+			}
+			if err := os.WriteFile(upgraded, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b.clk.Advance(age)
+			list("alice", http.StatusBadRequest) // nothing has shown the change yet
+			b.serve(context.Background(), http.MethodPost, "alice", "", initialize)
+			list("alice", http.StatusOK)
+			list("bob", http.StatusBadRequest) // her process decides nothing for him
+		})
+	}
+}
+
+// Which answers to initialize end a "not modern" verdict (#1409): any JSON-RPC error, since the code a
+// 2026-07-28 server refuses initialize with is its own choice, and that version or a later
+// one as the one negotiated. Any other result, and no answer at all, say nothing new. A verdict younger than
+// legacyVerdictFloor, the 30 seconds the docs give, stays,
+// so a server that refuses every initialize is not probed at each one. It has ended by the time the client
+// reads the answer, as the client may send its request again at once.
+func TestWhatInitializeIsAnsweredDecidesWhetherANotModernVerdictStays(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		flag string
+		age  time.Duration
+		kept bool
+	}{
+		{"an error", "-init=error", 30 * time.Second, false},
+		{"another error code, after a notification", "-init=lognerror", 30 * time.Second, false},
+		{"version 2026-07-28", "-version=2026-07-28", 30 * time.Second, false},
+		{"a later version", "-version=2027-03-30", 30 * time.Second, false},
+		{"an error, the verdict just short of the floor", "-init=error", 30*time.Second - 1, true},
+		{"version 2025-11-25", "-version=2025-11-25", 30 * time.Second, true},
+		{"no version", "-version=none", 30 * time.Second, true},
+		{"its process exits", "-init=exit", 30 * time.Second, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBridge(t, func(cfg *Config) { cfg.Command = []string{fakeBin, c.flag, "-mcp"} })
+			e := &b.bridge.eras
+			e.set(alice.user(), false)
+			b.clk.Advance(c.age)
+			kept := !c.kept // at the answer's last write
+			w := onWrite{httptest.NewRecorder(), func() { kept = e.legacy(alice.user()) }}
+			b.bridge.ServeHTTP(w, b.request(context.Background(), http.MethodPost, "alice", "", initialize))
+			if kept != c.kept {
+				t.Errorf("not modern kept as the answer was written: %v, want %v", kept, c.kept)
+			}
+			if kept := e.legacy(alice.user()); kept != c.kept {
+				t.Errorf("not modern kept after the answer: %v, want %v", kept, c.kept)
+			}
+		})
+	}
+}
+
+// onWrite calls f before each write of a response's body.
+// The gateway's tests have two like it, for one message each: changeOnAck and endsAtKeepAlive.
+type onWrite struct {
+	*httptest.ResponseRecorder
+	f func()
+}
+
+func (w onWrite) Write(p []byte) (int, error) {
+	w.f()
+	return w.ResponseRecorder.Write(p)
+}
+
+// A refused initialize ends no modern verdict: a 2026-07-28 server refuses every one.
+func TestARefusedInitializeKeepsAModernVerdict(t *testing.T) {
+	b := newModernBridge(t, nil)
+	e := &b.bridge.eras
+	e.set(alice.user(), true)
+	b.clk.Advance(modernVerdictTTL - 1) // old enough for eras.refuted to drop, were it not modern
+	b.serve(context.Background(), http.MethodPost, "alice", "", initialize)
+	if modern, known := e.of(alice.user()); !known || !modern {
+		t.Errorf("modern %v, known %v, want the modern verdict kept", modern, known)
 	}
 }
 
