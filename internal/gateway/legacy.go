@@ -358,23 +358,29 @@ func legacyAnswer(out http.ResponseWriter, w *capture, method string, id json.Ra
 	writeJSON(out, w.status, answer.Encode(m))
 }
 
-// asksForInput is why a 2025-11-25 client cannot make a call that needs its input.
+// asksForInput is why a client cannot make a call that needs its input: a 2025-11-25 client any such call,
+// and every client one whose 2025-11-25 upstream asks in its result (refuseResult).
 const asksForInput = "asked for input this client cannot give through the gateway"
 
 // legacyCannot answers method, in place of what w holds, that a 2025-11-25 client cannot make this
 // call, and why: what the tool, prompt or resource did. byward's own answer is in 2026-07-28 terms
 // too, so it goes through legacyAnswer.
 func legacyCannot(out http.ResponseWriter, w *capture, method string, id json.RawMessage, why string) {
+	w.status = http.StatusOK
+	w.body.Reset()
+	w.body.Write(answer.JSONRPC(method, id, cannot(method, why)+"; use a client that speaks MCP "+Version+".", nil))
+	legacyAnswer(out, w, method, id)
+}
+
+// cannot says why a call by method fails: what the tool, prompt or resource did.
+func cannot(method, why string) string {
 	noun := "server"
 	for _, k := range kinds {
 		if k.call == method {
 			noun = k.Noun
 		}
 	}
-	w.status = http.StatusOK
-	w.body.Reset()
-	w.body.Write(answer.JSONRPC(method, id, "The "+noun+" "+why+"; use a client that speaks MCP "+Version+".", nil))
-	legacyAnswer(out, w, method, id)
+	return "The " + noun + " " + why
 }
 
 // randomID is 16 random bytes, base64url.

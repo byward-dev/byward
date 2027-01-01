@@ -372,10 +372,14 @@ func TestAnAnswerAskingForInputIsAToolErrorForALegacyClient(t *testing.T) {
 	g, _ := legacyGateway(t, legacyRing(t), time.Now)
 	setUpstreams(g, Upstream{Name: "a", Handler: asks})
 	sid := initialized(t, g, "tid:oid")
-	out := decoded(t, legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"a_x"}}`))
+	w := legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"a_x"}}`)
+	out := decoded(t, w)
 	res, _ := out["result"].(map[string]any)
 	if res["isError"] != true || res["resultType"] != nil || res["inputRequests"] != nil || out["id"] != float64(4) {
 		t.Errorf("answer %v, want a tool result with isError and nothing of input_required", out)
+	}
+	if want := `"The tool asked for input this client cannot give through the gateway; use a client that speaks MCP 2026-07-28."`; !strings.Contains(w.Body.String(), want) {
+		t.Errorf("answer %s, want the text %s", w.Body, want)
 	}
 }
 

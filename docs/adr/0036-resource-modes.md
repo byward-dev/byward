@@ -324,6 +324,11 @@ decides something):
        and any other method. One it sends on a session's GET listener is audited and counted alike,
        with `no_call` for an elicitation (amended 2026-12-18, #1089). One during a call that the client
        could read otherwise than byward gets `-32600`, reason `ambiguous` (amended 2026-12-30, #1299; §4).
+     - _Amended 2027-01-01 (#1389):_ **a 2025-11-25 upstream's result that says `input_required` is
+       refused.** 2025-11-25 has no such result, so it would ask the client past every check above. The call
+       is over, so there is nothing to answer the upstream: the client gets byward's answer that the call
+       failed, whatever it declared, and the refusal is audited and counted (`not_declared`, no method).
+       Without `input_required`, the members that ask for input are dropped and the result stands.
    - _Amended 2026-12-17 (#978, the last build step: requests of a legacy upstream to a legacy
      client)._
      - **In a sealed session, the upstream is offered `elicitation` as the client declared it** (its
@@ -350,8 +355,8 @@ decides something):
        the caller and that variant: none or form. Its asks park; none passes on. A sealed session
        declares the legacy client's own modes, `form`, `url` or both, and is keyed by the caller and
        its own sealed ID. Its asks pass on; none parks. So a legacy client's form-and-url session and
-       a modern client's form-only session never share a key, and no URL-mode ask reaches a client
-       that cannot show it.
+       a modern client's form-only session never share a key, and no URL-mode `elicitation/create`
+       reaches a client that cannot show it (a `-32042` error still passes, §8).
      - **A call waiting on a passed-on ask counts toward its caller's cap of parked calls** (16 on
        one upstream), until the call ends: it holds its in-flight slot, as a parked call does. Past
        the cap, the upstream's ask gets `-32602` (`park_cap`, logged at WARN, audited and counted),

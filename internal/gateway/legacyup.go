@@ -855,10 +855,29 @@ func (x *exchange) finish(ev event) (response, error) {
 		}
 		return res, ev.err
 	}
+	if asked := asksInResult(res.Result); asked != nil {
+		refused := x.refuseResult(asked)
+		refused.failed = res.failed // the upstream may have sent it with a 401 or 403
+		return refused, nil
+	}
 	if res.Result != nil {
 		res.Result = complete(x.method, res.Result)
 	}
 	return res, nil
+}
+
+// refuseResult is byward's answer in place of a result that asked the client for input in its own
+// members, asked (invariant 27, #1389): that the call failed, whatever the client declared, since
+// 2025-11-25 has no such ask and the call is over. It is told to Config.AskRefused and logged, with
+// inputMembers' names only, never what the upstream wrote.
+func (x *exchange) refuseResult(asked []string) response {
+	if x.st.refused != nil {
+		x.st.refused(x.r, "", AskNotDeclared)
+	}
+	x.c.log.WarnContext(x.r.Context(), "gateway upstream's result refused: it asks the client for input, which a 2025-11-25 upstream does with a request", "upstream", x.c.u.Name, "method", x.method, "reason", strings.Join(asked, ", "))
+	var res response
+	_ = json.Unmarshal(answer.JSONRPC(x.method, nil, cannot(x.method, asksForInput)+".", nil), &res)
+	return res
 }
 
 // stop ends a parked call that got no answer: past its park time, at shutdown, when its answer
@@ -941,7 +960,7 @@ func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r
 
 // Why byward refused a request an upstream sent: Config.AskRefused's reason.
 const (
-	AskNotDeclared = "not_declared" // an elicitation the session's declared capabilities do not cover
+	AskNotDeclared = "not_declared" // an elicitation the session's declared capabilities do not cover, or an ask in a call's result, which 2025-11-25 does not have (refuseResult)
 	AskParkCap     = "park_cap"     // an elicitation past its caller's cap of parked calls (Parks.PerCaller)
 	AskNoCall      = "no_call"      // an elicitation on a session's GET stream, which no call waits on
 	AskAmbiguous   = "ambiguous"    // a request during a call that another reader could read as another: a key byward decides on is repeated, or in another case (askPaths)
@@ -1191,20 +1210,60 @@ func legacyParams(params map[string]json.RawMessage) map[string]json.RawMessage 
 	return p
 }
 
+// inputMembers are the members of a result with which Version asks a client for input (MRTR).
+// 2025-11-25 defines none of them: its server asks with a request of its own, which byward checks
+// (exchange.read).
+var inputMembers = []string{"resultType", "inputRequests", "requestState"}
+
+// asksInResult is which of inputMembers result has, in any case, when its resultType says that it asks the
+// client for input; nil when it does not.
+func asksInResult(result json.RawMessage) (members []string) {
+	var r map[string]json.RawMessage
+	if json.Unmarshal(result, &r) != nil {
+		return nil
+	}
+	asks := false
+	for _, name := range inputMembers {
+		found := false
+		for k, v := range r {
+			if !strings.EqualFold(k, name) {
+				continue
+			}
+			found = true
+			var kind string
+			asks = asks || name == "resultType" && json.Unmarshal(v, &kind) == nil && kind == "input_required"
+		}
+		if found {
+			members = append(members, name)
+		}
+	}
+	if !asks {
+		return nil
+	}
+	return members
+}
+
 // complete is a legacy result of method in Version's terms: with resultType "complete", which
-// 2025-11-25 has no word for, unless it names one. A resources/read also gets the caching hints
-// Version requires of it (2026-07-28 caching), as a result not to be cached or shared between
-// callers: they replace any the upstream sent, since 2025-11-25 gives them no meaning, and a "public"
-// read made as one user could be served to another. A result that is not an object is left as it is.
+// 2025-11-25 has no word for, and none of inputMembers the upstream sent, which a client could act on
+// (invariant 27, #1389); one that says it asks for input is refused before (asksInResult). A
+// resources/read also gets the caching hints Version requires of it (2026-07-28 caching), as a result
+// not to be cached or shared between callers: they replace any the upstream sent, since 2025-11-25 gives them no meaning, and a "public"
+// read made as one user could be served to another. What is replaced goes in any case, as a client
+// may read it in any. A result that is not an object is left as it is.
 func complete(method string, result json.RawMessage) json.RawMessage {
 	var r map[string]json.RawMessage
 	if json.Unmarshal(result, &r) != nil || r == nil {
 		return result
 	}
-	if _, named := r["resultType"]; !named {
-		r["resultType"] = json.RawMessage(`"complete"`)
+	drop := func(names ...string) {
+		maps.DeleteFunc(r, func(k string, _ json.RawMessage) bool {
+			return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(k, n) })
+		})
 	}
+	drop(inputMembers...)
+	r["resultType"] = json.RawMessage(`"complete"`)
 	if method == Resources.call {
+		drop("ttlMs", "cacheScope")
 		r["ttlMs"], r["cacheScope"] = json.RawMessage(`0`), json.RawMessage(`"private"`)
 	}
 	return answer.Encode(r)

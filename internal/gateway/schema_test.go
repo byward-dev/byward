@@ -114,6 +114,10 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 			return stream(l.Bodies)
 		}
 	}
+	// askingInResult has l, a 2025-11-25 upstream, ask for input in the result of a call, which it can't.
+	askingInResult := func(t *testing.T) *Gateway {
+		return sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: resultMembers(inputSpellings["as the protocol writes them"], "input_required")})
+	}
 	callsL := func(edit ...func(*http.Request)) func(*testing.T, *Gateway) {
 		return func(_ *testing.T, g *Gateway) { postID(g, caller("alice"), "tools/call", `"name":"l_x"`, edit...) }
 	}
@@ -179,7 +183,7 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 		{Site: "initialize: Invalid params: the client's info and capabilities are too large", Revision: legacy, Method: "initialize", Want: "too large",
 			Send: opening(initializeDeclaring(`{"experimental":{"x":{"y":"` + strings.Repeat("n", maxSessionState) + `"}}}`))},
 		{Site: "legacy: Method not found", Revision: legacy, Method: "server/discover", Want: "Method not found", Send: at20251125("server/discover", "")},
-		{Site: "legacyCannot: The", Revision: legacy, Method: "tools/call", Want: "asked for input", Send: inSession(asking, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"a_x"}}`)},
+		{Site: "legacyCannot: ; use a client that speaks MCP", Revision: legacy, Method: "tools/call", Want: "asked for input", Send: inSession(asking, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"a_x"}}`)},
 		{Site: "Write: Internal error", Revision: legacy, Method: "tools/call", Want: "Internal error", Send: func(t *testing.T) string {
 			w := &lockedRecorder{header: http.Header{}}
 			cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`7`), every: time.Hour}
@@ -219,6 +223,16 @@ func TestEveryMessageTheGatewayWritesKeepsToMCPsSchema(t *testing.T) {
 			return postID(g, caller("alice"), "resources/read", `"uri":"l+file:///x"`).Body.String()
 		}},
 		{Site: "withID: map #2", Revision: legacy, Method: "tools/call", Want: "a:x", Send: at20251125("tools/call", `"name":"a_x"`)},
+		{Site: "refuseResult: .", Revision: modern, Method: "tools/call", Want: "asked for input", Send: func(t *testing.T) string {
+			return postID(askingInResult(t), caller("tid:oid"), "tools/call", `"name":"l_x"`).Body.String()
+		}},
+		{Site: "refuseResult: .", Revision: modern, Method: "resources/read", Want: "asked for input", Send: func(t *testing.T) string {
+			return postID(askingInResult(t), caller("tid:oid"), "resources/read", `"uri":"l+file:///x"`).Body.String()
+		}},
+		{Site: "refuseResult: .", Revision: legacy, Method: "tools/call", Want: "asked for input", Send: func(t *testing.T) string {
+			g := askingInResult(t)
+			return legacyPost(g, "tid:oid", initialized(t, g, "tid:oid"), `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"l_x"}}`).Body.String()
+		}},
 		{Site: "withID: map", Revision: modern, Method: "tools/call", Want: "refused", Send: func(t *testing.T) string {
 			g, _ := newGateway(t, time.Now, items())
 			a := items()

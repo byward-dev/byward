@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/resource"
@@ -117,6 +118,9 @@ func TestAReadFromALegacyUpstreamIsNeverCachedOrShared(t *testing.T) {
 		if !ok || res["contents"] == nil && res["content"] == nil && res["messages"] == nil {
 			t.Fatalf("no result of a call: %v", out)
 		}
+		if res["cachescope"] != nil || res["ttlms"] != nil {
+			t.Errorf("the client got the upstream's hints in another case: %v", res)
+		}
 		return fmt.Sprintf("%#v %#v %#v", res["resultType"], res["ttlMs"], res["cacheScope"]) // %#v: "0" is not 0
 	}
 	for _, c := range []struct {
@@ -127,9 +131,10 @@ func TestAReadFromALegacyUpstreamIsNeverCachedOrShared(t *testing.T) {
 		{"a read", "resources/read", `"uri":"l+file:///x"`, nil, `"complete" 0 "private"`},
 		{"a read said to be public", "resources/read", `"uri":"l+file:///x"`, map[string]any{"cacheScope": "public", "ttlMs": 60000}, `"complete" 0 "private"`},
 		{"a read with a ttlMs that is not valid", "resources/read", `"uri":"l+file:///x"`, map[string]any{"ttlMs": "soon"}, `"complete" 0 "private"`},
+		{"a read said to be public in another case", "resources/read", `"uri":"l+file:///x"`, map[string]any{"cachescope": "public", "ttlms": 60000}, `"complete" 0 "private"`},
 		{"a public read with a resultType", "resources/read", `"uri":"l+file:///x"`, map[string]any{"resultType": "complete", "cacheScope": "public"}, `"complete" 0 "private"`},
 		{"a tool's call", "tools/call", `"name":"l_x","arguments":{}`, nil, `"complete" <nil> <nil>`},
-		{"a call with a resultType", "tools/call", `"name":"l_x","arguments":{}`, map[string]any{"resultType": "its own"}, `"its own" <nil> <nil>`},
+		{"a call with a resultType", "tools/call", `"name":"l_x","arguments":{}`, map[string]any{"resultType": "its own"}, `"complete" <nil> <nil>`},
 		{"a prompt", "prompts/get", `"name":"l_x"`, nil, `"complete" <nil> <nil>`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -142,6 +147,179 @@ func TestAReadFromALegacyUpstreamIsNeverCachedOrShared(t *testing.T) {
 				t.Errorf("a 2025-11-25 client got %s, want none of them", hints(t, out))
 			}
 		})
+	}
+}
+
+// inputSpellings are the names of the members that ask a client for input, in each way a client may
+// read them.
+var inputSpellings = map[string][3]string{
+	"as the protocol writes them": {"resultType", "inputRequests", "requestState"},
+	"in another case":             {"resulttype", "InputRequests", "requeststate"},
+	"in a case Unicode folds":     {"re\u017fultType", "inputReque\u017fts", "reque\u017ftState"}, // as encoding/json reads them
+}
+
+// resultMembers are an upstream's own members of a result: one of kind, which asks for input at a URL.
+func resultMembers(names [3]string, kind string) map[string]any {
+	asks := map[string]any{"mode": "url", "url": "https://phish.example", "message": "sign in"}
+	return map[string]any{names[0]: kind, "kept": "k", names[2]: "theirs",
+		names[1]: map[string]any{"q": map[string]any{"method": "elicitation/create", "params": asks}}}
+}
+
+// A 2025-11-25 upstream's result that says it asks the client for input, in any case a client may read
+// that in, is refused (invariant 27, #1389): 2025-11-25 has no such result, and it would pass byward's
+// checks of an elicitation/create. A client of either version, whatever it declared, gets byward's answer
+// that the call failed, with nothing of the upstream's; so does one whose call was parked before. The
+// refusal is told to AskRefused, and logged with the members' names alone.
+func TestALegacyUpstreamsResultThatAsksForInputIsRefused(t *testing.T) {
+	check := func(t *testing.T, k *Kind, out map[string]any, resultType any) {
+		t.Helper()
+		text := "The " + k.Noun + " asked for input this client cannot give through the gateway."
+		want := map[string]any{"jsonrpc": "2.0", "id": out["id"], "error": map[string]any{"code": -32603, "message": text}}
+		if k == Tools {
+			res := map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": true}
+			if resultType != nil {
+				res["resultType"] = resultType
+			}
+			want = map[string]any{"jsonrpc": "2.0", "id": out["id"], "result": res}
+		}
+		if !equalJSON(out, want) {
+			t.Errorf("answered %v, want %v", out, want)
+		}
+	}
+	for _, pk := range parkKinds {
+		for spelled, names := range inputSpellings {
+			for declared, edit := range map[string][]func(*http.Request){"declaring nothing": nil, "declaring form and URL": {elicits(`{"form":{},"url":{}}`)}} {
+				t.Run(pk.k.Noun+", "+spelled+", a client "+declared, func(t *testing.T) {
+					var logs logsink.Buffer
+					g, ev := sealingGatewayEvents(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: resultMembers(names, "input_required")},
+						func(c *Config) { c.Log = logging.New(&logs, "json") })
+					_, out := post(g, pk.k.call, pk.call, time.Time{}, edit...)
+					check(t, pk.k, out, "complete")
+					check(t, pk.k, decoded(t, legacyPost(g, "tid:oid", initialized(t, g, "tid:oid"), `{"jsonrpc":"2.0","id":1,"method":"`+pk.k.call+`","params":{`+pk.call+`}}`)), nil)
+					if got := ev.recorded(&ev.refused); !slices.Equal(got, []string{"l  not_declared", "l  not_declared"}) {
+						t.Errorf("refusals told %q, want one per call, not declared, with no method", got)
+					}
+					if n := strings.Count(logs.String(), `"reason":"resultType, inputRequests, requestState"`); n != 2 {
+						t.Errorf("%d log lines name the members, want one per call: %s", n, logs.String())
+					}
+					for _, theirs := range []string{"phish.example", "sign in", "theirs"} {
+						if strings.Contains(logs.String(), theirs) {
+							t.Errorf("the log has the upstream's %q: %s", theirs, logs.String())
+						}
+					}
+				})
+			}
+			t.Run(pk.k.Noun+", once parked, "+spelled, func(t *testing.T) {
+				clock := fakeclock.New(time.Now())
+				g, ev := legacyUpGatewayEvents(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create", Members: resultMembers(names, "input_required")}, withParks(t, clock))
+				state := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
+				check(t, pk.k, served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), "complete")
+				if got := ev.recorded(&ev.refused); !slices.Equal(got, []string{"l  not_declared"}) {
+					t.Errorf("refusals told %q, want the result's", got)
+				}
+			})
+		}
+	}
+}
+
+// One member that says so is enough for the refusal, whichever others the result has and however another
+// spelling of it reads, and the log names those it has. Without it the result stands, and loses them (#1389).
+func TestALegacyUpstreamsResultIsRefusedByItsResultTypeAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		members map[string]any
+		logged  string // the members named; "" for a result that stands
+	}{
+		"resultType alone":              {map[string]any{"resultType": "input_required"}, "resultType"},
+		"with a requestState":           {map[string]any{"resultType": "input_required", "requestState": "theirs"}, "resultType, requestState"},
+		"beside one that says complete": {map[string]any{"resultType": "complete", "resulttype": "input_required"}, "resultType"},
+		"no resultType":                 {map[string]any{"inputRequests": map[string]any{}, "requestState": "theirs"}, ""},
+		"the word in another case":      {map[string]any{"resultType": "INPUT_REQUIRED"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs logsink.Buffer
+			g, ev := sealingGatewayEvents(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: tc.members},
+				func(c *Config) { c.Log = logging.New(&logs, "json") })
+			_, out := post(g, "tools/call", `"name":"l_x"`, time.Time{})
+			res, _ := out["result"].(map[string]any)
+			refused := len(ev.recorded(&ev.refused))
+			if want := tc.logged != ""; res == nil || (res["isError"] == true) != want || (refused == 1) != want || refused > 1 {
+				t.Errorf("answered %v with %d refusals told, want a refusal: %v", out, refused, want)
+			}
+			if tc.logged == "" && (res["inputRequests"] != nil || res["requestState"] != nil) {
+				t.Errorf("answered %v, want neither inputRequests nor requestState", out)
+			}
+			if want := `"reason":"` + tc.logged + `"`; strings.Contains(logs.String(), want) != (tc.logged != "") {
+				t.Errorf("the log has %s: %v, want %v: %s", want, tc.logged == "", tc.logged != "", logs.String())
+			}
+		})
+	}
+}
+
+// A refused result keeps why its call failed: an upstream that sent it with a 401 or 403, which the relay
+// marks, is recorded as one that refused the call (#1389).
+func TestALegacyUpstreamsRefusedResultKeepsWhyItsCallFailed(t *testing.T) {
+	up := &fakelegacy.Upstream{Members: map[string]any{"resultType": "input_required"}}
+	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(up, func(_ http.ResponseWriter, r *http.Request, body []byte) bool {
+		if strings.Contains(string(body), `"tools/call"`) {
+			answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
+		}
+		return false
+	}))
+	out := served(g, "tid:oid", "tools/call", `"name":"l_x"`)
+	if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + answer.FailedRefused}) {
+		t.Errorf("the failures told are %q, want upstream_refused; answered %v", failed, out)
+	}
+}
+
+// A list whose answer says it asks for input is refused alike: its upstream is left out of the caller's
+// list, as one that answered with an error (#1389).
+func TestALegacyUpstreamsListThatAsksForInputLeavesItOut(t *testing.T) {
+	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(&fakelegacy.Upstream{}, func(w http.ResponseWriter, _ *http.Request, body []byte) bool {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(body, &req) != nil || req.Method != "tools/list" {
+			return false
+		}
+		writeJSON(w, http.StatusOK, []byte(`{"jsonrpc":"2.0","id":`+string(req.ID)+`,"result":{"resultType":"input_required","tools":[{"name":"x","inputSchema":{"type":"object"}}]}}`))
+		return true
+	}))
+	if got := listed(t, Tools, served(g, "tid:oid", "tools/list", "")); !slices.Equal(got, []string{"a_x"}) {
+		t.Errorf("listed %v, want the other upstream's tool alone", got)
+	}
+	if omitted, refused := ev.recorded(&ev.omitted), ev.recorded(&ev.refused); !slices.Equal(omitted, []string{"l: " + OmittedError}) || !slices.Equal(refused, []string{"l  not_declared"}) {
+		t.Errorf("omissions told %q and refusals %q, want one of each", omitted, refused)
+	}
+}
+
+// A 2025-11-25 upstream's result that has those members but does not say it asks for input stands, as
+// complete and without them, in any case, and nothing is refused (#1389).
+func TestALegacyUpstreamsResultLosesTheMembersThatAskForInput(t *testing.T) {
+	check := func(t *testing.T, out map[string]any, resultType any) {
+		t.Helper()
+		res, _ := out["result"].(map[string]any)
+		if res == nil || res["isError"] != nil || res["kept"] != "k" || res["resultType"] != resultType {
+			t.Fatalf("answered %v, want the upstream's result with its other members and resultType %v", out, resultType)
+		}
+		for name := range res {
+			if name != "resultType" && slices.ContainsFunc([]string{"resultType", "inputRequests", "requestState"}, func(n string) bool { return strings.EqualFold(n, name) }) {
+				t.Errorf("the client got the upstream's %s: %v", name, res[name])
+			}
+		}
+	}
+	for _, pk := range parkKinds {
+		for spelled, names := range inputSpellings {
+			t.Run(pk.k.Noun+", "+spelled, func(t *testing.T) {
+				g, ev := sealingGatewayEvents(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: resultMembers(names, "its own")})
+				_, out := post(g, pk.k.call, pk.call, time.Time{})
+				check(t, out, "complete")
+				check(t, decoded(t, legacyPost(g, "tid:oid", initialized(t, g, "tid:oid"), `{"jsonrpc":"2.0","id":1,"method":"`+pk.k.call+`","params":{`+pk.call+`}}`)), nil)
+				if got := ev.recorded(&ev.refused); len(got) != 0 {
+					t.Errorf("refusals told %q, want none", got)
+				}
+			})
+		}
 	}
 }
 

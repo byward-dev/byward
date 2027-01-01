@@ -58,8 +58,9 @@ const (
 	// reason is the class (timeout, unavailable, error, invalid, over_bound, busy), never the upstream's text.
 	UpstreamOmitted = "upstream_omitted"
 	// UpstreamRequestRefused: a gateway resource refused a request a 2025-11-25 upstream sent during a
-	// call, or on a session's GET stream (ADR-0036 §3 as amended); the reason is not_declared (an
-	// elicitation the session's capabilities do not cover), park_cap (an elicitation past its caller's
+	// call, or on a session's GET stream (ADR-0036 §3 as amended), or a result of its that asks for
+	// input (#1389); the reason is not_declared (an elicitation the session's capabilities do not
+	// cover, or an ask in a result, with no mcp_method), park_cap (an elicitation past its caller's
 	// cap of parked calls), no_call (an elicitation on the GET stream, tied to no call), ambiguous (a key
 	// byward decides on given twice, or in another case) or unsupported (sampling, roots or another
 	// method), and mcp_method the spec's method, if it is one; none for ambiguous.
