@@ -532,8 +532,7 @@ from ([observability](../reference/observability.md)):
   10,000 registrations have been used. At the cap, a new registration replaces the oldest unused one, and nothing
   records that yet (#1302, #1343).
 - **`tool_hidden`, `tool_name_long`, `prompt_hidden` and `resource_hidden`** stop after the first 1000
-  names of a gateway resource on each replica, and one more (#1169). From v0.11, each of its upstreams has
-  its own 1000 (#1307).
+  names of a gateway resource on each replica, and one more (#1169).
 - **`app_token_rejected`** and `byward_app_tokens_total` have the new reason `too_old`: an app-only token issued
   29 hours ago or more that has not expired (#1295).
 - **`stdio upstream processes are isolated with Landlock (ABI N)`**, the start line, goes on to name
