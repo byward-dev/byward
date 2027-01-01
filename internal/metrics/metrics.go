@@ -85,7 +85,7 @@ func New(upstreams ...Upstream) *Metrics {
 			Help: "HTTP request duration by route, status class and, for a response cut off after its headers, its cause.", Buckets: Buckets},
 			labels("route", "status_class", "error_type")),
 		idp: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "byward_idp_request_duration_seconds",
-			Help: "IdP call duration by IdP, operation and outcome (success, rejected, unavailable).", Buckets: Buckets},
+			Help: "IdP call duration by IdP, operation and outcome (success, rejected, unavailable, unconfirmed).", Buckets: Buckets},
 			[]string{"idp", "operation", "outcome"}),
 		inFlight: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "byward_upstream_in_flight",
 			Help: "Requests to the upstream in flight, by kind (request or stream)."}, upstreamLabels("kind")),

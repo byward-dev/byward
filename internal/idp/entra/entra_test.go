@@ -684,7 +684,7 @@ func TestASilentLoginAsksTheIdPWithPromptNoneEvenWhenAccountSelectionIsAsked(t *
 }
 
 // #204: the callback query is the browser's, so an invalid_client or an AADSTS code of a rejected
-// secret in it is forgeable and never an operator alert.
+// secret in it is forgeable: unconfirmed (#1311), and never an operator alert.
 func TestACallbackErrorNeverAlertsTheOperator(t *testing.T) {
 	// The errors that alert at the token endpoint, with Entra's codes for them.
 	for oauth, description := range map[string]string{
@@ -699,8 +699,8 @@ func TestACallbackErrorNeverAlertsTheOperator(t *testing.T) {
 			q.Set("error_description", description)
 			_, _, err := e.p.Callback(context.Background(), q, login)
 			var ie *idp.Error
-			if !errors.As(err, &ie) || ie.OAuth != oauth || ie.Alert != "" {
-				t.Fatalf("err = %#v, want Entra's %s without an alert", err, oauth)
+			if !errors.As(err, &ie) || ie.OAuth != oauth || ie.Alert != "" || !ie.Unconfirmed {
+				t.Fatalf("err = %#v, want Entra's %s, unconfirmed and without an alert", err, oauth)
 			}
 		})
 	}

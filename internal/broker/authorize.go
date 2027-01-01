@@ -464,10 +464,10 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		}
 		var ie *idp.Error
 		// The user's refusal: not an access_denied that refuses the proxy's own credential (Auth0's
-		// wrong secret, which alerts the operator: #315), nor one the IdP explains with a fix for the
-		// operator (Entra's assignment required or Conditional Access, #1021), which gets its page.
-		if errors.As(err, &ie) && ie.OAuth == "access_denied" && ie.Alert == "" && ie.OperatorHint == "" {
-			b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: "the user declined to sign in", ClientID: l.ClientID, IdP: b.cfg.IdPName})
+		// wrong secret, which alerts the operator: #315), nor one the IdP explains with a code byward knows
+		// (Entra's assignment required or Conditional Access, #1021), which gets its page.
+		if errors.As(err, &ie) && ie.OAuth == "access_denied" && ie.Alert == "" && ie.Code == 0 {
+			b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: "the user declined to sign in", ClientID: l.ClientID, IdP: b.cfg.IdPName, Unconfirmed: ie.Unconfirmed})
 			b.redirectError(w, r, l.RedirectURI, l.State, "access_denied", "the user declined to sign in")
 			return
 		}
@@ -645,15 +645,15 @@ func (b *Broker) redirectError(w http.ResponseWriter, r *http.Request, redirect,
 	http.Redirect(w, r, withQuery(redirect, v), http.StatusFound) //nolint:gosec // G710: validated redirect URI
 }
 
-// noteIdPFailure logs and audits a failed IdP sign-in: the operator's fix (idp.Error.Fix: the IdP's
-// hint, else the alert's) and the IdP's error code, trace ID and correlation ID go to the log, never
+// noteIdPFailure logs and audits a failed IdP sign-in: the operator's fix (idp.Error.Fix) and the IdP's error code, trace ID and correlation ID go to the log, never
 // to the user. It returns the user's message.
 func (b *Broker) noteIdPFailure(r *http.Request, clientID string, err error) string {
 	ctx := r.Context()
 	var ie *idp.Error
 	msg := "Signing in failed."
-	reason := "the IdP sign-in failed"
+	reason, unconfirmed := "the IdP sign-in failed", false
 	if errors.As(err, &ie) {
+		unconfirmed = ie.Unconfirmed
 		if ie.UserMessage != "" {
 			msg = ie.UserMessage
 		}
@@ -663,12 +663,12 @@ func (b *Broker) noteIdPFailure(r *http.Request, clientID string, err error) str
 		}
 	}
 	b.cfg.Log.ErrorContext(ctx, "IdP sign-in failed", append([]any{"error", err}, idpAttrs(err)...)...)
-	b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: reason, ClientID: clientID, IdP: b.cfg.IdPName})
+	b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: reason, ClientID: clientID, IdP: b.cfg.IdPName, Unconfirmed: unconfirmed})
 	return msg
 }
 
 // idpAttrs are the log attributes of an IdP error err for the operator (ADR-0021 §7): its fix as
-// reason (idp.Error.Fix: the IdP's hint, else the alert's), and the IdP's error code, trace ID and
+// reason (idp.Error.Fix), and the IdP's error code, trace ID and
 // correlation ID (idp.Error.LogAttrs), each only when present: a log line never has an empty
 // reason (#315). None for an error that is not an *idp.Error.
 func idpAttrs(err error) []any {
@@ -698,12 +698,15 @@ func (b *Broker) observeIdP(ctx context.Context, operation string, start time.Ti
 	idp.ReportAlert(ctx, b.cfg.Log, b.cfg.IdPName, operation, err, b.cfg.ObserveIdPAlert)
 }
 
-// idpOutcome classifies an IdP call for metrics: success, unavailable (try later) or rejected.
+// idpOutcome classifies an IdP call for metrics: success, unconfirmed (an error the browser brought,
+// which it can forge: #1311), unavailable (try later) or rejected.
 func idpOutcome(err error) string {
 	var ie *idp.Error
 	switch {
 	case err == nil:
 		return "success"
+	case errors.As(err, &ie) && ie.Unconfirmed:
+		return "unconfirmed"
 	case errors.As(err, &ie) && ie.Class == idp.Unavailable:
 		return "unavailable"
 	}

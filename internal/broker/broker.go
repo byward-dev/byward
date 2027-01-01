@@ -161,7 +161,7 @@ type Config struct {
 	Audit *audit.Log
 	// Limiter rate-limits the OAuth endpoints per client address (ADR-0018 §8); nil limits nothing.
 	Limiter Limiter
-	// ObserveIdP is told each IdP call's operation, outcome (success, rejected, unavailable) and
+	// ObserveIdP is told each IdP call's operation, outcome (success, rejected, unavailable, unconfirmed) and
 	// duration, for metrics; nil ignores them.
 	ObserveIdP func(operation, outcome string, d time.Duration)
 	// ObserveIdPAlert is told each IdP error that needs the operator, by operation and reason

@@ -1,6 +1,8 @@
 package entra
 
 import (
+	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -66,6 +68,34 @@ func frontChannelIDs(description string) (trace, corr string) {
 		}
 	}
 	return trace, corr
+}
+
+// browserHints are the codes whose operator hint callbackError keeps: those Microsoft documents as coming to
+// the app through the browser. 50105 does, for prompt=none
+// (https://learn.microsoft.com/en-us/entra/identity-platform/reference-breaking-changes, October 2021). For
+// the other pages' codes no document says so (looked up 2027-01-01), and advice to replace a secret, say, on
+// a forger's word does harm.
+var browserHints = map[int]bool{50105: true}
+
+// callbackError is the failure a callback query names. The query is the browser's and anyone can forge it,
+// so the error is unconfirmed (#1311) and never alerts the operator (#204); a rejected credential shows at the
+// token endpoint. Only a code with a page stays its Code, which the audit stream names; any other, which could
+// be any number, goes to the log alone, of 7 digits at most, as Entra's longest has.
+func callbackError(cb idp.CallbackResult) *idp.Error {
+	trace, corr := frontChannelIDs(cb.ErrorDescription)
+	e := newError(0, cb.Error, cb.ErrorDescription, nil, trace, corr)
+	e.Alert, e.Unconfirmed = "", true
+	if _, known := pages[e.Code]; !known && e.Code != 0 {
+		e.Err = errors.New("entra: a code that byward doesn't know")
+		if e.Code <= 9999999 {
+			e.Err = fmt.Errorf("entra: code %d, which byward doesn't know", e.Code)
+		}
+		e.Code = 0
+	}
+	if !browserHints[e.Code] {
+		e.OperatorHint = ""
+	}
+	return e
 }
 
 // classify maps an Entra error to the broker's action (ADR-0012 §6).

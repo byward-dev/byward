@@ -349,8 +349,8 @@ func (p *Provider) Callback(ctx context.Context, query url.Values, l idp.Login) 
 	if err != nil {
 		return idp.Identity{}, idp.Tokens{}, &idp.Error{Class: idp.Fatal, Err: err}
 	}
-	if cb.Error != "" { // the browser's, so forgeable: never an operator alert (#204)
-		return idp.Identity{}, idp.Tokens{}, &idp.Error{Class: idp.GenericClass(0, cb.Error), OAuth: cb.Error,
+	if cb.Error != "" { // the browser's, so forgeable: unconfirmed (#1311), and never an operator alert (#204)
+		return idp.Identity{}, idp.Tokens{}, &idp.Error{Class: idp.GenericClass(0, cb.Error), OAuth: cb.Error, Unconfirmed: true,
 			Description: cb.ErrorDescription, UserMessage: "Sign-in at the identity provider did not complete."}
 	}
 	form := url.Values{

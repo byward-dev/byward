@@ -3,11 +3,9 @@ package broker
 import (
 	"net/http"
 	"net/url"
-	"regexp"
-)
 
-// oauthErrorCode is the shape of an OAuth error code; anything else from the query is not logged.
-var oauthErrorCode = regexp.MustCompile(`^[a-z_]{1,64}$`)
+	"github.com/byward-dev/byward/internal/idp"
+)
 
 // adminConsent answers the IdP's redirect after an administrator granted (or did not grant) our
 // app the downstream API's permissions from the admin-consent URL (ADR-0017 §5). The redirect is
@@ -20,7 +18,7 @@ func (b *Broker) adminConsent(w http.ResponseWriter, r *http.Request, q url.Valu
 	outcome := "granted"
 	if e := q.Get("error"); e != "" {
 		outcome = "error"
-		if oauthErrorCode.MatchString(e) {
+		if idp.IsOAuthCode(e) { // no other text of the query is logged
 			outcome = "error " + e
 		}
 	}

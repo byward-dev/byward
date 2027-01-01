@@ -52,6 +52,9 @@ type Error struct {
 	// operator (#204). It names why, as a bounded metric label. It comes only from the IdP's back
 	// channel or the proxy's own credential, never from a callback query.
 	Alert Alert
+	// Unconfirmed marks an error that came in a callback query: the browser brought it and can forge it,
+	// so the IdP may never have said it (#1311).
+	Unconfirmed bool
 	// UserMessage is safe to show on an error page and may be empty (the caller supplies a
 	// default); OperatorHint names the fix.
 	UserMessage  string
@@ -65,6 +68,9 @@ type Error struct {
 func (e *Error) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "idp: %s", e.Class)
+	if e.Unconfirmed {
+		b.WriteString(" unconfirmed")
+	}
 	if e.OAuth != "" {
 		fmt.Fprintf(&b, " error=%s", e.ShownOAuth())
 	}
@@ -88,12 +94,18 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// ShownOAuth is e.OAuth as a log, doctor or a hint may show it: as it is when it has the form of every
-// registered OAuth error code, lower-case letters and _, at most 64 of them, else a fixed text, since the
-// IdP gets byward's credential and could answer with it (invariant 2, #1304). internal/broker's
-// oauthErrorCode is the same rule for the browser's query.
+// IsOAuthCode reports whether s has the form of every registered OAuth error code: lower-case letters
+// and _, 1 to 64 of them. It is narrower than RFC 6749 §4.1.2.1, which allows most printable ASCII and any
+// length, so that no free text of a sender's (spaces, digits, capitals, punctuation) reaches a log
+// or a page.
+func IsOAuthCode(s string) bool {
+	return s != "" && len(s) <= 64 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz_") == ""
+}
+
+// ShownOAuth is e.OAuth as a log, doctor or a hint may show it: as it is when it IsOAuthCode, else a
+// fixed text, since the IdP gets byward's credential and could answer with it (invariant 2, #1304).
 func (e *Error) ShownOAuth() string {
-	if len(e.OAuth) > 64 || strings.Trim(e.OAuth, "abcdefghijklmnopqrstuvwxyz_") != "" {
+	if e.OAuth != "" && !IsOAuthCode(e.OAuth) {
 		return "(not shown: no OAuth error code)"
 	}
 	return e.OAuth
@@ -135,8 +147,19 @@ func (a Alert) Hint() string {
 	return "the IdP refused the proxy: check the proxy's IdP settings and the IdP's status"
 }
 
-// Fix is the operator's fix for e: the IdP's own hint, else its alert's default; "" for neither.
+// checkFirst is what an operator does before acting on an unconfirmed error.
+const checkFirst = "not confirmed by the IdP: the browser brought this error and can forge it. First find the sign-in in the IdP's own log and check that it failed with this error"
+
+// Fix is the operator's fix for e: the IdP's own hint, else its alert's default; "" for neither. An
+// Unconfirmed error's begins with checkFirst, and is only that when it has no hint. Every part is
+// byward's own fixed text, never the IdP's or the browser's.
 func (e *Error) Fix() string {
+	if e.Unconfirmed {
+		if e.OperatorHint == "" {
+			return checkFirst
+		}
+		return checkFirst + ". If it did: " + e.OperatorHint
+	}
 	if e.OperatorHint != "" {
 		return e.OperatorHint
 	}
@@ -144,10 +167,13 @@ func (e *Error) Fix() string {
 }
 
 // LogAttrs are the IdP's own identifiers of e for an operator's log line (ADR-0021 §7): its error
-// code (idp_error_code), trace_id and correlation_id, each only when the IdP sent it. The
-// error_description is never among them.
+// code (idp_error_code), trace_id and correlation_id, each only when the IdP sent it, after
+// unconfirmed=true when they came through the browser. The error_description is never among them.
 func (e *Error) LogAttrs() []any {
 	var attrs []any
+	if e.Unconfirmed {
+		attrs = append(attrs, "unconfirmed", true)
+	}
 	if e.Code != 0 {
 		attrs = append(attrs, "idp_error_code", e.Code)
 	}

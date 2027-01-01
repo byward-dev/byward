@@ -77,6 +77,8 @@ var allowed = map[string]bool{
 	"permission_rule": true,
 	// IdP errors (ADR-0021 §7): the IdP's error code and its own trace and correlation IDs.
 	"idp_error_code": true, "trace_id": true, "correlation_id": true,
+	// The IdP error came through the browser, which can forge it (#1311): only ever true.
+	"unconfirmed": true,
 	// IdP alerts (#204): the IdP call and the bounded reason it needs the operator.
 	"operation": true, "alert": true,
 	// Token issue (broker, at the code exchange and at refresh): how long the IdP access token has

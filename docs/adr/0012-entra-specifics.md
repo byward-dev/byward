@@ -52,6 +52,8 @@ No `iss` parameter was returned in authorization responses.
    is stored only if Entra returns one.
 7. **Friendly pages** for 50020, 50105, 65001, 50011, 53003, 700016, 7000222 and 90072: a user message
    plus an operator hint in the logs; `error_description` is never shown raw.
+   _Amended 2027-01-01 (#1311):_ for an error in the callback query, which a browser can forge, the hint is logged only
+   for 50105, the one code Microsoft documents as coming that way.
 8. **Roles and groups** (input to F12): app roles (`roles`) preferred; groups overage (`hasgroups`,
    `_claim_names`) means groups are unavailable, so a rule that needs groups denies. No Graph lookup in
    v0.1.

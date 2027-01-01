@@ -92,6 +92,7 @@ func TestLogAttrsAreTheIdentifiersTheIdPSent(t *testing.T) {
 		{"only a code", Error{Code: 65001}, []any{"idp_error_code", 65001}},
 		{"only a trace ID", Error{OAuth: "interaction_required", TraceID: "t"}, []any{"trace_id", "t"}},
 		{"only a correlation ID", Error{CorrelationID: "c"}, []any{"correlation_id", "c"}},
+		{"one the browser brought", Error{Code: 50105, Unconfirmed: true}, []any{"unconfirmed", true, "idp_error_code", 50105}},
 		{"none", Error{Class: Unavailable, Description: "down"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,6 +100,25 @@ func TestLogAttrsAreTheIdentifiersTheIdPSent(t *testing.T) {
 				t.Fatalf("LogAttrs() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// An error the browser brought is no reason to act yet: its fix begins with the check to make first, also
+// when the error names none (#1311).
+func TestAnUnconfirmedErrorsFixBeginsWithTheCheckToMakeFirst(t *testing.T) {
+	const first = "not confirmed by the IdP: the browser brought this error and can forge it. First find the sign-in in the IdP's own log and check that it failed with this error"
+	for _, tc := range []struct {
+		err  Error
+		want string
+	}{
+		{Error{Unconfirmed: true, OperatorHint: "assign the user."}, first + ". If it did: assign the user."},
+		{Error{Unconfirmed: true, OAuth: "server_error", Description: "delete the app"}, first},
+		{Error{OperatorHint: "assign the user."}, "assign the user."},
+		{Error{OAuth: "server_error"}, ""},
+	} {
+		if got := tc.err.Fix(); got != tc.want {
+			t.Errorf("the fix of %+v is %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }
 

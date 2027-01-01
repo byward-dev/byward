@@ -72,6 +72,26 @@ helm rollback byward <revision> -n mcp --wait &&
 kubectl -n mcp exec deployment/byward -- byward store new-epoch --yes
 ```
 
+## v0.11: sign-in errors that only the browser reports
+
+An error in the IdP's sign-in callback comes through the browser, which can forge it. byward now marks it as
+unconfirmed (#1311). Nothing stops working, but look at these:
+
+- **Dashboards that count failed sign-ins:** `byward_idp_request_duration_seconds` has a new outcome,
+  `unconfirmed`, for these errors. Until now they counted as `rejected`, or `unavailable` for an outage. Add it
+  where you count `rejected`.
+- **Alerts on an IdP outage:** one that the IdP reports only through the browser (`temporarily_unavailable` or
+  `server_error` in the callback) no longer counts as `unavailable`, so `BywardIdPUnavailable` doesn't fire on
+  it. The outages byward meets itself still do: a code exchange or a refresh that the IdP doesn't answer or
+  answers with a 5xx or 429, and signing keys that can't be fetched. To watch the others too, add a rule on
+  `outcome="unconfirmed"`, and remember that a browser can cause it.
+- **Saved log searches for Entra's errors:** `reason` no longer begins with `AADSTS<code>: ` for an error in the
+  callback. Look at `idp_error_code` instead. Only AADSTS50105 still has its fix in `reason`; the fixes for the
+  others are in the [quickstart's table](quickstart-entra.md).
+- **Entra's unknown refusals:** when Entra's token endpoint refuses a sign-in with `access_denied` and a code that
+  byward has no page for, the user now sees a failed sign-in, and the log has an `IdP sign-in failed` line.
+  Until now byward reported that the user declined.
+
 ## v0.10: what applies to you
 
 Back up the store in any case: v0.10 migrates its schema.

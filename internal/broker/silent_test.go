@@ -185,7 +185,7 @@ func TestPromptNoneAnswersTheIdPsFailureAtTheRedirect(t *testing.T) {
 		// operator the fix, the code and Entra's IDs (#1035).
 		{"the IdP refusing the user with a fix for the operator passes access_denied through and logs the fix", fakeidp.FailAuthorize(&fakeidp.UserNotAssigned),
 			"access_denied", "the IdP sign-in failed (fatal, IdP error 50105)", nil, "[]",
-			[]string{`"reason":"AADSTS50105: `, `"idp_error_code":50105`, `"trace_id":"`, `"correlation_id":"`}},
+			[]string{`"reason":"not confirmed by the IdP: `, `. If it did: AADSTS50105: `, `"unconfirmed":true`, `"idp_error_code":50105`, `"trace_id":"`, `"correlation_id":"`}},
 		// Auth0 answers its wrong secret access_denied 401 (#315): no refusal of the user, so it is not passed through.
 		{"an access_denied refusing the proxy's credential is server_error", fakeidp.WithSilentSession(), "server_error", "the IdP sign-in failed (fatal)",
 			&idp.Error{Class: idp.Fatal, OAuth: "access_denied", Status: 401, Alert: idp.AlertCredentialRejected}, "[callback credential_rejected]", nil},
@@ -223,7 +223,11 @@ func TestPromptNoneAnswersTheIdPsFailureAtTheRedirect(t *testing.T) {
 			if len(e.st.GrantIDs()) != grants {
 				t.Fatal("a grant was created")
 			}
-			e.oneAuditEvent(t, "consent_silent", map[string]any{"outcome": "failure", "reason": tc.want, "client_id": clientID})
+			var unconfirmed any // the callback's error is the browser's word (#1311); the token endpoint's is not
+			if tc.redeem == nil {
+				unconfirmed = true
+			}
+			e.oneAuditEvent(t, "consent_silent", map[string]any{"outcome": "failure", "reason": tc.want, "client_id": clientID, "idp": "entra", "unconfirmed": unconfirmed})
 			if got := counted.list()[len(before):]; !slices.Equal(got, []string{" silent_refused"}) {
 				t.Fatalf("consent outcomes %v, want only a silent refusal with no trust", got)
 			}
