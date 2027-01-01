@@ -644,7 +644,7 @@ func (m *Manager) entriesLocked() []*entry {
 // Shutdown stops every process and waits for them, or for ctx. Get fails afterwards. With a
 // Reaper, it then kills the descendants that left their process group and waits for them (#1183):
 // each became byward's child when its parent ended, before Done. When ctx ends first, every process
-// group still there is killed (SIGKILL), and with a Reaper every child of byward (killAllNow), so none
+// still there is killed with its group (SIGKILL), and with a Reaper every child of byward (killAllNow), so none
 // outlives the proxy on a host but what that misses; their exits are not waited for.
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
@@ -700,7 +700,7 @@ func (m *Manager) logKilled(n int) {
 	}
 }
 
-// Kill ends every process group at once (SIGKILL), without waiting for the exits: for a stop that
+// Kill ends every process and its group at once (SIGKILL), without waiting for the exits: for a stop that
 // cannot wait, such as a second stop signal (#710). Get fails afterwards, and a spawn under way, which
 // may already have its process, is waited for, up to the spawn timeout, so it is killed too. It
 // closes the Manager and waits for each start as Shutdown does, without the stop's grace periods.
@@ -722,7 +722,7 @@ func (m *Manager) Kill() {
 	m.killAllNow()
 }
 
-// kill kills the process group of every entry that has started.
+// kill kills the process of every entry that has started, and its group.
 func kill(entries []*entry) {
 	for _, e := range entries {
 		select {
@@ -882,7 +882,7 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 		}
 	}
 	if err != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		signalProcess(cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
 		m.cfg.Reaper.forget(cmd)
 		return nil, err

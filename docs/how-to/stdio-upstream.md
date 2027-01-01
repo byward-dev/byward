@@ -310,9 +310,10 @@ the keyring calls. byward uses none of these. If a server does, give that upstre
 user of its own, with its own byward or as an HTTP upstream. That separates it from other upstreams, not
 its own users from each other: don't let it keep one user's data there.
 
-**Descendants outside the process group.** byward stops a process's group, so a descendant that
-starts its own session (`setsid`) or group outlives the stop of its process. So does a process that joins
-byward's own group (#1327). On Linux byward is a
+**Descendants outside the process group.** byward stops a process and the group it started it in, so a
+descendant in a session of its own (`setsid`) or in another group, such as a child of a process that moved
+there, outlives the stop of its process.
+On Linux byward is a
 child subreaper: such a descendant becomes byward's child when its parent ends, and byward's
 shutdown kills it (#1183). Until the shutdown it keeps running. At the shutdown's deadline, or on a
 second stop signal, byward tries for 100 ms and can miss one. A descendant that keeps starting a child

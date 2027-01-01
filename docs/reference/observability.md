@@ -330,8 +330,12 @@ A stdio upstream process logs `upstream process started` when it starts, `stoppi
 when byward stops it, and `upstream process exited` with `exit_code` (and `signal`, if a signal ended it) once it is
 gone; one that exits without being stopped logs `upstream process exited unexpectedly` as a warning instead. Each
 line carries `upstream`, `process` (the process ID) and `user_key`. A stop closes the process's stdin, then sends
-SIGTERM and finally SIGKILL to its process group, each after 5 s; the process holds its slot under the caps until it
-has exited. When byward shuts down, a process group still there at the shutdown's deadline is killed at once. On
+SIGTERM and finally SIGKILL to its process group, each after 5 s, and to the process itself if it has left that
+group; the process holds its slot under the caps until it
+has exited. When byward shuts down, a process still there at the shutdown's deadline is killed at once with its group.
+The warning `cannot wait for the upstream process's exit before reaping it` means the system refused that wait, for
+want of a file descriptor on macOS for example: what the process left running in its group is then not killed at its
+exit. On Linux byward's shutdown ends it; on macOS nothing does. On
 Linux, a descendant that left its process group (`setsid`) becomes byward's child when its parent ends; once every
 process has exited, the shutdown kills those descendants and logs `killed upstream descendants outside their process
 group` with `descendants`, how many it killed or reaped, of any upstream (#1183). It names no upstream, and does not say

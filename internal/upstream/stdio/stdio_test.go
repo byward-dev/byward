@@ -1004,7 +1004,7 @@ func TestShutdownKillsWhatIsLeftWhenItsContextEnds(t *testing.T) {
 	}
 }
 
-// The pool kills process groups only, so without a Reaper a descendant that starts its own session
+// The pool kills only its processes and their groups, so without a Reaper a descendant that starts its own session
 // outlives Shutdown (#1166): the control for the Reaper's tests (reaper_linux_test.go), and what
 // macOS, which has no child subreaper, keeps.
 func TestWithoutAReaperADescendantInItsOwnSessionOutlivesShutdown(t *testing.T) {

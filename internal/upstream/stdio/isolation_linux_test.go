@@ -501,3 +501,9 @@ func TestAScriptOneProcessRewritesUnderAReadWritePathIsWhatTheNextProcessRuns(t 
 		t.Fatal("bob's next process said nothing: it did not run alice's script")
 	}
 }
+
+// As TestEveryStopEndsAProcessThatJoinedBywardsGroup, isolated: neither Landlock nor the filter keeps a
+// process in its group.
+func TestEveryStopEndsAnIsolatedProcessThatJoinedBywardsGroup(t *testing.T) {
+	stopsAProcessThatLeftItsGroup(t, isolatedHarness)
+}

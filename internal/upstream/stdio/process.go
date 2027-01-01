@@ -127,15 +127,15 @@ func startProcess(cmd *exec.Cmd, stdin, stdout, stderr *os.File, sessionDir stri
 	return p
 }
 
-// PID is the upstream process ID, which is also its process group ID.
+// PID is the upstream process ID, which is also the ID of the process group byward started it in.
 func (p *Process) PID() int { return p.pid }
 
 // Messages delivers each stdout line, without its line ending, exactly as the upstream wrote it.
 // It is closed when stdout is closed.
 func (p *Process) Messages() <-chan []byte { return p.messages }
 
-// Done is closed after the process has exited, its process group is killed, its pipes are closed
-// and its session directory is removed.
+// Done is closed after the process has exited, its process group is killed (unless its exit could not be
+// waited for: wait), its pipes are closed and its session directory is removed.
 func (p *Process) Done() <-chan struct{} { return p.done }
 
 // Err is the exit error from the process once Done is closed.
@@ -278,7 +278,8 @@ func (p *Process) unhold() {
 
 // stop shuts the process down after a fault (retire is for a stop byward chose), as the MCP stdio
 // transport says: close stdin, wait, then SIGTERM and finally SIGKILL to the whole process group,
-// each after the grace period. It returns at once; Done reports the exit.
+// each after the grace period, and to the process itself where it has left its group (signalProcess).
+// It returns at once; Done reports the exit.
 func (p *Process) stop(reason stopReason) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -342,15 +343,32 @@ func countsAsTraffic(msg []byte) bool {
 	return err != nil || !isPing(env)
 }
 
-// signalLocked signals the process group. It does nothing once the leader is reaped, so a
-// reused PID is never signalled. Callers hold p.mu.
+// signalLocked signals the process and its group. It does nothing once the process has exited, which
+// wait records before it reaps it, so a reused PID is not signalled. It is recorded after the reap only where the
+// wait for the exit fails on a process that still runs, or something other than byward's own wait reaps it, which
+// nothing does today: a stop in between can still signal a reused PID. Callers hold p.mu.
 func (p *Process) signalLocked(sig syscall.Signal) {
 	if !p.exited {
-		_ = syscall.Kill(-p.pid, sig)
+		signalProcess(p.pid, sig)
 	}
 }
 
-// kill ends the process group at once (SIGKILL), without the stop's grace periods.
+// killPID is syscall.Kill; tests replace it.
+var killPID = syscall.Kill
+
+// signalProcess signals the group byward started the process pid in, and pid itself where it has left
+// that group, for byward's own or another, which the group's signal misses (#1327). SIGKILL always goes
+// to both, so that a move in between does not escape it; any other signal goes to pid once, as many
+// servers take a second SIGTERM as an order to quit at once. pid must not have been reaped: until then
+// neither it nor its group's number can be another's.
+func signalProcess(pid int, sig syscall.Signal) {
+	_ = killPID(-pid, sig)
+	if pgid, err := syscall.Getpgid(pid); sig == syscall.SIGKILL || (err == nil && pgid != pid) {
+		_ = killPID(pid, sig)
+	}
+}
+
+// kill ends the process and its group at once (SIGKILL), without the stop's grace periods.
 func (p *Process) kill() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -419,24 +437,25 @@ func readMessage(br *bufio.Reader, maxLen int) ([]byte, error) {
 	}
 }
 
-// wait reaps the process, kills what is left of its group, waits for both pipes to close and
-// cleans up. Pipes held open by a process outside the group are closed after the grace period.
+// wait waits for the process to exit, kills what is left of its group, reaps the process, waits for
+// both pipes to close and cleans up. Pipes held open by a process outside the group are closed after
+// the grace period. The kill comes before the reap: from the reap on, the PID can be another process's
+// and so can the group's number, if the group is empty (#1290).
 func (p *Process) wait(cmd *exec.Cmd, stdout, stderr *os.File, sessionDir string, onExit func()) {
+	exitErr := awaitExitUnreaped(p.pid)
+	if exitErr == nil || errors.Is(exitErr, syscall.ECHILD) { // ECHILD: reaped already, by other than cmd.Wait
+		p.markExited(exitErr == nil)
+	}
+	if exitErr != nil {
+		p.log.Warn("cannot wait for the upstream process's exit before reaping it", "error", exitErr)
+	}
 	err := cmd.Wait()
 	if p.reaped != nil {
 		p.reaped()
 	}
-	p.mu.Lock()
-	// Leftover group members. A PID is not reused while its process group exists, so this reaches
-	// only our own processes, or nothing.
-	_ = syscall.Kill(-p.pid, syscall.SIGKILL)
-	p.exited = true
-	stopping := p.stopping
-	p.idle.Stop()
-	for _, t := range p.timers {
-		t.Stop()
+	if exitErr != nil { // reaped by now, so the group is not signalled: Shutdown's Reaper ends what is left of it on Linux, nothing on macOS
+		p.markExited(false)
 	}
-	p.mu.Unlock()
 	p.closeStdin()
 
 	readersDone := make(chan struct{})
@@ -464,7 +483,7 @@ func (p *Process) wait(cmd *exec.Cmd, stdout, stderr *os.File, sessionDir string
 			attrs = append(attrs, "signal", ws.Signal().String())
 		}
 	}
-	if stopping {
+	if p.stopping { // no longer written: stopLocked does nothing once the process has exited
 		p.log.Info("upstream process exited", attrs...)
 	} else {
 		p.log.Warn("upstream process exited unexpectedly", attrs...)
@@ -472,4 +491,19 @@ func (p *Process) wait(cmd *exec.Cmd, stdout, stderr *os.File, sessionDir string
 	p.waitErr = err
 	onExit() // first, so a key is free again once Done is closed
 	close(p.done)
+}
+
+// markExited records that the process has exited: nothing signals it from here on. With killGroup it
+// first kills what is left of the process's group.
+func (p *Process) markExited(killGroup bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if killGroup {
+		_ = killPID(-p.pid, syscall.SIGKILL)
+	}
+	p.exited = true
+	p.idle.Stop()
+	for _, t := range p.timers {
+		t.Stop()
+	}
 }

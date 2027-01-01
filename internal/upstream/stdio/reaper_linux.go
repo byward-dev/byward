@@ -59,12 +59,11 @@ func children() []child {
 	return out
 }
 
-// The system calls killChild signals with; tests replace them, as a kernel or a seccomp profile that
-// refuses pidfds would.
+// The system calls killChild signals with, beside killPID (process.go); tests replace them, as a kernel
+// or a seccomp profile that refuses pidfds would.
 var (
 	pidfdOpen       = unix.PidfdOpen
 	pidfdSendSignal = unix.PidfdSendSignal
-	killPID         = syscall.Kill
 )
 
 // killChild sends SIGKILL to p if it is still a child of byward, and reports whether it did. The pidfd
