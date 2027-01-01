@@ -14,7 +14,8 @@ Terms: [CONTEXT.md](../../CONTEXT.md).
 - **Without a resources file nothing changes.** byward serves one upstream at `BYWARD_PUBLIC_URL`,
   as before.
 - **To merge several servers behind one URL**, as one MCP server with one tool list, see
-  [gateway mode](gateway.md). It can also allow tools by role or group. For a policy language, put a
+  [gateway mode](gateway.md). It can also allow tools by role or group. To give each team one URL for
+  its servers, see [group servers by team](gateway.md#group-servers-by-team). For a policy language, put a
   gateway behind byward instead: [agentgateway behind byward](behind-byward/agentgateway.md).
 
 ## 1. Write the resources file
@@ -98,8 +99,9 @@ resource and at every refresh of its grant. A resource that gives none adds none
 **With Entra, give each server an app role** on byward's one app registration, such as
 `Tickets.User` and `Finance.User`, and assign them to the users or groups who need each server.
 List every role in `BYWARD_GATE_ROLES`, where any one is enough, and each server's in its own
-`gate-roles`. A user with only `Tickets.User` then signs in to `tickets` and is turned away at
-`finance`. Groups work the same way through `gate-groups`; the
+`gate-roles`. If one server is for everyone, leave `BYWARD_GATE_ROLES` unset instead
+([group servers by team](gateway.md#group-servers-by-team)). A user with only `Tickets.User` then signs in
+to `tickets` and is turned away at `finance`. Groups work the same way through `gate-groups`; the
 [Entra recommended setup](access-gate.md#entra-recommended-setup) applies to both.
 
 **To take someone off one server**, remove their role or group for it at the IdP. It takes effect at

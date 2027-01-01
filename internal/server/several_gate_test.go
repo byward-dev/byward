@@ -4,17 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/gate"
 	"github.com/byward-dev/byward/internal/idp"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
@@ -109,6 +114,92 @@ func TestAResourcesGateRulesNarrowTheProxysGateForThatResourceOnly(t *testing.T)
 	}
 	if want := []any{"b", "a", "b", "b"}; !slices.Equal(denied, want) {
 		t.Errorf("access_denied records name the resources %v, want %v", denied, want)
+	}
+}
+
+// Servers grouped by team (docs/examples/shapes/5-groups-by-team.jsonc): two gateway resources, each
+// for one role, beside a direct one without a gate. A user with finance's role alone gets a token for
+// finance, whose tools are finance's upstreams' only; engineering refuses the sign-in with byward's
+// page, and finance refuses one with engineering's role alone. The handbook admits a user without any
+// role. No token opens at another of the resources, and a refused request reaches no upstream
+// (invariants 6, 21, 25).
+func TestAGatewayResourcePerTeamServesOnlyUsersWithItsRole(t *testing.T) {
+	ups := map[string]*fakeupstream.Server{}
+	upstream := func(name string) map[string]any {
+		up := fakeupstream.New()
+		up.Handler = gatewayUpstream(&atomic.Bool{}, name) // one tool, named after it
+		t.Cleanup(up.Close)
+		ups[name] = up
+		return map[string]any{"name": name, "upstream-url": up.URL + "/mcp"}
+	}
+	handbook := upstream("handbook")
+	maps.Copy(handbook, map[string]any{"path": "/mcp/handbook", "scope": "handbook"})
+	e := severalServerWith(t, severalOptions{top: map[string]any{"resources": []any{
+		map[string]any{"name": "engineering", "path": "/mcp/engineering", "scope": "engineering", "gate-roles": []string{"Engineering.User"},
+			"upstreams": []any{upstream("tickets"), upstream("builds")}},
+		map[string]any{"name": "finance", "path": "/mcp/finance", "scope": "finance", "gate-roles": []string{"Finance.User"},
+			"upstreams": []any{upstream("invoices"), upstream("budgets")}},
+		handbook,
+	}}})
+	const engineeringURL, financeURL, handbookURL = severalPublic + "/mcp/engineering", severalPublic + "/mcp/finance", severalPublic + "/mcp/handbook"
+	withRoles(e.fake, "Finance.User")
+
+	refused := e.b.callback(e.fake, url.Values{"resource": {engineeringURL}})
+	if body := answerbody.Read(t, refused); refused.StatusCode != http.StatusForbidden || !strings.Contains(html.UnescapeString(body), "You don't have access to this server.") {
+		t.Errorf("signing in to engineering with finance's role: %d %.300s, want 403 and byward's page", refused.StatusCode, body)
+	}
+	denied := auditRecords(t, e.logs.String(), audit.AccessDenied)
+	if len(denied) != 1 || denied[0]["resource"] != "engineering" || denied[0]["reason"] != "role" {
+		t.Errorf("access_denied records %v, want one, for engineering's role", denied)
+	}
+
+	finance, _ := e.tokenFor(financeURL)
+	if got := readAnswer(t, e.modernAt(financeURL, finance, "tools/list", nil, nil)).toolNames(); !slices.Equal(got, []string{"invoices_invoices", "budgets_budgets"}) {
+		t.Errorf("finance's tools %v, want its own two upstreams' only", got)
+	}
+	if call := readAnswer(t, e.modernAt(financeURL, finance, "tools/call", nil, map[string]any{"name": "budgets_budgets", "arguments": map[string]any{}})); call.Error != nil || len(call.Result.Content) != 1 {
+		t.Errorf("calling budgets_budgets: %+v, want an answer", call)
+	}
+	if b, i := len(methodRequests(ups["budgets"], "tools/call")), len(methodRequests(ups["invoices"], "tools/call")); b != 1 || i != 0 {
+		t.Errorf("budgets_budgets reached budgets %d times and invoices %d times, want budgets once", b, i)
+	}
+	withRoles(e.fake)
+	open, _ := e.tokenFor(handbookURL)
+	if got := readAnswer(t, e.modernAt(handbookURL, open, "tools/list", nil, nil)).toolNames(); !slices.Equal(got, []string{"handbook"}) {
+		t.Errorf("the handbook's tools for a user without a role: %v, want its own", got)
+	}
+
+	withRoles(e.fake, "Engineering.User")
+	if status, _ := e.signInStatus(financeURL); status != http.StatusForbidden {
+		t.Errorf("signing in to finance with engineering's role: %d, want 403", status)
+	}
+	engineering, _ := e.tokenFor(engineeringURL)
+	if got := readAnswer(t, e.modernAt(engineeringURL, engineering, "tools/list", nil, nil)).toolNames(); !slices.Equal(got, []string{"tickets_tickets", "builds_builds"}) {
+		t.Errorf("engineering's tools %v, want its own two upstreams' only", got)
+	}
+
+	reached := func() (n int) {
+		for _, up := range ups {
+			n += len(up.Requests())
+		}
+		return n
+	}
+	for _, tc := range []struct{ name, token, at string }{
+		{"engineering's token at finance", engineering, financeURL},
+		{"engineering's token at the handbook", engineering, handbookURL},
+		{"finance's token at engineering", finance, engineeringURL},
+		{"finance's token at the handbook", finance, handbookURL},
+		{"the handbook's token at finance", open, financeURL},
+		{"the handbook's token at engineering", open, engineeringURL},
+	} {
+		before := reached()
+		w := e.modernAt(tc.at, tc.token, "tools/list", nil, nil)
+		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Header().Get("WWW-Authenticate"), "invalid_token") {
+			t.Errorf("%s: %d %q, want 401 invalid_token", tc.name, w.Code, w.Header().Get("WWW-Authenticate"))
+		}
+		if reached() != before {
+			t.Errorf("%s reached an upstream", tc.name)
+		}
 	}
 }
 
