@@ -18,7 +18,7 @@ import (
 // #1381 with real mounts: byward in a container whose volumes show its keys twice. The image is the
 // binary alone, so nothing is pulled. The host's kernel needs Landlock, as GitHub's runners and
 // Docker Desktop have.
-func TestIntegrationASecondMountOfBywardsKeysIsRefused(t *testing.T) {
+func TestIntegrationCheckFindsASecondMountOfBywardsKeys(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatalf("docker is not available on this CI runner: %v", err)
@@ -64,22 +64,15 @@ func TestIntegrationASecondMountOfBywardsKeysIsRefused(t *testing.T) {
 		{"above byward's own", "vol:/data", "on", "/data", extra + "also at /data/keys, through the mount at /data)", false},
 		{"below a default path, on", "vol/keys:/opt/keys", "on", "", onDefault + "also mounted at /opt/keys)", false},
 		{"below a default path, auto", "vol/keys:/opt/keys", "auto", "", "every isolated upstream process can read /keys (the sealing keys, BYWARD_KEYS_DIR; also mounted at /opt/keys)", true},
-		{"a part as a default path", "vol/keys/part:/opt", "on", "", onDefault + "part of it is also mounted at /opt)", false},
+		{"a part of the keys at a default path", "vol/keys/part:/opt", "on", "", onDefault + "part of it is also mounted at /opt)", false},
 		{"another directory of the volume", "vol/models:/models", "on", "/models:rw", "configuration OK", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			name := containerName(t, "byward-mounts-")
-			t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() }) //nolint:gosec // G204: our own container
-			args := []string{"run", "--rm", "--name", name, "--network", "none"}
-			for _, m := range []string{"vol/keys:/keys", "secret:/secret", c.mount} {
-				args = append(args, "-v", d+"/"+m)
-			}
-			for _, e := range []string{"PATH=/usr/bin", "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_IDP=oidc", "BYWARD_OIDC_ISSUER=https://idp.example.com",
+			mounts := []string{d + "/vol/keys:/keys", d + "/secret:/secret", d + "/" + c.mount}
+			env := []string{"PATH=/usr/bin", "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_IDP=oidc", "BYWARD_OIDC_ISSUER=https://idp.example.com",
 				"BYWARD_OIDC_CLIENT_ID=app", "BYWARD_OIDC_CLIENT_SECRET_FILE=/secret/oidc", "BYWARD_GATE_ALLOW_EMPTY=true", "BYWARD_KEYS_DIR=/keys", "BYWARD_STORE_DIR=/state",
-				"BYWARD_STDIO_ISOLATION=" + c.mode, "BYWARD_STDIO_ISOLATION_PATHS=" + c.paths} {
-				args = append(args, "-e", e)
-			}
-			out, err := exec.CommandContext(ctx, "docker", append(args, image, "byward", "check", "--offline", "--", "byward")...).CombinedOutput() //nolint:gosec // G204: our own image
+				"BYWARD_STDIO_ISOLATION=" + c.mode, "BYWARD_STDIO_ISOLATION_PATHS=" + c.paths}
+			out, err := docker(ctx, t, t.TempDir(), image, "none", env, []string{"byward", "check", "--offline", "--", "byward"}, mounts...).CombinedOutput()
 			if (err == nil) != c.ok || !strings.Contains(string(out), c.want) {
 				t.Errorf("check: %v, want accepted %v with %q in:\n%s", err, c.ok, c.want, out)
 			}

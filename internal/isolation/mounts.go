@@ -3,8 +3,8 @@ package isolation
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,13 +15,13 @@ import (
 // a second mount shows the same file or directory (#1381).
 type Mounts struct {
 	all  []mount
-	root mount // the one at /
+	root mount // the one the process's / is on
 }
 
 // mount is one line of mountinfo (proc_pid_mountinfo(5)): the directory or file root of the file
 // system dev, shown at point.
 type mount struct {
-	id, parent       int
+	id, parent       uint64
 	dev, root, point string
 }
 
@@ -32,40 +32,43 @@ type SecondName struct {
 	Part  bool   // it is a mount of something inside the directory, not of all of it
 }
 
-// ReadMounts reads the running process's mount table.
-func ReadMounts() (Mounts, error) {
-	b, err := os.ReadFile("/proc/self/mountinfo")
-	if err != nil {
-		return Mounts{}, err
+// ParseMounts parses the text of a mountinfo file, for a process whose / is on the mount with the ID root.
+func ParseMounts(text string, root uint64) (Mounts, error) {
+	var m Mounts
+	for i, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		c, ok := parseMount(line)
+		if !ok {
+			return Mounts{}, fmt.Errorf("line %d of the mount table is not understood", i+1)
+		}
+		m.all = append(m.all, c)
+		if c.id == root {
+			m.root = c
+		}
 	}
-	return ParseMounts(string(b))
+	if m.root.point != "/" {
+		return Mounts{}, errors.New("the mount table does not show the mount / is on, as in a chroot")
+	}
+	return m, nil
 }
 
-// ParseMounts parses the text of a mountinfo file.
-func ParseMounts(text string) (Mounts, error) {
-	var m Mounts
-	ids := map[int]bool{}
-	for i, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
-		f := strings.Split(line, " ")
-		if len(f) < 5 {
-			return Mounts{}, fmt.Errorf("line %d of the mount table is not understood", i+1)
-		}
-		id, idErr := strconv.Atoi(f[0])
-		parent, parentErr := strconv.Atoi(f[1])
-		point := unescape(f[4])
-		if idErr != nil || parentErr != nil || !strings.Contains(f[2], ":") || !filepath.IsAbs(point) {
-			return Mounts{}, fmt.Errorf("line %d of the mount table is not understood", i+1)
-		}
-		ids[id] = true
-		m.all = append(m.all, mount{id: id, parent: parent, dev: f[2], root: unescape(f[3]), point: point})
+// parseMount is one line of mountinfo: ID, parent's ID, device, root, mount point, options, any
+// optional fields, a -, file system type and source.
+func parseMount(line string) (mount, bool) {
+	f := strings.Split(line, " ")
+	sep := slices.Index(f, "-")
+	if sep < 6 || len(f) < sep+3 {
+		return mount{}, false
 	}
-	for _, c := range m.all {
-		if c.point == "/" && (c.parent == c.id || !ids[c.parent]) {
-			m.root = c
-			return m, nil
+	id, idErr := strconv.ParseUint(f[0], 10, 64)
+	parent, parentErr := strconv.ParseUint(f[1], 10, 64)
+	c := mount{id: id, parent: parent, dev: f[2], root: unescape(f[3]), point: unescape(f[4])}
+	if fsType := f[sep+1]; fsType == "nfs" || fsType == "nfs4" {
+		// NFS gives every mount the root /, and the directory in its source, host:/dir.
+		if _, dir, ok := strings.Cut(unescape(f[sep+2]), ":/"); ok {
+			c.root = "/" + dir
 		}
 	}
-	return Mounts{}, errors.New("the mount table has no mount at /, as in a chroot")
+	return c, idErr == nil && parentErr == nil && strings.Contains(c.dev, ":") && filepath.IsAbs(c.point)
 }
 
 // unescape is a mountinfo field with its octal escapes (\040 for a space) decoded.
@@ -85,13 +88,14 @@ func unescape(s string) string {
 }
 
 // at is the mount that shows the resolved path p. It goes down from the root as the kernel does: of
-// the mounts on one mount, the one nearest its root is met first, and hides any below it.
+// the mounts on one mount, the one nearest its root is met first, and hides any below it. One over the
+// root itself is never entered: a path starts below it.
 func (m Mounts) at(p string) mount {
 	cur := m.root
 	for range m.all { // each step goes to another mount, so no table takes more
 		var next *mount
 		for i, c := range m.all {
-			if c.parent == cur.id && c.id != cur.id && fspath.Within(c.point, p) && (next == nil || len(c.point) < len(next.point)) {
+			if c.parent == cur.id && c.id != cur.id && c.point != "/" && fspath.Within(c.point, p) && (next == nil || len(c.point) < len(next.point)) {
 				next = &m.all[i]
 			}
 		}
@@ -105,7 +109,7 @@ func (m Mounts) at(p string) mount {
 
 // SecondNames are the other paths at which the resolved path p, or a part of it, can be reached. p
 // need not exist. Only the same file system is recognised: not a directory of an overlay's layers, nor a
-// network share mounted twice as two file systems.
+// network share mounted twice as two file systems. A hard link is not found either: no table lists it.
 func (m Mounts) SecondNames(p string) []SecondName {
 	own := m.at(p)
 	inFS := filepath.Join(own.root, below(own.point, p))

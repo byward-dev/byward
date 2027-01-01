@@ -173,13 +173,26 @@ func withSecondNames(own []ownPath, m isolation.Mounts) {
 			own[i].second = m.SecondNames(o.path)
 			continue
 		}
-		for _, n := range m.SecondNames(filepath.Dir(o.path)) {
-			if !n.Part {
-				n.Path = filepath.Join(n.Path, filepath.Base(o.path))
-				own[i].second = append(own[i].second, n)
-			}
+		own[i].second = entryNames(m, o.path)
+	}
+}
+
+// entryNames are the second names of p as an entry, which a process could replace: those of the
+// directory it is in, with its name. A mount on p is pinned to what it shows, so its own do not count.
+func entryNames(m isolation.Mounts, p string) []isolation.SecondName {
+	var out []isolation.SecondName
+	for _, n := range m.SecondNames(filepath.Dir(p)) {
+		if !n.Part {
+			n.Path = filepath.Join(n.Path, filepath.Base(p))
+			out = append(out, n)
 		}
 	}
+	return out
+}
+
+// insideSecond reports whether dir holds one of names whole.
+func insideSecond(dir string, names []isolation.SecondName) bool {
+	return slices.ContainsFunc(names, func(n isolation.SecondName) bool { return !n.Part && inside(dir, n.Path) })
 }
 
 // heldBy is o as dir holds it, under its own name or a second one.
@@ -236,9 +249,9 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	}
 	iso := &stdio.Isolation{AllowFileMetadata: allowsMetadata}
 	var findings []isolationFinding
-	if mounts, err := h.mounts(); err == nil {
-		withSecondNames(own, mounts)
-	} else {
+	mounts, err := h.mounts()
+	withSecondNames(own, mounts) // none without a table
+	if err != nil {
 		findings = append(findings, isolationFinding{status: doctor.Warn, setting: modeName,
 			message: "byward cannot tell whether its own files are mounted a second time where an isolated upstream process can reach them: " + err.Error(),
 			fix:     "let byward read /proc/self/mountinfo, or make sure that no path isolation allows holds a second mount of its keys, store, secret files or temporary directory (docs/how-to/stdio-upstream.md)"})
@@ -260,7 +273,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 		}
 		iso.Paths = append(iso.Paths, isolation.Rule{Path: r, Access: access, Exact: true})
 	}
-	if err := nestedUnderReadWrite(u.StdioIsolationPaths, iso.Paths, pathsName); err != nil {
+	if err := nestedUnderReadWrite(u.StdioIsolationPaths, iso.Paths, mounts, pathsName); err != nil {
 		return nil, nil, err
 	}
 	if err := refuseRewritable(u, cfg.ValuesOfUpstream(u).CommandNameAsGiven(), h, writablePaths(cfg, h)); err != nil {
@@ -340,23 +353,28 @@ func installsAtStart(cfg *config.Config, u *config.Upstream) (isolationFinding, 
 // (#1165): a process could replace it with a symbolic link, and the next process's rule would allow
 // the link's target. So is one reached through a link inside a read-write path, which a process could
 // point elsewhere for the next start (#1315). given are the entries as listed, rules the same entries resolved, one rule per
-// entry in the same order. It sees one upstream's entries only (Known gaps).
-func nestedUnderReadWrite(given []config.IsolationPath, rules []isolation.Rule, pathsName string) error {
+// entry in the same order. An entry counts at a second mount of the directory it is in too (#1381). It sees one upstream's entries only (Known gaps).
+func nestedUnderReadWrite(given []config.IsolationPath, rules []isolation.Rule, mounts isolation.Mounts, pathsName string) error {
 	for i, r := range rules {
 		for j, w := range rules {
 			if i == j || w.Access != isolation.Full {
 				continue
 			}
 			entries, _ := reachedEntries(given[i].Path)
+			second := func(e string) bool { return insideSecond(w.Path, entryNames(mounts, e)) }
 			where := "is inside " + given[j].Path + ", which is read-write"
 			how := "replace it with a symbolic link, which the next process's rule would follow"
 			switch {
 			case r.Path == w.Path:
 				where = "is also listed read-write, as " + given[j].Path
 			case inside(w.Path, r.Path):
+			case second(r.Path):
+				where = "is inside " + given[j].Path + " through another mount, which is read-write"
 			case slices.ContainsFunc(entries, func(e string) bool { return inside(w.Path, e) }):
 				where = "is reached through a symbolic link inside " + given[j].Path + ", which is read-write"
 				how = "point the link elsewhere, which the next start's rule would follow"
+			case slices.ContainsFunc(entries, second):
+				where = "is reached through an entry that is inside " + given[j].Path + " through another mount, which is read-write"
 			default:
 				continue
 			}
@@ -457,9 +475,13 @@ func refuseRewritable(u *config.Upstream, commandName string, h isolationHost, w
 	if err != nil {
 		return nil // the manager refuses the command itself, naming its settings
 	}
+	var mounts isolation.Mounts
+	if len(writable) > 0 {
+		mounts, _ = h.mounts() // the plan of the upstream that lists the path warns of a failure
+	}
 	for _, cp := range append(paths, relativePaths(u.Command)...) {
 		if resolved, err := h.resolve(cp.Path); err == nil {
-			if err := rewritable(cp, commandName, resolved, writable); err != nil {
+			if err := rewritable(cp, commandName, resolved, writable, mounts); err != nil {
 				return err
 			}
 		}
@@ -504,9 +526,10 @@ var codeExtensions = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py
 // rewrite it, and the next, another user's, would run it. A directory, and any other file, is data,
 // as a filesystem server's root or a database is; a directory's rule is exact, so it cannot be moved
 // (#1165). Inside means the file itself, or any entry the kernel passes through to reach it
-// (reachedEntries): a link there, to code outside, could be repointed. An argument is named by its
+// (reachedEntries): a link there, to code outside, could be repointed. Each counts at a second mount of
+// it too (#1381). An argument is named by its
 // position in commandName, never by its text, which can be a token (#1255).
-func rewritable(cp stdio.CommandPath, commandName, resolved string, writable []writablePath) error {
+func rewritable(cp stdio.CommandPath, commandName, resolved string, writable []writablePath, mounts isolation.Mounts) error {
 	command := cp.Arg == 0
 	fi, err := os.Stat(resolved)
 	if err != nil || fi.IsDir() || (command && !fi.Mode().IsRegular()) { // only a regular file can be executed
@@ -522,10 +545,14 @@ func rewritable(cp stdio.CommandPath, commandName, resolved string, writable []w
 	}
 	reached, _ := reachedEntries(cp.Path)
 	for _, w := range writable {
+		through := ""
 		if !slices.ContainsFunc(reached, func(e string) bool { return inside(w.path, e) }) {
-			continue
+			if !slices.ContainsFunc(reached, func(e string) bool { return insideSecond(w.path, mounts.SecondNames(e)) }) {
+				continue
+			}
+			through = " through another mount"
 		}
-		where := what + ", which is inside " + w.given + ", which " + w.setting + " lists read-write"
+		where := what + ", which is inside " + w.given + through + ", which " + w.setting + " lists read-write"
 		if cp.Hidden { // w.given would show part of the hidden PATH entry (security invariant 2)
 			where = "the command, found on the PATH from the upstream environment (not shown), is inside a path " + w.setting + " lists read-write"
 		}

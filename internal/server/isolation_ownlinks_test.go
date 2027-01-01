@@ -217,15 +217,7 @@ func TestKubernetesSecretVolumesStartUnderOnWithNoFinding(t *testing.T) {
 // read-only extra path may hold them, and a default path does on every image. A read-write one is
 // refused, as a process could replace them (#1315).
 func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
-	env := func(h *isolationHost, k, v string) {
-		host := h.lookup
-		h.lookup = func(name string) (string, bool) {
-			if name == k {
-				return v, true
-			}
-			return host(name)
-		}
-	}
+	env := func(h *isolationHost, k, v string) { setEnv(h, map[string]string{k: v}) }
 	for _, c := range []struct {
 		name string
 		want string // what the refusal calls it, after " overlaps "; %d is the extra path

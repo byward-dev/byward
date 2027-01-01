@@ -12,8 +12,6 @@ import (
 	"github.com/byward-dev/byward/internal/isolation"
 )
 
-const rootMount = "1 0 8:1 / / rw - ext4 /dev/sda1 rw"
-
 // mountedKeys is an isolation config whose keys are at <d>/keys, the mount of /vol/keys, with <d>/data
 // beside them, and a host that has the further mounts, each "<root in the volume> <path below d>".
 func mountedKeys(t *testing.T, mode string, more ...string) (d string, cfg *config.Config, h isolationHost) {
@@ -26,17 +24,20 @@ func mountedKeys(t *testing.T, mode string, more ...string) (d string, cfg *conf
 	}
 	cfg, h = isolationCfg(t, mode), testHost(t, 9)
 	cfg.KeysDir = filepath.Join(d, "keys")
-	lines := []string{rootMount, "2 1 8:2 /vol/keys " + d + "/keys rw - ext4 /dev/sdb1 rw"}
+	lines := []string{rootMount, "2 1 8:2 /vol/keys " + inTable(d) + "/keys rw - ext4 /dev/sdb1 rw"}
 	for i, m := range more {
 		root, at, _ := strings.Cut(m, " ")
-		lines = append(lines, string(rune('3'+i))+" 1 8:2 "+root+" "+d+"/"+at+" rw - ext4 /dev/sdb1 rw")
+		lines = append(lines, string(rune('3'+i))+" 1 8:2 "+root+" "+inTable(d)+"/"+at+" rw - ext4 /dev/sdb1 rw")
 	}
 	h.mounts = mountTable(lines...)
 	return d, cfg, h
 }
 
+// inTable is p as the mount table writes it.
+func inTable(p string) string { return strings.ReplaceAll(p, " ", `\040`) }
+
 // An extra path that reaches byward's own files through a second mount is refused, naming the mount (#1381).
-func TestAnExtraPathHoldingASecondMountOfAnOwnPathIsRefusedInEveryMode(t *testing.T) {
+func TestAnExtraPathOverlappingASecondMountOfAnOwnPathIsRefusedInEveryMode(t *testing.T) {
 	for _, c := range []struct{ name, mount, path, want string }{
 		{"below the path", "/vol/keys data/keys", "data", "; also mounted at D/data/keys)"},
 		{"of a directory above", "/vol data", "data", "; also at D/data/keys, through the mount at D/data)"},
@@ -94,14 +95,7 @@ func TestASecondMountOfADirectoryAnOwnPathStepsOutOfIsRefusedForAReadWritePath(t
 // A path no setting's shape vouches for stays out of the message: only the mount is named.
 func TestASecondMountOfAHiddenOwnPathIsNamedByTheMountOnly(t *testing.T) {
 	d, cfg, h := mountedKeys(t, "on", "/vol/otlp otlp", "/vol/otlp data/otlp")
-	env := map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_CLIENT_KEY": filepath.Join(d, "otlp", "pasted-secret")}
-	lookup := h.lookup
-	h.lookup = func(k string) (string, bool) {
-		if v, ok := env[k]; ok {
-			return v, true
-		}
-		return lookup(k)
-	}
+	setEnv(&h, map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_CLIENT_KEY": filepath.Join(d, "otlp", "pasted-secret")})
 	err := planned(cfg, h, filepath.Join(d, "data"), false)
 	want := "the OTLP client key, OTEL_EXPORTER_OTLP_CLIENT_KEY (through the mount at " + d + "/data/otlp)"
 	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "pasted-secret") {
@@ -140,14 +134,14 @@ func TestASecondMountUnderADefaultPathIsReportedOnceWithTheMountToRemove(t *test
 // The mount that shows an own path under a default path may be one above the default path, which is not to go.
 func TestAnOwnPathThatTheRootMountShowsUnderADefaultPathIsToBeMoved(t *testing.T) {
 	d, cfg, h := mountedKeys(t, "on")
-	h.mounts = mountTable(rootMount, "2 1 8:1 "+d+"/data/keys "+d+"/keys rw - ext4 /dev/sda1 rw")
+	h.mounts = mountTable(rootMount, "2 1 8:1 "+inTable(d)+"/data/keys "+inTable(d)+"/keys rw - ext4 /dev/sda1 rw")
 	h.resolve = resolvingTo(map[string]string{"/opt": filepath.Join(d, "data")})
 	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.HasSuffix(err.Error(), "through the mount at /) is under "+d+"/data, which every isolated upstream process can read: move it out of "+d+"/data") {
 		t.Errorf("%v, want a refusal that says to move the keys", err)
 	}
 }
 
-func TestAMountTableThatCannotBeReadIsAWarningAtEveryStart(t *testing.T) {
+func TestAMountTableThatCannotBeReadIsAWarningInEveryMode(t *testing.T) {
 	for _, mode := range []string{"auto", "on"} {
 		_, cfg, h := mountedKeys(t, mode)
 		h.mounts = func() (isolation.Mounts, error) { return isolation.Mounts{}, errors.New("no such file") }
@@ -156,5 +150,74 @@ func TestAMountTableThatCannotBeReadIsAWarningAtEveryStart(t *testing.T) {
 			!strings.Contains(findings[1].message, "cannot tell whether its own files are mounted a second time") || !strings.HasSuffix(findings[1].message, ": no such file") {
 			t.Errorf("%s: iso %v, findings %+v, err %v; want isolation with one warning naming the cause", mode, iso, findings, err)
 		}
+	}
+}
+
+// A command directory under auto is an allowed path too: it is refused like an extra one.
+func TestACommandBesideASecondMountOfAnOwnPathIsRefused(t *testing.T) {
+	d, cfg, h := mountedKeys(t, "auto", "/vol/keys data/keys")
+	cfg.Resources[0].Upstream.Command = []string{executableIn(t, filepath.Join(d, "data"), "server")}
+	_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
+	if err == nil || !strings.Contains(err.Error(), "the command runs from "+d+"/data, which overlaps "+d+"/keys (the sealing keys, BYWARD_KEYS_DIR; also mounted at "+d+"/data/keys)") {
+		t.Errorf("%v, want a refusal naming the second mount", err)
+	}
+}
+
+// Code that a :rw path holds through another mount can be rewritten there (#1198), whatever the
+// upstream's own mode: an unisolated one runs it too.
+func TestCodeThatAReadWritePathHoldsThroughAnotherMountIsRefused(t *testing.T) {
+	for _, c := range []struct{ name, mount, file string }{
+		{"its directory", "/vol/work/app app", "app/server.js"},
+		{"the file alone", "/vol/work/server.js app/server.js", "app/server.js"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, cfg, h := mountedKeys(t, "auto", "/vol/work data", c.mount)
+			if err := os.Mkdir(filepath.Join(d, "app"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			u := &cfg.Resources[0].Upstream
+			u.Command = []string{"/bin/sh", fileIn(t, filepath.Join(d, "app"), "server.js")}
+			if err := planned(cfg, h, filepath.Join(d, "data"), false); err != nil && strings.Contains(err.Error(), "could rewrite") {
+				t.Errorf("read-only: %v, want the code allowed", err)
+			}
+			want := "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js), which is inside " + d + "/data through another mount, which BYWARD_STDIO_ISOLATION_PATHS lists read-write"
+			if err := planned(cfg, h, filepath.Join(d, "data"), true); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf(":rw: %v, want a refusal containing %q", err, want)
+			}
+		})
+	}
+}
+
+// An entry a :rw path holds through another mount can be replaced with a link (#1165); a mount
+// itself can't be.
+func TestAnExtraPathThatAReadWriteOneHoldsThroughAnotherMountIsRefused(t *testing.T) {
+	d, cfg, h := mountedKeys(t, "on", "/vol/work data", "/vol/work/models models")
+	sub := filepath.Join(d, "models", "sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := link(t, t.TempDir(), filepath.Join(d, "models", "link"))
+	u := &cfg.Resources[0].Upstream
+	for _, c := range []struct{ path, want string }{
+		{filepath.Join(d, "models"), ""},
+		{sub, sub + " is inside " + d + "/data through another mount, which is read-write"},
+		{outside, outside + " is reached through an entry that is inside " + d + "/data through another mount, which is read-write"},
+	} {
+		u.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Join(d, "data"), Write: true}, {Path: c.path}}
+		_, _, err := planIsolation(cfg, u, h)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v, want %q", c.path, err, c.want)
+		}
+	}
+}
+
+// With TMPDIR mounted again under a default path, moving TMPDIR would not help: the mount is to go.
+func TestASecondMountOfTMPDIRUnderADefaultPathSaysToRemoveTheMount(t *testing.T) {
+	d, cfg, h := mountedKeys(t, "auto", "/vol/tmp tmp", "/vol/tmp data/tmp")
+	h.tempDir = filepath.Join(d, "tmp")
+	h.resolve = resolvingTo(map[string]string{"/opt": filepath.Join(d, "data")})
+	_, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
+	if err != nil || len(findings) != 2 || !strings.Contains(findings[1].message, "each upstream process can read the others' files") || !strings.HasPrefix(findings[1].fix, "remove the mount at "+d+"/data/tmp;") {
+		t.Errorf("findings %+v, err %v; want one on TMPDIR with the fix to remove the mount", findings, err)
 	}
 }

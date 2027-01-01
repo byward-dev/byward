@@ -352,7 +352,8 @@ upstream or inside one, under `auto` and `on`, such as `/srv/data:rw,/srv/data/m
 a symbolic link, and the next process would be allowed whatever it points to. The `:rw` path already
 allows reading everything inside it, so drop the inner entry; to keep the inner directory read-only,
 list it beside the writable one instead, for example `/srv/models,/srv/data:rw`. An extra path reached
-through a link inside a `:rw` path is refused too: a process could point the link elsewhere. Each extra path,
+through a link inside a `:rw` path is refused too: a process could point the link elsewhere. An entry counts
+as inside when the `:rw` path holds it through another mount too. Each extra path,
 and each directory `auto` adds for the command, is opened without following symbolic links: a
 process start whose path has become a link fails, naming the path. Startup does not compare the
 paths of different upstreams, so don't list one upstream's path, or a directory its command names,
@@ -368,7 +369,8 @@ Under `on`, startup refuses. Files the server reads only once it runs are not ch
 stdio upstream, one with isolation `off` included, inside any isolated upstream's `:rw` extra path,
 another resource's included, such as
 `node /srv/shared/tools/server.js` with `/srv/shared:rw`: one upstream process could rewrite the
-file, and the next process, another user's, would run what it wrote. An argument is code when it is
+file, and the next process, another user's, would run what it wrote. That includes code the `:rw` path holds through
+another mount, such as `/app/server.js` with one volume at `/srv/shared` and its `app` directory at `/app`. An argument is code when it is
 executable or ends in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar`, `.wasm`, `.dll`, `.tsx` or `.jsx`, in any case. An argument counts as a path when it is absolute, relative to byward's working
 directory, which the process inherits (`node server.js`), or the value of a `--flag=value`
 argument, absolute or relative (`--script=/srv/shared/x.js`, `--require=./hook.js`); a command

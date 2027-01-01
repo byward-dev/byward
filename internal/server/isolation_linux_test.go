@@ -3,10 +3,12 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/isolation"
 )
 
 // A path is inside a directory that has a second name (#1315). /proc/self/root is one for every
@@ -63,5 +65,16 @@ func TestEveryIsolationRuleHoldsUnderADirectorysSecondName(t *testing.T) {
 		if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want a refusal containing %q", c.name, err, c.want)
 		}
+	}
+}
+
+// The plan of the running host reads the real mount table (#1381).
+func TestTheRunningHostsMountTableIsTheSystems(t *testing.T) {
+	want, err := isolation.ReadMounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := hostIsolation().mounts(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("mount table %+v (%v), want the system's, %+v", got, err, want)
 	}
 }
