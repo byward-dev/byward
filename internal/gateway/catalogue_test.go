@@ -2,9 +2,11 @@ package gateway
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 )
 
@@ -111,5 +113,45 @@ func TestAPutPastTheCapDropsTheListPutLongestAgo(t *testing.T) {
 	if len(c.m) != 10000 || c.get(key(0)) == nil || c.get(key(1)) != nil || c.get(key(10000)) == nil {
 		t.Fatalf("%d lists; caller0 kept %v, caller1 kept %v, caller10000 kept %v; want 10000, true, false, true",
 			len(c.m), c.get(key(0)) != nil, c.get(key(1)) != nil, c.get(key(10000)) != nil)
+	}
+}
+
+// At an upstream that gets each sign-in's own token, a list that failed for one of the caller's sign-ins,
+// whatever the reason, fails no call of another (#1310); each sign-in's own failure is kept for CacheFor.
+// At any other upstream the sign-ins share a failure: a down one is asked once for all of them (§5).
+func TestAFailedListIsOneSignInsWhereEachHasItsOwnToken(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		t.Run(fmt.Sprint("own tokens: ", own), func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			up := &fakeUpstream{name: "a", tools: []string{"x"}}
+			g, _ := newGateway(t, clock.Now, up, &fakeUpstream{name: "b", tools: []string{"x"}})
+			g.c.Upstreams[0].SignInTokens = own
+			asked := up.asked
+			call := func(grant string) bool {
+				out := postID(g, resource.Identity{Subject: "u", PrincipalType: "user", GrantID: grant}, "tools/call", `"name":"a_x"`).Body.String()
+				return strings.Contains(out, `"result"`) && !strings.Contains(out, `"isError":true`)
+			}
+			up.setDown(true)
+			if call("one") {
+				t.Fatal("a call succeeded at an upstream that is down")
+			}
+			before := asked()
+			if call("one") || asked() != before {
+				t.Fatalf("the sign-in's second call asked the upstream %d times more, want its failure kept", asked()-before)
+			}
+			clock.Advance(g.c.CacheFor)
+			call("three") // one's failure is past its time, so the list no longer holds it: the sign-ins it remembers stay few
+			want := 0
+			if own {
+				want = 1
+			}
+			if l := g.lists.get(listKey{"user\x00u", "a", Tools}); len(l.failedFor) != want {
+				t.Errorf("the failed list holds %d sign-ins, want %d", len(l.failedFor), want)
+			}
+			up.setDown(false)
+			if got := call("two"); got != own {
+				t.Errorf("another sign-in's call succeeded = %v, want %v", got, own)
+			}
+		})
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -111,7 +112,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 		cached := g.lists.get(key)
 		// A failed list is cached too, with its last good tools: else every call, to any upstream,
 		// would wait for a down one's list again (§5: one dead server breaks no one else's).
-		if !fresh && cached != nil && g.c.Now().Sub(cached.at) < g.c.CacheFor && !g.stale(k, u.Name, cached) {
+		if at := cached.askedFor(grantOf(req)); !fresh && cached != nil && g.c.Now().Sub(at) < g.c.CacheFor && !g.stale(k, u.Name, cached.ok, at) {
 			lists[i] = cached
 			continue
 		}
@@ -175,6 +176,16 @@ func (g *Gateway) fetch(req request, k *Kind, u Upstream, key listKey, cached *u
 	if err != nil {
 		l.items = lastGood(cached)
 		l.busy = g.omitted(req, k, u.Name, err) == OmittedBusy
+		if u.SignInTokens {
+			l.failedFor = map[string]time.Time{grantOf(req): l.at}
+			if cached != nil {
+				for grant, at := range cached.failedFor {
+					if grant != grantOf(req) && l.at.Sub(at) < g.c.CacheFor {
+						l.failedFor[grant] = at
+					}
+				}
+			}
+		}
 		if req.r.Context().Err() == nil { // a list its client gave up on says nothing of the upstream
 			g.lists.put(key, l)
 			g.leftOut(req, k, u, l.at)
@@ -193,6 +204,12 @@ func (g *Gateway) fetch(req request, k *Kind, u Upstream, key listKey, cached *u
 		g.retries.mu.Unlock()
 	}
 	return l
+}
+
+// grantOf is the grant of req's sign-in, "" for a request with none.
+func grantOf(req request) string {
+	id, _ := resource.IdentityFrom(req.r.Context())
+	return id.GrantID
 }
 
 // lastGood is the items of the last good list cached holds, for calls only; none when cached is nil.
@@ -374,6 +391,24 @@ type upstreamList struct {
 	ok    bool      // the upstream answered it; else items are its last good list, for calls only
 	busy  bool      // not ok, as byward's own cap refused it (OmittedBusy)
 	kept  time.Time // when the cache was given it, for listAge; expire keeps it, though it zeroes at
+	// failedFor is when it last failed for each of the caller's sign-ins, by grant, when the upstream gets
+	// each its own token (Upstream.SignInTokens); nil for any other list. It never changes once the cache
+	// has the list.
+	failedFor map[string]time.Time
+}
+
+// askedFor is when l was last asked for, as far as the sign-in of grant is concerned: a list that failed
+// for the tokens of the caller's other sign-ins says nothing of this one (#1310), so it is then the zero
+// time, older than any CacheFor, as for no list. Each sign-in has its own time, so two whose lists fail
+// don't ask again each time they take turns.
+func (l *upstreamList) askedFor(grant string) time.Time {
+	switch {
+	case l == nil:
+		return time.Time{}
+	case l.failedFor != nil:
+		return l.failedFor[grant]
+	}
+	return l.at
 }
 
 // maxCachedLists bounds the cache; past it, the oldest list is dropped. listAge is how long a list its

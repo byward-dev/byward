@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
 // Invariant 22 (ADR-0035 §2): each resource's upstream gets only its own resource's downstream
@@ -184,4 +187,115 @@ func TestAnUnadvertisedExchangeNamesTheResourcesOwnSetting(t *testing.T) {
 	if !found {
 		t.Error("doctor reported no discovery result")
 	}
+}
+
+// #1310: a user's sign-ins share a gateway's lists (ADR-0036 §20), but not a refusal. When Entra refuses one
+// sign-in its downstream token, or the upstream that token, its list leaves the upstream out, and another
+// sign-in's call still reaches it, whether that one listed before or not.
+func TestASignInsRefusedDownstreamTokenDoesNotFailTheUsersOtherSignInAtAGateway(t *testing.T) {
+	for _, c := range []struct {
+		name                       string
+		byTheUpstream, otherListed bool // otherListed: the other sign-in has listed before
+	}{
+		{"Entra refuses it, the other listed before", false, true},
+		{"Entra refuses it, the other did not list", false, false},
+		{"the upstream refuses it, the other listed before", true, true},
+		{"the upstream refuses it, the other did not list", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{gateway: true, keys: map[string]map[string]any{"b": {"obo-scopes": []string{graphUserRead}}}})
+			var forbidden atomic.Bool
+			b := e.ups[resourceB].Handler
+			e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
+				if forbidden.Load() {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				b(w, r)
+			}
+			granted, _ := e.tokenFor(gatewayResource)
+			refused, _ := e.tokenFor(gatewayResource)
+			if c.otherListed {
+				if names := readAnswer(t, e.modern(granted, "tools/list", "")).toolNames(); !slices.Contains(names, "b_y") {
+					t.Fatalf("the first list holds %v, want b_y in it", names)
+				}
+			}
+			if c.byTheUpstream {
+				forbidden.Store(true)
+			} else {
+				e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.InteractionRequired))
+			}
+			if names := readAnswer(t, e.modern(refused, "tools/list", "")).toolNames(); slices.Contains(names, "b_y") {
+				t.Fatalf("the refused sign-in's list holds %v, want none of b's", names)
+			}
+			forbidden.Store(false)
+			e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, nil))
+			if out := e.modern(granted, "tools/call", "b_y").Body.String(); !strings.Contains(out, `"result"`) || strings.Contains(out, `"isError":true`) {
+				t.Errorf("the other sign-in's call got %s, want b's answer", out)
+			}
+		})
+	}
+}
+
+// Two of a user's sign-ins that are both refused, by Entra or by the upstream, and take turns calling another
+// upstream of the gateway cost the refusing side nothing more: each refusal is kept for its own sign-in, and
+// neither drops the other's (ADR-0036 §5: one dead server breaks no one else's).
+func TestTwoRefusedSignInsTakingTurnsDoNotAskAgain(t *testing.T) {
+	for _, byTheUpstream := range []bool{false, true} {
+		t.Run(fmt.Sprint("by the upstream: ", byTheUpstream), func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{gateway: true, keys: map[string]map[string]any{"b": {"obo-scopes": []string{graphUserRead}}}})
+			if byTheUpstream {
+				e.ups[resourceB].Handler = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }
+			} else {
+				e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.InteractionRequired))
+			}
+			one, _ := e.tokenFor(gatewayResource)
+			other, _ := e.tokenFor(gatewayResource)
+			asked := func() int { // both refusals leave the upstream out of a list, which is logged
+				return strings.Count(e.logs.String(), "an upstream is left out of a list")
+			}
+			call := func(signIn string) {
+				t.Helper()
+				if out := e.modern(signIn, "tools/call", "a_x").Body.String(); !strings.Contains(out, "called x") {
+					t.Fatalf("a call to the healthy upstream got %s", out)
+				}
+			}
+			call(one)
+			call(other)
+			if n := asked(); n != 2 {
+				t.Fatalf("b was asked for its list %d times by two sign-ins' first calls, want 2", n)
+			}
+			for range 2 {
+				call(one)
+				call(other)
+			}
+			if n := asked(); n != 2 {
+				t.Errorf("b was asked for its list %d times after more calls in turns, want still 2", n)
+			}
+		})
+	}
+}
+
+// A 2025-11-25 upstream's session, and the GET stream that hears its list changes, is the user's, not one
+// sign-in's (ADR-0036 §3). A request of a sign-in that is refused its downstream token does not take the
+// stream over (#1310): when the upstream ends it, it opens again as the sign-in the upstream answered last.
+func TestARefusedSignInDoesNotTakeOverTheGETStreamOfAnUpstreamsSession(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, keys: map[string]map[string]any{"b": {"obo-scopes": []string{graphUserRead}}}})
+	legacy := legacyUpstream()
+	e.ups[resourceB].Handler = legacy.ServeHTTP
+	granted, _ := e.tokenFor(gatewayResource)
+	refused, _ := e.tokenFor(gatewayResource)
+	if names := readAnswer(t, e.modern(granted, "tools/list", "")).toolNames(); !slices.Contains(names, "b_y") {
+		t.Fatalf("the first list holds %v, want b_y in it", names)
+	}
+	streams := func(open, tries int) func() bool {
+		return func() bool { legacy.Lock(); defer legacy.Unlock(); return legacy.Open == open && legacy.Tries == tries }
+	}
+	poll.Until(t, "the session's GET stream", 10*time.Second, 5*time.Millisecond, streams(1, 1))
+	e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.InteractionRequired))
+	if names := readAnswer(t, e.modern(refused, "tools/list", "")).toolNames(); slices.Contains(names, "b_y") {
+		t.Fatalf("the refused sign-in's list holds %v", names)
+	}
+	legacy.Notices <- "" // the upstream ends the stream
+	poll.Until(t, "the GET stream opened again", 15*time.Second, 5*time.Millisecond, streams(1, 2))
 }

@@ -11,7 +11,7 @@
 > On this page, **(run)** marks a result seen in those runs, **(source)** something read in
 > agentgateway's 1.8.1 code or docs, and **(not run)** a claim nobody checked here.
 
-byward gets each user one downstream token for each upstream
+byward gets each sign-in one downstream token for each upstream
 ([downstream APIs](../downstream-apis.md)), and can serve several MCP servers itself, each with a
 token for its own API ([several MCP servers](../several-resources.md), [gateway mode](../gateway.md)).
 When you want agentgateway's own features as well, put [agentgateway](https://github.com/agentgateway/agentgateway) (Apache-2.0) behind byward
@@ -61,7 +61,7 @@ MCP client ──► byward ─────────────────�
 
 ## Limits
 
-- **Revocation waits for the second hop's tokens to expire.** byward keeps each user's downstream
+- **Revocation waits for the second hop's tokens to expire.** byward keeps each sign-in's downstream
   token until a minute before it expires. agentgateway caches each exchanged token until 15 s
   before it expires (source: `http/auth/oauth/cache.rs`). The IdP refuses a new exchange at once
   after the user's session ends, so access lasts until the cached second-hop token expires.

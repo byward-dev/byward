@@ -88,12 +88,12 @@ func (g *Gateway) answered(k *Kind, u string, now time.Time) (recovered bool) {
 	return recovered
 }
 
-// stale reports whether l, a list of k from u, failed before u last answered one, so it is fetched
-// anew.
-func (g *Gateway) stale(k *Kind, u string, l *upstreamList) bool {
+// stale reports whether a list of k from u asked for at at, and answered if ok, failed before u last
+// answered one, so it is fetched anew.
+func (g *Gateway) stale(k *Kind, u string, ok bool, at time.Time) bool {
 	g.retries.mu.Lock()
 	defer g.retries.mu.Unlock()
-	return !l.ok && l.at.Before(g.retries.recovered[retryKey{u, k}])
+	return !ok && at.Before(g.retries.recovered[retryKey{u, k}])
 }
 
 // retry is u's retry loop for lists of k: it lists u after RetryFirst, then after twice as long each time, up to

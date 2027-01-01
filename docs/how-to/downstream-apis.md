@@ -71,8 +71,9 @@ X-Byward-Downstream-Token: Bearer <token for the downstream API>
 - The header name is `BYWARD_OBO_HEADER`. It must differ from the identity assertion's header
   (`BYWARD_ASSERTION_HEADER`) and from the upstream credential's (`BYWARD_UPSTREAM_CREDENTIAL_HEADER`).
 - A client can never supply it. Every inbound copy is removed, even while On-Behalf-Of is off.
-- The token is for the user who made the MCP request. byward keeps it in memory, per replica, until
-  a minute before it expires. It is never stored or logged.
+- The token is for the user who made the MCP request, obtained in the sign-in the request belongs to.
+  Another sign-in of the same user, from a second client say, gets its own. byward keeps it in memory,
+  per replica, until a minute before it expires. It is never stored or logged.
 - While On-Behalf-Of is on, byward's own access tokens expire a minute before the user's Entra token
   does. The client's normal refresh then renews both, so every request has a valid sign-in to
   exchange.
@@ -167,8 +168,9 @@ Connect, write one JSON object on one line, and read one line back:
 ```
 
 Use `Bearer <access_token>` for the downstream API, and ask again before `expires_at`. Each answer
-is for the user this process serves, from the sign-in of the request it served last. byward answers up to 16
-connections at once and gives each at most 40 s, so close a connection you don't use.
+is for the user this process serves, from the sign-in of the request it served last. If the user has
+several clients at once, that can be another sign-in than the one whose call you are serving. byward answers
+up to 16 connections at once and gives each at most 40 s, so close a connection you don't use.
 
 | `error` | Meaning |
 |---|---|

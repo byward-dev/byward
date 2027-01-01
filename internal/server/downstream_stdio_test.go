@@ -170,3 +170,20 @@ func TestAStdioProcessGetsItsUsersDownstreamTokenOrOnlyTheOutcome(t *testing.T) 
 		})
 	}
 }
+
+// #1310: a process's ask after a request of its user's other sign-in gets a token exchanged for that
+// sign-in, not the first one's cached token.
+func TestAStdioProcessGetsATokenOfTheSignInItServedLast(t *testing.T) {
+	d := &downstreamTokens{cache: downstream.New(func(_ context.Context, _, idpToken string, _ downstream.Request) (downstream.Token, error) {
+		return downstream.Token{AccessToken: "for-" + idpToken, ExpiresAt: time.Now().Add(time.Hour)}, nil
+	}, downstream.Request{Scopes: []string{graphUserRead}}, 0, time.Now), now: time.Now,
+		idpToken: func(_ context.Context, grant string) (string, time.Time, error) {
+			return grant, time.Now().Add(time.Hour), nil
+		}}
+	for _, grant := range []string{"grant-a", "grant-b"} {
+		got := d.forProcess(t.Context(), stdio.Identity{Subject: "tid-1:oid-a", PrincipalType: resource.PrincipalUser, Grant: grant})
+		if got.AccessToken != "for-"+grant {
+			t.Errorf("after a request of %s the process got %q (error %q)", grant, got.AccessToken, got.Error)
+		}
+	}
+}

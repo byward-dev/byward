@@ -44,10 +44,10 @@ func newCache(life time.Duration, maxEntries int) (*Cache, *fakeExchange, *time.
 }
 
 func user(key string) User {
-	return User{Key: key, IdPToken: "idp-token", IdPTokenExpiresAt: t0.Add(2 * time.Hour)}
+	return User{Key: key, GrantID: "grant-1", IdPToken: "idp-token", IdPTokenExpiresAt: t0.Add(2 * time.Hour)}
 }
 
-// ADR-0017 §4: one exchange per user while the token is valid for more than the margin; at
+// ADR-0017 §4: one exchange per sign-in while the token is valid for more than the margin; at
 // exp − 60 s the next request exchanges again.
 func TestTokensAreCachedUntilAMinuteBeforeTheyExpire(t *testing.T) {
 	c, f, now := newCache(time.Hour, 0)
@@ -120,11 +120,13 @@ func TestErrorsAndShortLivedTokensAreNotCached(t *testing.T) {
 	}
 }
 
-// Each user has a token of their own: the key is the user key, the audience and the scopes, so the
-// same object ID in another tenant (Entra's tid:oid) is another user, and a renewed IdP token is the
-// same user.
-func TestCacheIsPerUser(t *testing.T) {
+// Each sign-in of each user has a token of its own: the key is the user key, the grant, the audience and
+// the scopes, so the same object ID in another tenant (Entra's tid:oid) is another user, the same user's
+// other grant is another sign-in (#1310), and an IdP token renewed in the grant is the same sign-in.
+func TestCacheIsPerUserAndSignIn(t *testing.T) {
 	alice := user("tid:alice")
+	otherSignIn := alice
+	otherSignIn.GrantID = "grant-2"
 	renewed := alice
 	renewed.IdPToken = "renewed-idp-token"
 	for _, c := range []struct {
@@ -135,6 +137,7 @@ func TestCacheIsPerUser(t *testing.T) {
 	}{
 		{"another object ID", user("tid:bob"), false, 2},
 		{"the same object ID in another tenant", user("other-tid:alice"), false, 2},
+		{"another sign-in of the same user", otherSignIn, false, 2},
 		{"a renewed IdP token", renewed, true, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -216,7 +219,26 @@ func TestCacheIsBounded(t *testing.T) {
 	}
 }
 
-// Concurrent requests for the same user share one exchange.
+// An ended sign-in's token leaves the memory at the first exchange after its time is up, though nothing
+// asks for it again (#1310).
+func TestAnEndedSignInsTokenIsDroppedAtTheNextExchange(t *testing.T) {
+	c, _, now := newCache(time.Hour, 0)
+	for _, grant := range []string{"ended-1", "ended-2"} {
+		if _, _, err := c.Token(t.Context(), User{Key: "alice", GrantID: grant}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	*now = t0.Add(time.Hour - Margin - time.Nanosecond)
+	if _, _, err := c.Token(t.Context(), User{Key: "alice", GrantID: "current"}); err != nil || c.Len() != 3 {
+		t.Fatalf("%d cached while every token is valid, error %v; want 3", c.Len(), err)
+	}
+	*now = t0.Add(time.Hour - Margin)
+	if _, _, err := c.Token(t.Context(), User{Key: "bob", GrantID: "new"}); err != nil || c.Len() != 2 {
+		t.Fatalf("%d cached after the ended sign-ins' time, error %v; want the 2 current ones", c.Len(), err)
+	}
+}
+
+// Concurrent requests of the same sign-in share one exchange.
 func TestConcurrentRequestsShareOneExchange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})

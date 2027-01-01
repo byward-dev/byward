@@ -58,7 +58,11 @@ type Upstream struct {
 	// and opens for no other (invariant 21). "" for a stdio upstream, whose sessions are never sealed:
 	// no URL binds them, and its processes live on one replica (ADR-0036 §14).
 	URL string
-	st  *upstreamState // its era and legacy sessions, set by New
+	// SignInTokens is set when each of the caller's sign-ins sends the upstream a downstream token of its
+	// own (#1310), which the IdP or the upstream may refuse one and not another: a list that failed for one
+	// is not taken for the others.
+	SignInTokens bool
+	st           *upstreamState // its era and legacy sessions, set by New
 }
 
 // stdio reports whether u is a stdio upstream, which has no URL (ADR-0036 §14).

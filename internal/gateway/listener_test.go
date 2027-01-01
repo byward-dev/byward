@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
@@ -468,6 +470,100 @@ func TestAListenerOpensNoGetForARevokedCaller(t *testing.T) {
 	}
 	if _, deletes, _ := l.Record(); len(deletes) != 0 {
 		t.Errorf("DELETEs %v, want the session left for its next request", deletes)
+	}
+}
+
+// A session's listener that ended with one of the caller's sign-ins, revoked here, starts again with the
+// next request the upstream answers another of them, not only with the one after (#1310).
+func TestAListenerThatEndedWithOneSignInStartsAgainForAnother(t *testing.T) {
+	l := &fakelegacy.Upstream{Notices: make(chan string)}
+	var revoked atomic.Bool
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+		c.Changes, c.RetryFirst = NewHub(), time.Millisecond
+		c.Revoked = func(id resource.Identity) bool { return revoked.Load() && id.GrantID == "one" }
+	})
+	t.Cleanup(func() { _ = g.Close(context.Background()) })
+	call := func(grant string) {
+		postID(g, resource.Identity{PrincipalType: "user", Subject: "u1", GrantID: grant}, "tools/call", `"name":"l_x"`)
+	}
+	call("one")
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
+	revoked.Store(true)
+	l.Notices <- "" // the upstream ends the GET, and no other opens: the sign-in is revoked
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 0 })
+	time.Sleep(20 * time.Millisecond) // the listener is gone by now
+	call("two")
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
+}
+
+// A sealed session's GET, at a replica that adopted it, stays with the sign-in the upstream answered: a
+// request of another of the caller's sign-ins, which the upstream refuses, doesn't take it over (#1310).
+func TestARefusedSignInDoesNotTakeOverTheGETOfAnAdoptedSession(t *testing.T) {
+	l := &fakelegacy.Upstream{Notices: make(chan string)}
+	var mu sync.Mutex
+	var gets []string // the sign-in of each GET
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := resource.IdentityFrom(r.Context())
+		if r.Method == http.MethodGet {
+			mu.Lock()
+			gets = append(gets, id.GrantID)
+			mu.Unlock()
+		}
+		if id.GrantID == "refused" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		l.ServeHTTP(w, r)
+	})
+	ring, clock := legacyRing(t), fakeclock.New(time.Now())
+	replica := func(c *Config) { c.Changes, c.RetryFirst = NewHub(), time.Millisecond }
+	as := func(g http.Handler, grant, sid, body string) *httptest.ResponseRecorder {
+		return legacyPostID(g, resource.Identity{PrincipalType: "user", Subject: "u1", GrantID: grant}, sid, body)
+	}
+	const call = `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"l_x"}}`
+	g1 := sealingGateway(t, ring, clock, up, replica)
+	sid := as(g1, "one", "", initializeBody).Header().Get(mcpsession.Header)
+	if err := g1.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	gets = nil
+	mu.Unlock()
+	g2 := sealingGateway(t, ring, clock, up, replica) // adopts it
+	t.Cleanup(func() { _ = g2.Close(context.Background()) })
+	as(g2, "one", sid, call)
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
+	as(g2, "refused", sid, call)
+	l.Notices <- "" // the upstream ends the GET: the listener opens another
+	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(gets) == 2 })
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(gets, []string{"one", "one"}) {
+		t.Errorf("GETs as %v, want both as one", gets)
+	}
+}
+
+// Close ends a session while calls in it are still answered, each of which keeps its sign-in as the
+// session's (#1310). Run with -race: the two never touch it at once.
+func TestCloseEndsASessionWhoseCallsAreStillAnswered(t *testing.T) {
+	for range 100 {
+		l := &fakelegacy.Upstream{}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
+		call := func() {
+			postID(g, resource.Identity{PrincipalType: "user", Subject: "u1", GrantID: "one"}, "tools/call", `"name":"l_x"`)
+		}
+		call()
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(call)
+		}
+		if err := g.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+		wg.Wait()
+		if _, deletes, _ := l.Record(); len(deletes) == 0 {
+			t.Fatal("no DELETE, want the session ended")
+		}
 	}
 }
 
