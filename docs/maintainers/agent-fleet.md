@@ -15,13 +15,15 @@ Several agents often work on this repo at once. These rules keep their work from
   `check:push` is `check` without `vuln`, `test:fips` and the whole test suite: it tests only the
   packages the change touches and those importing them. CI runs all of `check` on every push, and
   READY, like the merge gate, needs CI green on the PR's head commit.
-- **Trial until the v0.10 freeze: CI is the gate for a draft PR.** Before a push to a draft PR, these quick
+- **Trial until the v0.11 freeze: CI is the gate for a draft PR.** Before a push to a draft PR, these quick
   checks replace `check:push` as the push check, chained and logged the same way:
   - `mise run fmt` with no diff left, `go vet -tags integration ./...`, `mise run lint`, and
     `mise run lint:docs` when docs changed;
   - `go test` on the packages the change touches, on a Mac too when it touches platform code
     (`internal/tokensocket`, `internal/store/sqlite`, `internal/upstream/stdio`, darwin build tags), since CI
-    tests on Linux.
+    tests on Linux;
+  - the scan for made-up IDs, before every push: `go test ./internal/testutil/fakeidp/`. Target: no push fails
+    in CI on that scan.
 
   What a merge needs doesn't change. Push once per round of fixes, not once per commit. Re-run a red CI
   without a change only for a failure you can name as infrastructure. Report each push that fails in CI and
@@ -43,9 +45,11 @@ Several agents often work on this repo at once. These rules keep their work from
   The PR is then merged before the slot moves on.
 - **Generated files are never hand-merged.** `docs/reference/settings.md` conflicts are resolved
   by regenerating it: `BYWARD_UPDATE_REFERENCE=1 go test ./internal/config/`.
-- **Sweeps run as one subagent per angle** (runtime; reuse; 5 SOLID; 7 tests) through ordinary subagent
-  calls. Multi-agent workflow tooling needs the maintainer's explicit opt-in. Until the v0.10 freeze, one
-  subagent takes the five SOLID angles together and reports on each by name; the others stay one each.
+- **Sweeps run as subagents,** through ordinary subagent calls. Multi-agent workflow tooling needs the
+  maintainer's explicit opt-in. Runtime, reuse, coverage and quality get one subagent each. One takes the five
+  SOLID angles together, and reports on each by name.
+  **Trial until the v0.11 freeze:** one more takes names, pyramid, determinism, data-driven and structure vs
+  behaviour together, and reports on each by name. Target: no byward bug missed because of it.
 - **The independent review starts after sweep round 1.** For a Full-tier change, send the coordinating session
   the SHA and the range once round 1's fixes are committed. It has them reviewed by an agent that hasn't seen
   the sweeps, while the later rounds go on. Tell it when production logic changes after that SHA: it reads
@@ -71,6 +75,9 @@ Several agents often work on this repo at once. These rules keep their work from
   server metadata advertises, runs against at least one real client SDK before READY, not only the
   fakes in `internal/testutil`: clients choose their behaviour from the metadata in ways no fake
   models.
+- **Trial until the v0.11 freeze: the trial runtime run has every step of the final one.** Before a release,
+  the runtime run is tried out first. Steps left out there hide their script's faults until the final run, as the
+  Keycloak step did for v0.10. Target: no script fault first seen in the final run.
 - **Weekly triage.** The coordinating session triages `needs-triage` issues at least once a week.
 - **Fix review at each release cut.** Classify the fixes since the last release by cause: a second
   copy of a rule, complexity, unrequested scope, a missing lifecycle cell, a single-instance
