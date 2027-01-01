@@ -76,7 +76,9 @@ func readOutcome(out []byte, k *Kind, upstream string) (from string, res respons
 	if err := json.Unmarshal(out, &o); err != nil {
 		return "", response{}, err
 	}
-	if o.From == "" { // of a replica on v0.10, which told its own by their text; v0.12 removes this
+	// Only for a rolling upgrade from v0.10, whose replicas told their own by the text. v0.12 removes this:
+	// no v0.10 replica is then supported beside the current version.
+	if o.From == "" {
 		switch {
 		case bytes.Equal(out, stateError(nil, StateExpired, hintCallAgain)):
 			o.From = fromExpired

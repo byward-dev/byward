@@ -931,7 +931,7 @@ func TestAnUpstreamsAnswerInBywardsWordsIsStillTheUpstreams(t *testing.T) {
 // v0.10's, which doesn't, in a rolling upgrade (#1307). One from a version that says what this one doesn't
 // know is a failure of a call that may have run.
 func TestAWaitingReplicaReadsTheOutcomesOfEachVersion(t *testing.T) {
-	const (
+	const ( // refusal and lUnavail as the code of the tag v0.10.0 writes them, never from what production compares with
 		result     = `{"id":null,"jsonrpc":"2.0","result":{"content":[{"text":"done","type":"text"}]}`
 		refusal    = `{"error":{"code":-32602,"data":{"hint":"call the tool again without requestState","reason":"expired"},"message":"Invalid or expired requestState"},"id":null,"jsonrpc":"2.0"`
 		lUnavail   = `{"id":null,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream l is temporarily unavailable; try again later.","type":"text"}],"isError":true,"resultType":"complete"}`
