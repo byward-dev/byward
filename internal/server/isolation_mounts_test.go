@@ -41,7 +41,7 @@ func TestAnExtraPathOverlappingASecondMountOfAnOwnPathIsRefusedInEveryMode(t *te
 	for _, c := range []struct{ name, mount, path, want string }{
 		{"below the path", "/vol/keys data/keys", "data", "; also mounted at D/data/keys)"},
 		{"of a directory above", "/vol data", "data", "; also at D/data/keys, through the mount at D/data)"},
-		{"of a part", "/vol/keys/..data data", "data", "; part of it is also mounted at D/data)"},
+		{"of a part", "/vol/keys/..data data", "data", "; part of it, D/keys/..data, is also mounted at D/data)"},
 		{"around the path", "/vol/keys data", "data/sub", "; also mounted at D/data)"},
 	} {
 		for _, mode := range []string{"auto", "on"} {

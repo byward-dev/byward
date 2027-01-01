@@ -139,8 +139,8 @@ func (o ownPath) named() string {
 	what := o.what
 	switch by := o.by; {
 	case by == nil:
-	case by.Part:
-		what += "; part of it is also mounted at " + by.Path
+	case by.Part != "":
+		what += "; part of it, " + by.Part + ", is also mounted at " + by.Path
 	case by.Path == by.Mount:
 		what += "; also mounted at " + by.Path
 	default:
@@ -187,7 +187,7 @@ func entryNames(m isolation.Mounts, p string) []isolation.SecondName {
 	}
 	var out []isolation.SecondName
 	for _, n := range m.SecondNames(filepath.Dir(p)) {
-		if !n.Part {
+		if n.Part == "" {
 			n.Path = filepath.Join(n.Path, filepath.Base(p))
 			if !m.IsMountPoint(n.Path) {
 				out = append(out, n)

@@ -101,12 +101,13 @@ volumes: it names the path and the mount.
 
 | Startup refuses | Do this |
 |---|---|
-| an extra path, or the command's directory, that overlaps a second mount of byward's own files or of a part of them, such as `/data` with the keys at `/keys` and at `/data/keys`. A volume mounted inside one of byward's directories, such as at `/keys/part`, is a part of it | remove the second mount, or the extra path |
+| an extra path, or the command's directory, that overlaps a second mount of byward's own files or of a part of them, such as `/data` with the keys at `/keys` and at `/data/keys` | remove the second mount, or the extra path |
+| an extra path that shows a volume mounted inside one of byward's directories, such as `/models` when the same volume is at `/var/lib/byward/models`, inside the store | mount that volume outside byward's directories; byward can't know that nothing of its own is in it |
 | an extra path that mounts a directory above byward's own, such as the host's `/srv` at `/data` with `/srv/keys` at `/keys` | mount and list only the directory the upstream needs |
 | with `on`: a second mount at or under `/etc`, `/opt` or `/usr` | remove it |
 | a command, a script argument or an extra path that a `:rw` path holds through another mount, such as `/app/server.js` with its volume also listed `:rw` | put code on a volume, or a part of one, that no `:rw` path shows |
 
-With `auto`, the third one is a warning at every start and a `doctor` failure. Two separate directories of one
+With `auto`, a second mount at or under a default path is a warning at every start and a `doctor` failure. Two separate directories of one
 volume, such as two Kubernetes `subPath` mounts, need no change.
 
 A new warning, `byward cannot tell whether its own files are mounted a second time`, means that byward could not use

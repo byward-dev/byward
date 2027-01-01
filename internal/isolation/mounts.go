@@ -29,7 +29,7 @@ type mount struct {
 type SecondName struct {
 	Path  string
 	Mount string // where the mount that shows it is
-	Part  bool   // it is a mount of something inside the directory, not of all of it
+	Part  string // what inside the directory it is a mount of, "" for all of it
 }
 
 // ParseMounts parses the text of a mountinfo file, for a process whose / is on the mount rootID.
@@ -118,9 +118,13 @@ func (m Mounts) SecondNames(p string) []SecondName {
 			continue
 		}
 		for _, n := range m.shownAt(c.point) {
-			if n.Part = true; !fspath.Within(p, n.Path) {
-				out = append(out, n)
+			if fspath.Within(p, n.Path) {
+				continue
 			}
+			if n.Part == "" {
+				n.Part = c.point
+			}
+			out = append(out, n)
 		}
 	}
 	return out
@@ -140,7 +144,7 @@ func (m Mounts) shownAt(p string) []SecondName {
 		case fspath.Within(c.root, inFS):
 			n.Path = filepath.Join(c.point, below(c.root, inFS))
 		case fspath.Within(inFS, c.root):
-			n.Part = true
+			n.Part = filepath.Join(p, below(inFS, c.root))
 		default:
 			continue
 		}

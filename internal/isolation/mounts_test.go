@@ -47,12 +47,17 @@ func TestAPathsSecondNamesAreWhereOtherMountsShowIt(t *testing.T) {
 		{"a part of it mounted", "/keys", []string{
 			"140 139 0:80 / /keys ro - tmpfs tmpfs rw",
 			"141 139 0:80 /..2027_01_01 /opt ro - tmpfs tmpfs rw",
-		}, []SecondName{{Path: "/opt", Mount: "/opt", Part: true}}},
+		}, []SecondName{{Path: "/opt", Mount: "/opt", Part: "/keys/..2027_01_01"}}},
 		{"another file system inside it, mounted again", "/keys", []string{
 			"140 139 254:1 /vol/keys /keys rw - ext4 /dev/vda1 rw",
 			"141 140 0:80 / /keys/part rw - tmpfs tmpfs rw",
 			"142 139 0:80 / /data rw - tmpfs tmpfs rw",
-		}, []SecondName{{Path: "/data", Mount: "/data", Part: true}}},
+		}, []SecondName{{Path: "/data", Mount: "/data", Part: "/keys/part"}}},
+		{"a part of another file system inside it", "/keys", []string{
+			"140 139 254:1 /vol/keys /keys rw - ext4 /dev/vda1 rw",
+			"141 140 0:80 / /keys/part rw - tmpfs tmpfs rw",
+			"142 139 0:80 /a/b /data rw - tmpfs tmpfs rw",
+		}, []SecondName{{Path: "/data", Mount: "/data", Part: "/keys/part/a/b"}}},
 		{"another file system inside it, mounted again inside it", "/keys", []string{
 			"140 139 254:1 /vol/keys /keys rw - ext4 /dev/vda1 rw",
 			"141 140 0:80 / /keys/a rw - tmpfs tmpfs rw",
