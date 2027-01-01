@@ -131,7 +131,7 @@ replica it reached.
 - **A relayed call may run on for 10 minutes after its round** (the 10 minutes the call waits for
   its answer): the answer is accepted only within the round, and the replica holding the call gives
   it until then to finish. A call resumed at its own replica has no such bound.
-- **A client that leaves ends its call,** as at one replica. The replica the answer reached marks it in
+- **A client that leaves ends its call** (from v0.11), as at one replica. The replica the answer reached marks it in
   the store as given up, when its client leaves or when it shuts down itself, and the replica holding
   the call cancels the call at the upstream within one poll (250 ms). An answer that replica had not
   taken yet is withdrawn and reaches no upstream; its call is cancelled too. A client still connected gets `-32602`, reason
