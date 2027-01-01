@@ -777,10 +777,10 @@ func checkTempDirFitsTokenSocket(tempDir string) error {
 	return nil
 }
 
-// sessionDir makes a process's session directory, or returns "" when nothing uses one: not the
+// makeSessionDir makes a process's session directory, or returns "" when nothing uses one: not the
 // command or its environment, no token socket, and no isolation, under which it is the only writable
 // place.
-func (m *Manager) sessionDir() (string, error) {
+func (m *Manager) makeSessionDir() (string, error) {
 	if !m.cmd.usesSessionDir() && m.cfg.DownstreamToken == nil && m.cfg.Isolation == nil {
 		return "", nil
 	}
@@ -788,9 +788,9 @@ func (m *Manager) sessionDir() (string, error) {
 }
 
 // CheckSessionDir makes a session directory as each process start does, and removes it: an error
-// means that no process can start. It starts none.
+// means that no process can start, or that its directory would stay behind. It starts none.
 func (m *Manager) CheckSessionDir() error {
-	dir, err := m.sessionDir()
+	dir, err := m.makeSessionDir()
 	if err != nil || dir == "" {
 		return err
 	}
@@ -805,7 +805,7 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 	defer cancel()
 
 	iso := m.cfg.Isolation
-	dir, err := m.sessionDir()
+	dir, err := m.makeSessionDir()
 	if err != nil {
 		return nil, fmt.Errorf("stdio: session directory: %w", err)
 	}

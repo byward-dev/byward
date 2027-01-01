@@ -158,9 +158,10 @@ the rest of the machine, but byward is inside the same limits, so run a server y
 deployment of its own, or in its own container as an HTTP upstream.
 
 **byward must be able to write its temporary directory** (`TMPDIR`, or `/tmp`) when a process gets a `{session_dir}`:
-with isolation, with the placeholder, or with On-Behalf-Of. With a read-only root filesystem, mount a volume there.
-Without one byward starts, but no process does, and every MCP request gets 502. `byward doctor` fails its `upstream`
-check then, when you run it in the proxy's container.
+with isolation, with the placeholder, or with a downstream token (On-Behalf-Of or token exchange). With a read-only root filesystem, mount a volume there.
+Without one byward starts, but no process does, and every MCP request gets 502 (in a gateway resource, this
+upstream's tools are missing and calls to them fail). `byward doctor` fails its `upstream` check then, when you
+run it in the proxy's container.
 
 Some clients start a new session for almost every tool call (claude.ai chat) and few ever end one,
 so per-user processes pile up until the idle timeout or the per-user limit reclaims them.

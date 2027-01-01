@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -183,20 +182,20 @@ func offlineStdioManager(cfg *config.Config, u *config.Upstream) (*stdio.Manager
 	return newStdioManager(cfg, u, sc)
 }
 
-// sessionDirFails makes doctor's upstream result a failure when byward cannot make a stdio process's
+// failWithoutSessionDir makes doctor's upstream result a failure when byward cannot make a stdio process's
 // session directory (#1292), as on a read-only root without a volume at the temporary directory: no
-// process starts then, and every MCP request gets 502. Only doctor asks: check --offline writes
+// process of it starts then, and every request to it fails. Only doctor asks: check --offline writes
 // nothing, and may run on another machine. checkUpstream has already refused a manager that startup
 // would refuse.
-func sessionDirFails(cfg *config.Config, u *config.Upstream, res *doctor.Result) {
+func failWithoutSessionDir(cfg *config.Config, u *config.Upstream, res *doctor.Result) {
 	m, err := offlineStdioManager(cfg, u)
 	if err != nil {
 		return
 	}
 	if err := m.CheckSessionDir(); err != nil {
-		dir := os.TempDir()
+		dir := hostIsolation().tempDir
 		res.Status = doctor.Fail
-		res.Message += fmt.Sprintf("; but byward cannot create a session directory in its temporary directory %s, so no process can start and every MCP request gets 502: %v", dir, logging.FileError(err))
+		res.Message += fmt.Sprintf("; but byward cannot create a session directory in its temporary directory %s, so no process of this upstream can start and every request to it fails: %v", dir, logging.FileError(err))
 		res.Fix = "make " + dir + " writable for byward's user, such as with a volume mounted there, or set TMPDIR to a directory that is (docs/how-to/stdio-upstream.md)"
 	}
 }
@@ -211,8 +210,8 @@ func stdioIsolationResults(cfg *config.Config, u *config.Upstream) []doctor.Resu
 	return isolationResults(findings)
 }
 
-// offlineDownstreamToken turns the token socket on for checkUpstream, so its path is checked as at
-// startup; checkUpstream starts no process, so nothing asks it.
+// offlineDownstreamToken turns the token socket on for offlineStdioManager, so its path is checked as at
+// startup; offlineStdioManager starts no process, so nothing asks it.
 func offlineDownstreamToken(context.Context, stdio.Identity) tokensocket.DownstreamToken {
 	return tokensocket.DownstreamToken{Error: downstream.Unavailable}
 }
@@ -259,7 +258,7 @@ func upstreamResult(cfg *config.Config, u *config.Upstream, proxy func(*http.Req
 	if u.DownstreamTokens() {
 		res.Message += "; each process can ask its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) for " + downstreamTokenDesc(u) + " (" + downstreamTokenFix(u) + ")"
 	}
-	sessionDirFails(cfg, u, &res)
+	failWithoutSessionDir(cfg, u, &res)
 	return res
 }
 

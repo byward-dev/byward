@@ -402,7 +402,7 @@ func TestCheckOfflineAndDoctorCheckAStdioUpstreamWithoutStartingIt(t *testing.T)
 }
 
 // doctor fails, naming the directory and TMPDIR, when byward cannot make a stdio process's session
-// directory, so that every MCP request would get 502 (#1292): a read-only or a missing temporary
+// directory, so that every request to the upstream would fail (#1292): a read-only or a missing temporary
 // directory. It leaves nothing behind in a writable one, and a command that uses no session directory,
 // without isolation, needs none. check --offline writes nothing, so it passes each.
 func TestDoctorFailsWhenAStdioUpstreamsSessionDirectoryCannotBeMade(t *testing.T) {
@@ -422,11 +422,7 @@ func TestDoctorFailsWhenAStdioUpstreamsSessionDirectoryCannotBeMade(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			env, _ := stdioEnv(t, stdioAuthEnv(t))
-			for i, kv := range env {
-				if strings.HasPrefix(kv, "BYWARD_UPSTREAM_COMMAND=") {
-					env[i] = strings.Replace(kv, `"--flag"`, tc.arg, 1)
-				}
-			}
+			env = append(env, `BYWARD_UPSTREAM_COMMAND=["/bin/sh",`+tc.arg+`]`, "BYWARD_STDIO_ISOLATION=off")
 			tmp := filepath.Join(t.TempDir(), "tmp")
 			if tc.mode != 0 {
 				if err := os.Mkdir(tmp, tc.mode); err != nil {
@@ -434,7 +430,7 @@ func TestDoctorFailsWhenAStdioUpstreamsSessionDirectoryCannotBeMade(t *testing.T
 				}
 			}
 			t.Setenv("TMPDIR", tmp)
-			cfg, _, err := config.Load(nil, append(env, "BYWARD_STDIO_ISOLATION=off"), os.ReadFile)
+			cfg, _, err := config.Load(nil, env, os.ReadFile)
 			if err != nil {
 				t.Fatal(err)
 			}
