@@ -43,6 +43,8 @@ hour: if the IdP refuses the refresh, or the user no longer passes the gate, the
 and the user has to sign in again, which then fails. Until that refresh, their access token keeps
 working. To narrow that window, lower `BYWARD_ACCESS_TOKEN_LIFETIME` (down to 5 minutes);
 `byward revoke-user` closes it within seconds ([how fast](#how-fast-a-revocation-takes-effect)).
+A short lifetime can cost more refreshes than one per lifetime, each with a request to the IdP: at 5 minutes,
+Claude Code refreshed before nearly every request ([measured](size-replicas.md#the-oauth-endpoints)).
 
 A client that holds an open stream and never refreshes is not noticed this way: on a direct resource
 its stream goes on until `revoke-user`, though it can send nothing once its token has expired.

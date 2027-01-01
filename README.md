@@ -54,12 +54,15 @@ Signed in through byward against a real Entra tenant and called a tool:
 
 | Client | How it registers | Last run |
 |---|---|---|
-| Claude Code 2.1.311 | CIMD (a static client also works; last run on the v0.2 code) | 2026-12-24, v0.9.0-rc.1 |
+| Claude Code 2.1.311 | CIMD (a static client also works; last run on the v0.2 code) | 2027-01-01, v0.10.0-rc.2, with [gateway mode](docs/how-to/gateway.md) too |
 | Claude.ai (web) | CIMD | 2026-12-24, v0.9.0-rc.1 |
 | ChatGPT (web, developer mode) | CIMD | 2026-12-24, v0.9.0-rc.1 |
 | VS Code 1.142.0 | CIMD | 2026-11-28, `main` at 394659d, after v0.4.1. On 2026-12-24, 1.151.1 signed in and listed the tools; no tool call was seen. |
 | Copilot CLI 1.0.129 | CIMD | 2026-12-24, v0.9.0-rc.1 |
 | Cursor 3.32.10 | DCR | 2026-12-24, v0.9.0-rc.1 |
+
+Only Claude Code has been run with gateway mode. Claude.ai and VS Code were last run on v0.9.0-rc.1,
+without it.
 
 How to connect each one: [connect a client](docs/how-to/connect-a-client.md).
 
