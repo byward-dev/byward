@@ -96,7 +96,7 @@ current key a `kid` in the key set, wait until byward sees it (step 2), and send
 1. Add the new key to the key set, with a `kid` of its own. Leave the old key in.
 2. Wait until byward can see it:
 
-   | Where the keys are | When byward sees a change |
+   | Where the keys are | When byward accepts a new `kid` |
    |---|---|
    | At a `jwks_uri` | A minute after you publish it. byward requests the set again for a `kid` it doesn't know, at most once a minute, so an assertion sent sooner can be refused |
    | `jwks` in a metadata document | Once the document's cache time has passed (1 minute to 24 hours, as above) |
@@ -104,8 +104,9 @@ current key a `kid` in the key set, wait until byward sees it (step 2), and send
    | `jwks` in a dynamic registration | Never: a registration can't be changed. The client registers again, and its users sign in again |
 
    It takes longer while byward can't load the set, or while a cache in front of it serves the old one.
-3. Sign with the new key and its `kid`. If byward refuses an assertion for its key, the user's sign-in isn't lost: the
-   client can try again.
+3. Sign with the new key and its `kid`. If byward refuses an assertion for its key, it revokes nothing and the
+   refresh token stays valid, so the client can try again. An authorization code expires after a minute, though, and the
+   TypeScript SDK may drop its tokens after such a refusal: the user then signs in again.
 4. Wait 6 minutes, until the last assertion signed with the old key has expired, and remove the old key.
 
 **A removed key still works for a while,** which matters when it has leaked:
@@ -118,8 +119,11 @@ current key a `kid` in the key set, wait until byward sees it (step 2), and send
 | `jwks` or `jwks_file` of a static client | Until a restart |
 | `jwks` in a dynamic registration | Until the registration expires, 90 days after its last use |
 
+A cache in front of the set or the document adds its own time.
+
 **Without a `kid`,** a client can't avoid a gap. The set may hold only one key, so the new key has to replace the old
-one. byward refuses the new key until it stops accepting the old one, as in the table above.
+one. byward refuses the new key until it has loaded the changed set, normally within the times in the table above. With
+`jwks` in a dynamic registration, the client registers again instead.
 
 **The TypeScript and Python MCP SDKs' own helpers send no `kid`,** and have no option for one, in the versions that were
 the latest on 2027-01-02. The client can sign its own assertion instead:
