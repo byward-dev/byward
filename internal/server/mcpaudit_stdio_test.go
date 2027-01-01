@@ -55,6 +55,7 @@ func TestAStdioRequestIsAuditedByItsBodyWhateverItsHeadersClaim(t *testing.T) {
 	const modernCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wipe","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
 	named := func(params string) string { return `{"jsonrpc":"2.0","id":2,"method":"prompts/get",` + params + `}` }
 	version := []string{"MCP-Protocol-Version", "2026-07-28"}
+	claim := []string{"Mcp-Method", "tools/call", "Mcp-Name", "wipe"}
 	for _, tc := range []struct {
 		name, setting, flag, body string
 		header                    []string
@@ -70,6 +71,9 @@ func TestAStdioRequestIsAuditedByItsBodyWhateverItsHeadersClaim(t *testing.T) {
 		{"legacy, a name given twice", "all", "-mcp", named(`"params":{"name":"wipe","name":"read"}`), nil, 200, "prompts/get", nil},
 		{"legacy, a URI given in two cases", "all", "-mcp", `{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"file:///a","Uri":"file:///b"}}`, nil, 200, "resources/read", nil},
 		{"legacy, a name given once", "all", "-mcp", named(`"params":{"name":"wipe"}`), nil, 200, "prompts/get", "wipe"},
+		{"no JSON under a listed method's header", "tools/call", "-mcp", `not json`, claim, 400, nil, nil},
+		{"a batch under a listed method's header", "tools/call", "-mcp", "[" + modernCall + "]", claim, 400, nil, nil},
+		{"a method given twice under a listed one's header", "tools/call", "-mcp", `{"jsonrpc":"2.0","id":1,"method":"ping","method":"ping"}`, claim, 400, nil, nil},
 		{"modern, a listed method with no header", "tools/call", "-modern", modernCall, version, 400, "tools/call", "wipe"},
 		{"modern, a listed method under false headers", "tools/call", "-modern", modernCall, append(version, "Mcp-Method", "tools/list", "Mcp-Name", "read"), 400, "tools/call", "wipe"},
 		{"modern, all, a false name", "all", "-modern", modernCall, append(version, "Mcp-Method", "tools/call", "Mcp-Name", "read"), 400, "tools/call", "wipe"},
@@ -77,7 +81,7 @@ func TestAStdioRequestIsAuditedByItsBodyWhateverItsHeadersClaim(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _, logs := stdioProxyRunning(t, []string{tc.flag}, "BYWARD_AUDIT_MCP_METHODS="+tc.setting)
 			session, before := "", 0
-			if tc.flag == "-mcp" && tc.body != initializeBody { // a call in a session
+			if tc.setting == "all" && tc.flag == "-mcp" && tc.body != initializeBody { // a call in a session, whose initialize has the first record
 				res, _ := mcpPost(t, srv, "tok-alice", "", initializeBody)
 				session, before = res.Header.Get(mcpsession.Header), 1
 			}

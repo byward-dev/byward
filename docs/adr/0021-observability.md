@@ -60,7 +60,8 @@ Runtime (2026-11-06):
    written outside authentication.
    _Amended 2027-01-01 (#1307):_ for a direct stdio upstream, the method and the name come from the body, as in a gateway
    resource (ADR-0036 §15), and `BYWARD_AUDIT_MCP_METHODS` goes by the method the record gives. byward parses that body
-   anyway, to bridge it, so a false or missing header no longer evades a method list or misnames a call. A name the
+   anyway, to bridge it, so a false or missing header no longer evades a method list or misnames a call. A request
+   refused before its body is read, or a `GET`, gets no method or name, whatever its headers say. A name the
    body gives twice, or in another case, is left out: the process could read the other one. Nothing else of the
    body reaches the record. A direct HTTP upstream's requests still go by the headers, since byward relays their bodies
    unread: there, only `all` is complete.

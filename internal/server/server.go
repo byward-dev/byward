@@ -167,7 +167,7 @@ func steps(cfg *config.Config, m mount, origins []string, o Observability) []fun
 		mcpMethods,
 		guard,
 		func(next http.Handler) http.Handler {
-			return auditRequests(o.Audit, cfg.IdP, auditedMethods(cfg), next)
+			return auditRequests(o.Audit, cfg.IdP, auditedMethods(cfg), m.resource.IsGateway() || m.resource.Upstream.Command != nil, next)
 		},
 		func(next http.Handler) http.Handler { return limitBody(MaxMCPBody, next) },
 	}

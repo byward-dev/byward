@@ -371,6 +371,9 @@ func TestAMethodListGoesByTheBodyAtAGatewayResource(t *testing.T) {
 		{"a 2026-07-28 call with no Mcp-Method", "", call, false, 1},
 		{"a 2026-07-28 call that claims to be a list", "tools/list", call, false, 1},
 		{"a 2026-07-28 list that claims to be a call", "tools/call", list, false, 0},
+		{"no JSON that claims to be a call", "tools/call", `not json`, false, 0},
+		{"a batch that claims to be a call", "tools/call", "[" + call + "]", false, 0},
+		{"a method given twice that claims to be a call", "tools/call", `{"jsonrpc":"2.0","id":1,"method":"tools/list","method":"ping"}`, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(auditRecords(t, e.logs.String(), audit.MCPRequestHandled))
@@ -382,6 +385,7 @@ func TestAMethodListGoesByTheBodyAtAGatewayResource(t *testing.T) {
 			}
 			if tc.claimed != "" {
 				h.Set("Mcp-Method", tc.claimed)
+				h.Set("Mcp-Name", "a_wipe")
 			}
 			w := e.rpcWith(gatewayResource, h, tc.body)
 			records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)[before:]

@@ -377,7 +377,7 @@ func TestEachWayARequestEndsIsAuditedAsItEnded(t *testing.T) {
 			if tc.shutdown {
 				ctx, end = shutdown.WithCancel(parent)
 			}
-			h := resource.Guard(meta, identities{"tok-app": app}, rec, auditRequests(rec, "entra", all,
+			h := resource.Guard(meta, identities{"tok-app": app}, rec, auditRequests(rec, "entra", all, false,
 				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { tc.next(w, r, end) })))
 			r := httptest.NewRequestWithContext(ctx, http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(toolCall))
 			r.Header = mcpHeader("tok-app")
@@ -405,12 +405,51 @@ func TestEachWayARequestEndsIsAuditedAsItEnded(t *testing.T) {
 		var logs bytes.Buffer
 		rec := audit.New(logging.New(&logs, "json"), nil, time.Now)
 		answered := false
-		h := auditRequests(rec, "entra", nil, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { answered = true }))
+		h := auditRequests(rec, "entra", nil, false, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { answered = true }))
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", nil))
 		if !answered || logs.Len() != 0 {
 			t.Fatalf("answered %v, logged %q; want the request answered and nothing logged", answered, logs.String())
 		}
 	})
+}
+
+// Where the record goes by the body, a request refused before its body is read, such as one over the cap on
+// requests in flight, or a GET, which has none, never takes its method or name from the headers (#1307): a
+// method list has no record of it, and all gives one that says neither.
+func TestARecordThatGoesByTheBodyNeverTakesTheHeadersWord(t *testing.T) {
+	calls := func(m string) bool { return m == "tools/call" }
+	all := func(string) bool { return true }
+	for _, tc := range []struct {
+		name, httpMethod string
+		audited          func(string) bool
+		byBody           bool
+		records          int
+		method, tool     any
+	}{
+		{"a list, a POST", http.MethodPost, calls, true, 0, nil, nil},
+		{"a list, a GET", http.MethodGet, calls, true, 0, nil, nil},
+		{"all, a POST", http.MethodPost, all, true, 1, nil, nil},
+		{"all, a GET", http.MethodGet, all, true, 1, nil, nil},
+		{"a list, a direct HTTP upstream's", http.MethodPost, calls, false, 1, "tools/call", "wipe"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			h := auditRequests(audit.New(logging.New(&logs, "json"), nil, time.Now), "entra", tc.audited, tc.byBody, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+			r := httptest.NewRequest(tc.httpMethod, "/mcp", nil)
+			r.Header.Set("Mcp-Method", "tools/call")
+			r.Header.Set("Mcp-Name", "wipe")
+			h.ServeHTTP(httptest.NewRecorder(), r)
+			events := auditRecords(t, logs.String(), audit.MCPRequestHandled)
+			if len(events) != tc.records {
+				t.Fatalf("records %v, want %d", events, tc.records)
+			}
+			if tc.records == 1 && (events[0]["mcp_method"] != tc.method || events[0]["mcp_name"] != tc.tool) {
+				t.Errorf("record %v, want method %v and name %v", events[0], tc.method, tc.tool)
+			}
+		})
+	}
 }
 
 // A request served by several goroutines that each mint an identity assertion (#907 G4) is
@@ -420,7 +459,7 @@ func TestAssertionsMintedConcurrentlyForOneRequestAreAuditedOnceWithOneOfThem(t 
 	var logs bytes.Buffer
 	rec := audit.New(logging.New(&logs, "json"), nil, time.Now)
 	jtis := []string{"jti-a", "jti-b", "jti-c", "jti-d"}
-	h := auditRequests(rec, "entra", func(string) bool { return true }, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := auditRequests(rec, "entra", func(string) bool { return true }, false, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		var wg sync.WaitGroup
 		for _, jti := range jtis {
 			wg.Go(func() { recordMinted(r.Context(), jti) })
@@ -469,7 +508,7 @@ func TestARequestItsClientLeavesAfterBywardAnsweredItIsNoFailure(t *testing.T) {
 	for _, leaves := range []bool{false, true} {
 		var logs bytes.Buffer
 		ctx, leave := context.WithCancel(t.Context())
-		h := auditRequests(audit.New(logging.New(&logs, "json"), nil, time.Now), "entra", func(string) bool { return true }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := auditRequests(audit.New(logging.New(&logs, "json"), nil, time.Now), "entra", func(string) bool { return true }, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
 			w.WriteHeader(http.StatusOK)
 			if leaves {

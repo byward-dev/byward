@@ -825,7 +825,8 @@ decides something):
     - _Amended 2026-12-13 (#907, finding F5):_ the method is taken from the body too, not only the name,
       so a 2025-11-25 client's requests, which carry no `Mcp-Method` header, are audited by method.
     - _Amended 2027-01-01 (#1307):_ `BYWARD_AUDIT_MCP_METHODS` goes by that method too; before, it went by the header, so a
-      method list missed every 2025-11-25 client. The lists the gateway asks for to prefix the links in a call's answer (§6)
+      method list missed every 2025-11-25 client. A request refused before its body is read, or a `GET`, gets neither
+      method nor name, whatever its headers say. The lists the gateway asks for to prefix the links in a call's answer (§6)
       are not the call's, which keeps its own `assertion_id`.
     - _Amended 2026-12-13 (#907, the structure review at acceptance; amends ADR-0021 §1, §3):_ ADR-0021
       says bodies are never parsed for logs and that the MCP audit reads no body. Gateway mode is a
