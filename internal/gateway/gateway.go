@@ -114,8 +114,9 @@ type Config struct {
 	// PickupWait and RelayPoll when zero.
 	Relay                 store.Relay
 	PickupWait, RelayPoll time.Duration
-	// AskRefused is told each request an upstream sent during a call, or on a session's GET stream,
-	// that byward refused, by method (one of the spec's, or "" for another) and reason (AskNotDeclared,
+	// AskRefused is told each request an upstream sent during a call, or on a session's GET stream, and
+	// each ask in a 2025-11-25 upstream's result (refuseResult), that byward refused, by method (one of
+	// the spec's, or "" for another and for an ask in a result) and reason (AskNotDeclared,
 	// AskParkCap, AskNoCall, AskAmbiguous, AskUnsupported): audited and counted. r is the request the call is bound
 	// to, or the GET, which carries the caller's identity.
 	AskRefused func(r *http.Request, upstream, method, reason string)

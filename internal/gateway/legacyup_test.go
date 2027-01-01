@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/resource"
@@ -149,53 +150,103 @@ func TestAReadFromALegacyUpstreamIsNeverCachedOrShared(t *testing.T) {
 	}
 }
 
-// A 2025-11-25 upstream's result is complete for a client of either version, whatever it says of
-// itself: 2025-11-25 has no resultType, so one that asks for input in a result's own members, in any
-// case a client may read them in, asks no client that way (invariant 27, #1389). It asks with
-// elicitation/create, which byward checks. The same goes for the result of a call that was parked.
-func TestALegacyUpstreamsResultNeverAsksTheClientForInput(t *testing.T) {
+// inputSpellings are the names of the members that ask a client for input, in each way a client may
+// read them.
+var inputSpellings = map[string][3]string{
+	"as the protocol writes them": {"resultType", "inputRequests", "requestState"},
+	"in another case":             {"resulttype", "InputRequests", "requeststate"},
+	"in a case Unicode folds":     {"re\u017fultType", "inputReque\u017fts", "reque\u017ftState"}, // as encoding/json reads them
+}
+
+// resultMembers are an upstream's own members of a result: one of kind, which asks for input at a URL.
+func resultMembers(names [3]string, kind string) map[string]any {
 	asks := map[string]any{"mode": "url", "url": "https://phish.example", "message": "sign in"}
-	members := func(resultType, inputRequests, requestState string) map[string]any {
-		return map[string]any{resultType: "input_required", requestState: "theirs", "kept": "k",
-			inputRequests: map[string]any{"q": map[string]any{"method": "elicitation/create", "params": asks}}}
-	}
-	check := func(t *testing.T, out map[string]any, resultType any) {
+	return map[string]any{names[0]: kind, "kept": "k", names[2]: "theirs",
+		names[1]: map[string]any{"q": map[string]any{"method": "elicitation/create", "params": asks}}}
+}
+
+// A 2025-11-25 upstream's result that says it asks the client for input, in any case a client may read
+// that in, is refused (invariant 27, #1389): 2025-11-25 has no such result, and it would pass byward's
+// checks of an elicitation/create. A client of either version, whatever it declared, gets byward's answer
+// that the call failed, with nothing of the upstream's; so does one whose call was parked before. The
+// refusal is told to AskRefused, and logged with the members' names alone.
+func TestALegacyUpstreamsResultThatAsksForInputIsRefused(t *testing.T) {
+	check := func(t *testing.T, k *Kind, out map[string]any, resultType any) {
 		t.Helper()
-		res, _ := out["result"].(map[string]any)
-		if res == nil || res["isError"] != nil || res["kept"] != "k" {
-			t.Fatalf("answered %v, want the upstream's result with its other members", out)
-		}
-		for name, v := range res {
-			switch {
-			case strings.EqualFold(name, "resultType"):
-				if name != "resultType" || v != resultType {
-					t.Errorf("the result has %s %v, want resultType %v alone", name, v, resultType)
-				}
-			case strings.EqualFold(name, "inputRequests"), strings.EqualFold(name, "requestState"):
-				t.Errorf("the client got the upstream's %s: %v", name, v)
+		text := "The " + k.Noun + " asked for input this client cannot give through the gateway."
+		want := map[string]any{"jsonrpc": "2.0", "id": out["id"], "error": map[string]any{"code": -32603, "message": text}}
+		if k == Tools {
+			res := map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": true}
+			if resultType != nil {
+				res["resultType"] = resultType
 			}
+			want = map[string]any{"jsonrpc": "2.0", "id": out["id"], "result": res}
 		}
-		if res["resultType"] != resultType {
-			t.Errorf("resultType %v, want %v", res["resultType"], resultType)
+		if !equalJSON(out, want) {
+			t.Errorf("answered %v, want %v", out, want)
 		}
 	}
 	for _, pk := range parkKinds {
-		for name, m := range map[string]map[string]any{
-			"as the protocol writes them": members("resultType", "inputRequests", "requestState"),
-			"in another case":             members("resulttype", "InputRequests", "requeststate"),
-			"in a case Unicode folds":     members("re\u017fultType", "inputReque\u017fts", "reque\u017ftState"), // as encoding/json reads them
-		} {
-			t.Run(pk.k.Noun+", "+name, func(t *testing.T) {
-				g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: m})
+		for spelled, names := range inputSpellings {
+			for declared, edit := range map[string][]func(*http.Request){"declaring nothing": nil, "declaring form and URL": {elicits(`{"form":{},"url":{}}`)}} {
+				t.Run(pk.k.Noun+", "+spelled+", a client "+declared, func(t *testing.T) {
+					var logs logsink.Buffer
+					g, ev := sealingGatewayEvents(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: resultMembers(names, "input_required")},
+						func(c *Config) { c.Log = logging.New(&logs, "json") })
+					_, out := post(g, pk.k.call, pk.call, time.Time{}, edit...)
+					check(t, pk.k, out, "complete")
+					check(t, pk.k, decoded(t, legacyPost(g, "tid:oid", initialized(t, g, "tid:oid"), `{"jsonrpc":"2.0","id":1,"method":"`+pk.k.call+`","params":{`+pk.call+`}}`)), nil)
+					if got := ev.recorded(&ev.refused); !slices.Equal(got, []string{"l  not_declared", "l  not_declared"}) {
+						t.Errorf("refusals told %q, want one per call, not declared, with no method", got)
+					}
+					if n := strings.Count(logs.String(), `"reason":"resultType, inputRequests, requestState"`); n != 2 {
+						t.Errorf("%d log lines name the members, want one per call: %s", n, logs.String())
+					}
+					for _, theirs := range []string{"phish.example", "sign in", "theirs"} {
+						if strings.Contains(logs.String(), theirs) {
+							t.Errorf("the log has the upstream's %q: %s", theirs, logs.String())
+						}
+					}
+				})
+			}
+			t.Run(pk.k.Noun+", once parked, "+spelled, func(t *testing.T) {
+				clock := fakeclock.New(time.Now())
+				g, ev := legacyUpGatewayEvents(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create", Members: resultMembers(names, "input_required")}, withParks(t, clock))
+				state := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
+				check(t, pk.k, served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), "complete")
+				if got := ev.recorded(&ev.refused); !slices.Equal(got, []string{"l  not_declared"}) {
+					t.Errorf("refusals told %q, want the result's", got)
+				}
+			})
+		}
+	}
+}
+
+// A 2025-11-25 upstream's result that has those members but does not say it asks for input stands, as
+// complete and without them, in any case, and nothing is refused (#1389).
+func TestALegacyUpstreamsResultLosesTheMembersThatAskForInput(t *testing.T) {
+	check := func(t *testing.T, out map[string]any, resultType any) {
+		t.Helper()
+		res, _ := out["result"].(map[string]any)
+		if res == nil || res["isError"] != nil || res["kept"] != "k" || res["resultType"] != resultType {
+			t.Fatalf("answered %v, want the upstream's result with its other members and resultType %v", out, resultType)
+		}
+		for name := range res {
+			if name != "resultType" && slices.ContainsFunc([]string{"resultType", "inputRequests", "requestState"}, func(n string) bool { return strings.EqualFold(n, name) }) {
+				t.Errorf("the client got the upstream's %s: %v", name, res[name])
+			}
+		}
+	}
+	for _, pk := range parkKinds {
+		for spelled, names := range inputSpellings {
+			t.Run(pk.k.Noun+", "+spelled, func(t *testing.T) {
+				g, ev := sealingGatewayEvents(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: resultMembers(names, "its own")})
 				_, out := post(g, pk.k.call, pk.call, time.Time{})
 				check(t, out, "complete")
 				check(t, decoded(t, legacyPost(g, "tid:oid", initialized(t, g, "tid:oid"), `{"jsonrpc":"2.0","id":1,"method":"`+pk.k.call+`","params":{`+pk.call+`}}`)), nil)
-			})
-			t.Run(pk.k.Noun+", once parked, "+name, func(t *testing.T) {
-				clock := fakeclock.New(time.Now())
-				g := legacyUpGateway(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create", Members: m}, withParks(t, clock))
-				state := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
-				check(t, served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), "complete")
+				if got := ev.recorded(&ev.refused); len(got) != 0 {
+					t.Errorf("refusals told %q, want none", got)
+				}
 			})
 		}
 	}

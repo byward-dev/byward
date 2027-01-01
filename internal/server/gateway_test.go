@@ -1175,6 +1175,31 @@ func TestAGetAnotherReplicaHoldsIsCountedForItsResourceAndUpstream(t *testing.T)
 	eventually(t, want, func() bool { return strings.Contains(internalMetrics(t, e.internal), want) })
 }
 
+// A 2025-11-25 upstream's result that asks the client for input (#1389) is audited and counted, for the
+// caller and with no method, and nothing the upstream wrote in it is in byward's log or audit record.
+func TestAnAskInALegacyUpstreamsResultIsAuditedAndCountedWithoutItsText(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, env: []string{internalListen}})
+	e.ups[resourceB].Handler = (&fakelegacy.Upstream{Tool: "y", Members: map[string]any{"resultType": "input_required", "requestState": "their-state",
+		"inputRequests": map[string]any{"their-key": map[string]any{"method": "elicitation/create", "params": map[string]any{"mode": "url", "url": "https://phish.example", "message": "their-text"}}}}}).ServeHTTP
+	access, _ := e.tokenFor(gatewayResource)
+	call := readAnswer(t, e.modern(access, "tools/call", "b_y"))
+	if len(call.Result.Content) != 1 || call.Result.Content[0].Text != "The tool asked for input this client cannot give through the gateway." {
+		t.Fatalf("b_y answered %+v, want byward's answer that the call failed", call)
+	}
+	refused := auditRecords(t, e.logs.String(), audit.UpstreamRequestRefused)
+	if len(refused) != 1 || refused[0]["reason"] != "not_declared" || refused[0]["upstream"] != "b" || refused[0]["mcp_method"] != nil || refused[0]["user_key"] == nil || refused[0]["remote_ip"] == nil {
+		t.Errorf("upstream_request_refused records %v, want one for b, not_declared, with the caller and no mcp_method", refused)
+	}
+	for _, theirs := range []string{"phish.example", "their-"} {
+		if strings.Contains(e.logs.String(), theirs) {
+			t.Errorf("the log or audit stream has the upstream's %q", theirs)
+		}
+	}
+	if want := `byward_gateway_upstream_request_refused_total{reason="not_declared",resource="g",upstream="b"} 1`; !strings.Contains(internalMetrics(t, e.internal), want) {
+		t.Errorf("/metrics has no %s", want)
+	}
+}
+
 // A 2025-11-25 upstream behind a gateway resource, through the real relay: its request during a
 // call reaches the gateway as it streams and gets -32602, audited and counted, its session's GET listener and, at
 // shutdown, its DELETE each carry the upstream's own credential and an identity assertion, as its
