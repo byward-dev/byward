@@ -359,7 +359,7 @@ func TestARequestThatEndsWhileTheStoreIsSlowGivesItsRoundUpNext(t *testing.T) {
 // A replica holding a call that doesn't respond for longer than PickupWait, and then goes on, ends the call whose
 // answer was taken back meanwhile: its upstream gets one cancellation and no answer, and the call's places are free.
 // The client was told to call again when the answer was taken back (#1414). One that answers the same requestState
-// again before, as or after that, at either replica, is refused at once: its round is spent, and the call may have run.
+// again before, as or after that, at either replica, is refused without waiting: its round is spent, and the call may have run.
 func TestACallWhoseAnswerWasTakenBackIsCancelledOnceItsReplicaGoesOn(t *testing.T) {
 	for name, shared := range sharedRelays {
 		t.Run(name, func(t *testing.T) {
@@ -374,7 +374,11 @@ func TestACallWhoseAnswerWasTakenBackIsCancelledOnceItsReplicaGoesOn(t *testing.
 				again := func(when string) {
 					t.Helper()
 					for where, replica := range map[string]*Gateway{"the replica holding the call": g, "the other": at} {
+						began := time.Now()
 						wantHint(t, "answered again "+when+", at "+where, answerOf(t, answeredAt(replica, context.Background(), state)), wantMayHaveRun)
+						if took := time.Since(began); took != 0 {
+							t.Errorf("answered again %s, at %s: refused after %v, want at once", when, where, took)
+						}
 					}
 				}
 				time.Sleep(PickupWait - time.Millisecond)
@@ -440,7 +444,7 @@ func TestAnAnswerTakenBackByAStoreThatFailedToSaySoIsFoundAtTheNextPoll(t *testi
 
 func takenBackUnsaid(t *testing.T, comesBack, failsAgain bool) {
 	synctest.Test(t, func(t *testing.T) {
-		var backs, asks atomic.Int32
+		var backs, failed atomic.Int32
 		relay := &steered{Relay: memory.New(), take: takenOnce(func() bool { return comesBack && backs.Load() != 0 })}
 		relay.back = func(r store.Relay, ctx context.Context, round store.RelayRound, waiter string, now time.Time) (bool, error) {
 			back, err := r.TakeBack(ctx, round, waiter, now)
@@ -450,7 +454,8 @@ func takenBackUnsaid(t *testing.T, comesBack, failsAgain bool) {
 			return back, err
 		}
 		relay.givenUp = func(r store.Relay, ctx context.Context, owner string, rounds []store.RelayRound, now time.Time) ([]store.RelayRound, error) {
-			if asks.Add(1) == 1 && failsAgain {
+			if failsAgain && backs.Load() == 2 { // the request's own, after its 2nd take-back, not the other replica's
+				failed.Add(1)
 				return nil, errors.New("the store is down")
 			}
 			return r.GivenUp(ctx, owner, rounds, now)
@@ -459,6 +464,9 @@ func takenBackUnsaid(t *testing.T, comesBack, failsAgain bool) {
 		defer closeSoon(g, at)
 		out := answeredAt(at, context.Background(), park(t, g, "tid:oid"))
 		wantHint(t, "an answer taken back", answerOf(t, out), wantCallAgain) // within answerOf's 10 s: PickupWait and two polls
+		if n := failed.Load(); n == 0 == failsAgain {
+			t.Errorf("the store failed %d times more, want that only when it fails again: %t", n, failsAgain)
+		}
 	})
 }
 
@@ -474,14 +482,22 @@ func TestATakeBackThatFailedOfATakenAnswerNeverSaysToCallAgain(t *testing.T) {
 			}
 			return r.TakeBack(ctx, round, waiter, now)
 		}
+		var failed atomic.Int32
+		relay.givenUp = func(r store.Relay, ctx context.Context, owner string, rounds []store.RelayRound, now time.Time) ([]store.RelayRound, error) {
+			if backs.Load() == 2 { // the request asks whether the one that failed was done
+				failed.Add(1)
+				return nil, errors.New("the store is down")
+			}
+			return r.GivenUp(ctx, owner, rounds, now)
+		}
 		g, at := replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}, relay, realTime)
 		defer closeSoon(g, at)
 		ctx, end := context.WithCancel(context.Background())
 		defer end()
 		out := answeredAt(at, ctx, park(t, g, "tid:oid"))
 		time.Sleep(PickupWait + 3*time.Second) // two polls after the take-back that failed
-		if n := backs.Load(); n < 2 {
-			t.Fatalf("%d take-backs, want the one that failed and another", n)
+		if n := backs.Load(); n < 3 || failed.Load() == 0 {
+			t.Fatalf("%d take-backs, %d failures to say whether the first was done; want another take-back after each failure", n, failed.Load())
 		}
 		end()
 		wantHint(t, "an answer taken, whose take-back failed", answerOf(t, out), wantMayHaveRun)
