@@ -172,6 +172,37 @@ func TestWithIsolationARelativeCommandAndTempDirReachTheLauncherAbsolute(t *test
 	}
 }
 
+// A command path with a link followed by .. names the program the kernel finds there, from where the
+// link leads, not the one a cleaned path names (#1315): the plan checks the one the launcher runs.
+func TestWithIsolationTheCommandAfterALinkAndDotDotIsTheOneTheKernelFinds(t *testing.T) {
+	here, there := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(there, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{filepath.Join(here, "link"): filepath.Join(there, "sub"), filepath.Join(there, "server"): fakeBin, filepath.Join(here, "server"): "/bin/sh"} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(here)
+	want, err := filepath.EvalSymlinks(fakeBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{here + "/link/../server", "link/../server"} {
+		ran, _ := launcherArgs(t, func(c *Config) { c.Command = []string{name} })
+		checked, err := CommandPaths([]string{name}, nil, os.LookupEnv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, p := range map[string]string{"runs": ran, "is checked as": checked[0].Path} {
+			if got, err := filepath.EvalSymlinks(p); err != nil || got != want {
+				t.Errorf("%s %s %s (%v), want %s", name, what, got, err, want)
+			}
+		}
+	}
+}
+
 // Without a TempDir, the session directories are made in TMPDIR, not byward's working directory.
 func TestWithIsolationAnUnsetTempDirMeansTMPDIR(t *testing.T) {
 	tmp := t.TempDir()

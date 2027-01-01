@@ -33,6 +33,17 @@ func testHost(t *testing.T, abi int) isolationHost {
 		}, goos: "linux"}
 }
 
+// resolvingTo is an isolationHost's resolve that takes each path in to for the one given there, as if it
+// were a link or a mount, and resolves any other.
+func resolvingTo(to map[string]string) func(string) (string, error) {
+	return func(p string) (string, error) {
+		if r, ok := to[p]; ok {
+			return r, nil
+		}
+		return filepath.EvalSymlinks(p)
+	}
+}
+
 // resolved is p with its symbolic links resolved, as the plan names it (macOS's /var is /private/var).
 func resolved(t *testing.T, p string) string {
 	t.Helper()
@@ -195,7 +206,7 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	linkedModels, linkedData := linkTo(t, models), linkTo(t, data)
+	linkedModels, linkedData, outside := linkTo(t, models), linkTo(t, data), link(t, t.TempDir(), filepath.Join(data, "outside"))
 	cases := []struct {
 		name  string
 		paths []config.IsolationPath
@@ -206,9 +217,16 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 		{"listed before the read-write one", []config.IsolationPath{{Path: models}, {Path: data, Write: true}}, models + " is inside " + data + ", which is read-write"},
 		{"the read-write path again, read-only", []config.IsolationPath{{Path: data, Write: true}, {Path: data}}, data + " is also listed read-write, as " + data},
 		{"a path inside it, through a link", []config.IsolationPath{{Path: data, Write: true}, {Path: linkedModels}}, linkedModels + " is inside " + data + ", which is read-write"},
+		{"a path outside it, through a link inside it", []config.IsolationPath{{Path: data, Write: true}, {Path: outside}}, outside + " is reached through a symbolic link inside " + data + ", which is read-write"},
 		{"the read-write path again, through a link", []config.IsolationPath{{Path: data, Write: true}, {Path: linkedData}}, linkedData + " is also listed read-write, as " + data},
 		{"read-write inside read-only", []config.IsolationPath{{Path: data}, {Path: cache, Write: true}}, ""},
 		{"read-write beside read-write", []config.IsolationPath{{Path: models, Write: true}, {Path: cache, Write: true}}, ""},
+	}
+	how := func(want string) string {
+		if strings.Contains(want, "reached through a symbolic link") {
+			return "point the link elsewhere, which the next start's rule would follow"
+		}
+		return "replace it with a symbolic link, which the next process's rule would follow"
 	}
 	for _, mode := range []string{"auto", "on"} {
 		for _, c := range cases {
@@ -219,7 +237,7 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 			case c.want == "" && err != nil:
 				t.Errorf("%s, %s: %v, want it planned", mode, c.name, err)
 			case c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: ") || !strings.Contains(err.Error(), c.want) ||
-				!strings.HasSuffix(err.Error(), "an upstream process could replace it with a symbolic link, which the next process's rule would follow: remove one of them")):
+				!strings.HasSuffix(err.Error(), "an upstream process could "+how(c.want)+": remove one of them")):
 				t.Errorf("%s, %s: %v, want a refusal containing %q", mode, c.name, err, c.want)
 			}
 		}
@@ -565,7 +583,7 @@ func TestALinkLoopEndsTheWalkForCodeUnderAReadWritePath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := reachedEntries(a); !slices.Contains(got, a) || !slices.Contains(got, b) {
+	if got, _ := reachedEntries(a); !slices.Contains(got, a) || !slices.Contains(got, b) {
 		t.Errorf("reached %v, want both links", got)
 	}
 }
@@ -599,11 +617,7 @@ func listenUnix(t *testing.T, p string) string {
 // linkTo is a new symbolic link to p.
 func linkTo(t *testing.T, p string) string {
 	t.Helper()
-	l := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(p, l); err != nil {
-		t.Fatal(err)
-	}
-	return l
+	return link(t, p, filepath.Join(t.TempDir(), "link"))
 }
 
 // fileIn writes x, readable by its owner only, to the file name in dir and returns its path.
@@ -617,7 +631,7 @@ func fileIn(t *testing.T, dir, name string) string {
 }
 
 // An extra path that holds one of byward's own paths, or sits inside one, is refused in every mode
-// (decision 5): one row per kind of own path.
+// (decision 5), read-only too: one row per kind of own path no process may read.
 func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
 	// own puts the row's own path in a new directory and returns the extra path to list.
 	cases := []struct {
@@ -720,20 +734,21 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 		{"a relative TMPDIR, the working directory's", tempDirWhat, false, func(t *testing.T, _ *config.Config, h *isolationHost) string {
 			d := t.TempDir()
 			t.Chdir(d)
-			if err := os.Mkdir("tmp", 0o700); err != nil {
+			if err := os.Mkdir("sessions", 0o700); err != nil {
 				t.Fatal(err)
 			}
-			h.tempDir = "tmp"
+			h.tempDir = "sessions" // not tmp: from / it would be /tmp, which holds the test's directories
 			return d
 		}},
 	}
 	for _, c := range cases {
-		for _, mode := range []string{"auto", "on"} {
+		for _, mode := range []string{"auto", "on", "on, read-write"} {
 			t.Run(c.name+"/"+mode, func(t *testing.T) {
 				cfg, h := isolationCfg(t, "auto"), testHost(t, 9)
 				extra := c.own(t, cfg, &h)
-				cfg.Resources[0].Upstream.StdioIsolation, cfg.Resources[0].Upstream.StdioIsolationPaths = mode, []config.IsolationPath{{Path: extra, Write: true}}
-				_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
+				on, _, write := strings.Cut(mode, ", ")
+				cfg.Resources[0].Upstream.StdioIsolation = on
+				err := planned(cfg, h, extra, write)
 				want := " (" + c.what + "), which an upstream process must not reach"
 				if c.hidden {
 					want = " overlaps " + c.what + ", which an upstream process must not reach"
@@ -942,6 +957,7 @@ func TestACommandInsideBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
 		for _, mode := range []string{"auto", "on"} {
 			t.Run(c.name+"/"+mode, func(t *testing.T) {
 				h := testHost(t, 9)
+				h.tempDir = resolved(t, h.tempDir)
 				dir := filepath.Join(h.tempDir, "bin")
 				if err := os.Mkdir(dir, 0o700); err != nil {
 					t.Fatal(err)
@@ -949,7 +965,7 @@ func TestACommandInsideBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
 				cmd := executableIn(t, dir, "server")
 				cfg := isolationCfg(t, mode)
 				// on's own refusal would advise listing the directory, which would then be refused too.
-				want := "overlaps " + resolved(t, h.tempDir) + " (byward's temporary directory, TMPDIR), so isolation cannot allow it"
+				want := "overlaps " + h.tempDir + " (byward's temporary directory, TMPDIR), so isolation cannot allow it"
 				cfg.Resources[0].Upstream.Command = []string{cmd}
 				if c.hidden {
 					cfg.Resources[0].Upstream.Command, cfg.Resources[0].Upstream.Env = []string{"server"}, map[string]string{"PATH": dir}
@@ -996,7 +1012,7 @@ func TestAnOwnPathUnderADefaultPathFailsDoctorUnderAutoAndRefusesUnderOn(t *test
 		edit       func(*config.Config, *isolationHost)
 	}{
 		{"a TLS key under /etc", "every isolated upstream process can read " + etc + "/passwd (the TLS key, BYWARD_TLS_KEY_FILE), because it is under " + etc,
-			func(c *config.Config, _ *isolationHost) { c.TLSKeyFile = "/etc/passwd" }},
+			func(c *config.Config, _ *isolationHost) { c.TLSKeyFile = etc + "/passwd" }},
 		{"the temporary directory under /usr", "it holds every session directory, so each upstream process can read the others' files",
 			func(_ *config.Config, h *isolationHost) { h.tempDir = "/usr/byward-test-missing/tmp" }},
 		{"a static client's secret file under /etc, named without its path", "every isolated upstream process can read static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE, because it is under " + etc,

@@ -68,6 +68,9 @@ func TestKeyDirectorySkipsDotfilesAndDirectoriesAndFollowsSymlinks(t *testing.T)
 	if err := os.Mkdir(filepath.Join(dir, "subdir"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "linked")); err != nil {
+		t.Fatal(err)
+	}
 	target := filepath.Join(t.TempDir(), "real-key")
 	if err := os.WriteFile(target, []byte(randomKey(t)), 0o600); err != nil {
 		t.Fatal(err)

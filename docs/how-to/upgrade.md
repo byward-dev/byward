@@ -72,6 +72,26 @@ helm rollback byward <revision> -n mcp --wait &&
 kubectl -n mcp exec deployment/byward -- byward store new-epoch --yes
 ```
 
+## v0.11: stdio isolation refuses more paths around byward's own files
+
+This applies with a stdio upstream on a Linux host with Landlock, and `BYWARD_STDIO_ISOLATION` `auto` or `on`.
+v0.10 compared only the paths as configured. v0.11 follows symbolic links as byward does, and protects
+the files byward trusts as well as its secrets. Run v0.11's `check --offline` on the host first: it names the
+setting, the path and what it overlaps.
+
+| Startup refuses | Do this |
+|---|---|
+| a `:rw` path over byward's own program, its TLS certificate, an upstream's CA file, or what `SSL_CERT_FILE` or `SSL_CERT_DIR` names | list the path without `:rw`, or move the data the process writes to a directory of its own |
+| a `:rw` path that holds a symbolic link byward follows to one of its own files | move the link out of the path, or set byward's setting to where the link leads |
+| a `:rw` path that holds a directory which one of byward's paths leaves again with `..` | write that setting without the `..` |
+| an extra path where the link of a key or store file leads, or that is another name of one of byward's own files | remove the extra path, or move the file |
+| an extra path reached through a link inside a `:rw` path | list the path the link leads to, outside the `:rw` path |
+| with `on`: a key or store file whose link leads under `/etc`, `/opt` or `/usr` | move what the link leads to, for example under `/run/secrets/byward/` |
+
+With `auto`, the last one is a warning at every start and a `doctor` failure. Kubernetes Secret and ConfigMap volumes,
+whose files are links inside the volume, need no change. The rules are in the
+[stdio how-to](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward).
+
 ## v0.11: sign-in errors that only the browser reports
 
 An error in the IdP's sign-in callback comes through the browser, which can forge it. byward now marks it as

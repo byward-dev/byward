@@ -234,8 +234,8 @@ func New(cfg Config) (*Manager, error) {
 			return nil, err
 		}
 		// The launcher takes only absolute paths: a relative command or TMPDIR would fail every start.
-		if cmd.path, err = filepath.Abs(cmd.path); err != nil {
-			return nil, fmt.Errorf("stdio: command: %w", err)
+		if err := cmd.makeAbsolute(); err != nil {
+			return nil, err
 		}
 		if cfg.TempDir == "" {
 			cfg.TempDir = os.TempDir()

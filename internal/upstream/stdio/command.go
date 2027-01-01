@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/byward-dev/byward/internal/fspath"
 )
 
 // SessionDirPlaceholder in an argument or an operator env value is replaced by a temporary
@@ -106,6 +108,17 @@ func newCommand(argv []string, operatorEnv map[string]string, proxyEnv func(stri
 	}
 	c.path, c.pathHidden = p, operatorPath && !isPathName(argv[0])
 	return c, nil
+}
+
+// makeAbsolute makes the path absolute, not cleaned (fspath.Absolute): a cleaned one can name another
+// program than the one configured, which newCommand found and the isolation plan checks (#1315).
+func (c *command) makeAbsolute() error {
+	p, err := fspath.Absolute(c.path)
+	if err != nil {
+		return fmt.Errorf("stdio: command: %w", err)
+	}
+	c.path = p
+	return nil
 }
 
 // childPath is the PATH the upstream process will see; the command is resolved against it, not

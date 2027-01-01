@@ -8,9 +8,32 @@ package secretfile
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/byward-dev/byward/internal/logging"
 )
+
+// KeyFiles are the names of the key files in the key directory dir: every entry but dotfiles and
+// directories (a Kubernetes secret volume holds ..data entries). One that cannot be examined is among
+// them, for the key loaders to refuse; the stdio isolation plan reads the list too.
+func KeyFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if fi, err := os.Stat(filepath.Join(dir, e.Name())); err == nil && fi.IsDir() { // follows symlinks
+			continue
+		}
+		names = append(names, e.Name())
+	}
+	return names, nil
+}
 
 // readOnlyFS is ReadOnlyFS; tests replace it.
 var readOnlyFS = ReadOnlyFS

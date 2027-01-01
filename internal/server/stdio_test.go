@@ -519,13 +519,10 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A host with Landlock, so the default (auto) isolates and off differs from it on every host.
-	real, sessions, extra := hostIsolation, t.TempDir(), t.TempDir()
-	hostIsolation = func() isolationHost {
-		h := real()
+	sessions, extra := t.TempDir(), t.TempDir()
+	editHost(t, func(h *isolationHost) {
 		h.abi, h.filter, h.tempDir = func() (int, error) { return 8, nil }, func() error { return nil }, sessions
-		return h
-	}
-	t.Cleanup(func() { hostIsolation = real })
+	})
 	extraResolved, err := filepath.EvalSymlinks(extra)
 	if err != nil {
 		t.Fatal(err)

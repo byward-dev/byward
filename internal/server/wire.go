@@ -97,6 +97,9 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	for _, w := range ip.startWarningsAt(time.Now()) {
 		w.log(log)
 	}
+	if err := refusedIsolation(cfg); err != nil {
+		return nil, err
+	}
 	st, err := wireStore(ctx, cfg, log, o.Audit)
 	if err != nil {
 		return nil, err

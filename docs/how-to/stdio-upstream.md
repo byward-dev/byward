@@ -330,7 +330,7 @@ the init `--init` adds, which exits with byward, or under systemd with `KillMode
 | `BYWARD_STDIO_ISOLATION` | Landlock available | Landlock unavailable |
 |---|---|---|
 | `auto` (default) | isolates | starts unconfined, with a warning at every start and a `doctor` failure |
-| `on` | isolates; refuses to start when one of byward's own files sits under a path above | refuses to start, naming why |
+| `on` | isolates; refuses to start when byward's keys, store, a secret file or its temporary directory sits under a path above | refuses to start, naming why |
 | `off` | does not isolate; a warning at every start | the same |
 
 **Servers that read files elsewhere.** These read nothing outside the paths above, as uid 65532
@@ -351,7 +351,8 @@ stays the only place that is one process's own.
 upstream or inside one, under `auto` and `on`, such as `/srv/data:rw,/srv/data/models`: a process could replace `/srv/data/models` with
 a symbolic link, and the next process would be allowed whatever it points to. The `:rw` path already
 allows reading everything inside it, so drop the inner entry; to keep the inner directory read-only,
-list it beside the writable one instead, for example `/srv/models,/srv/data:rw`. Each extra path,
+list it beside the writable one instead, for example `/srv/models,/srv/data:rw`. An extra path reached
+through a link inside a `:rw` path is refused too: a process could point the link elsewhere. Each extra path,
 and each directory `auto` adds for the command, is opened without following symbolic links: a
 process start whose path has become a link fails, naming the path. Startup does not compare the
 paths of different upstreams, so don't list one upstream's path, or a directory its command names,
@@ -372,8 +373,8 @@ executable or ends in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc
 directory, which the process inherits (`node server.js`), or the value of a `--flag=value`
 argument, absolute or relative (`--script=/srv/shared/x.js`, `--require=./hook.js`); a command
 given as a relative path (`./server`) is read from the working directory too. A command whose path
-has a `..` after a link is checked both as written and with the `..` removed, and refused if either
-is inside a `:rw` path: write the command's real path instead, as `realpath` prints it. The refusal
+has a `..` after a link is checked and run as the system reads it: the `..` steps up from where the
+link leads. The refusal
 names an argument by its position, the first after the program being argument 1, and the setting that
 gives the command, never by its text, which can be a token. Any other file is data
 and is allowed, such as `--db-path /srv/shared/app.db` for a server that writes its database, and
@@ -396,7 +397,30 @@ cleared (for CIFS, `file_mode=0660,dir_mode=0770`, see mount.cifs(8)) or keep da
 **byward's own files.** byward refuses an extra path, or a command directory, that holds or sits
 inside its keys, store, secret files or temporary directory. The secret files include each static
 client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace exporter's client key
-(`OTEL_EXPORTER_OTLP_CLIENT_KEY`, `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`). Keep those out of `/etc`, `/opt` and
+(`OTEL_EXPORTER_OTLP_CLIENT_KEY`, `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`).
+
+From v0.11, links and second names count too ([upgrading](upgrade.md#v011-stdio-isolation-refuses-more-paths-around-bywards-own-files)):
+
+- A key file or store file that is a symbolic link counts where it leads, and so does any other of
+  these paths. A Kubernetes Secret volume holds its files as links inside the volume, so it counts as
+  the volume.
+- A `:rw` path is also refused when it holds one of those links, a directory that one of these paths
+  steps out of again with `..`, or a file every process may read but
+  none may change: byward's own program, its TLS certificate, an upstream's CA file, and what
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` name, the files a certificate directory links to included. An
+  upstream's client certificate is a secret file, as it holds the private key.
+- Paths are compared by name and by identity on disk. So another spelling of a directory is
+  recognised, and so is a second mount of one of these paths, of one key or store file, or of a
+  directory they are in, when you list that mount or a path inside it.
+- Two layouts with a second mount are **not** recognised
+  ([#1381](https://github.com/byward-dev/byward/issues/1381)), so don't list such a path:
+  - one with byward's own files mounted again somewhere *below* it, such as `/data` with the keys
+    mounted at `/keys` and at `/data/keys`;
+  - a mount of a directory *above* byward's own, which byward sees only through a narrower mount: with
+    the host's `/srv` mounted at `/data` and `/srv/keys` at `/keys`, byward can't tell that `/data`
+    holds the keys.
+
+Keep byward's keys, store, secret files and temporary directory out of `/etc`, `/opt` and
 `/usr` too: a file there is readable by every process. Under `auto` byward then isolates anyway and
 names the file at every start and in `doctor`; under `on` it refuses to start. Mount secrets under a
 path such as `/run/secrets/byward/` ([Deploy](deploy.md)).

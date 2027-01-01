@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183), 2026-12-28 (#1255) and 2026-12-31 (#1323); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183), 2026-12-28 (#1255), 2026-12-31 (#1323) and 2026-12-31 (#1315); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -233,7 +233,7 @@ in the issue's Evidence section.
        exporter that reads it;
      - the temporary directory that holds every `{session_dir}`.
 
-     Public CA certificates are not secret and are not checked. Neither are client certificates
+     The trace exporter's CA certificates are not secret and are not checked. Neither are its client certificates
      (`OTEL_EXPORTER_OTLP_[TRACES_]CLIENT_CERTIFICATE`), which the server they authenticate to is
      sent. 2026-12-05 (#846): the static clients' secret files and the trace exporter's client
      key were added, since no path setting names them. byward's messages name these two by what
@@ -242,6 +242,20 @@ in the issue's Evidence section.
      service file) are not among them: the PostgreSQL store is refused beside a stdio upstream
      ([ADR-0007](0007-state-and-storage.md) §4), so the driver never runs where isolation does. Startup
      still refuses one with any permission for its group or others.
+
+     _Amended 2026-12-31 (#1315):_ each of these paths counts where its symbolic links lead, and so
+     does each key file and store file inside its directory. Paths are compared by name and by
+     identity on disk, going up from each path. That misses byward's own files mounted a second time
+     below an allowed path, and an allowed path that mounts a directory above them which byward sees
+     only through a narrower mount (#1381). A path with a `..` is checked both as the kernel takes it and cleaned, since
+     byward cleans some of its own when it joins a name to them. Two kinds of path a process may
+     read but not change, so only a `:rw` extra path that holds one is refused: each link byward
+     follows to one of its own paths, with each directory such a path steps out of again with `..`,
+     and the files byward trusts (its program, its TLS certificate,
+     an upstream's CA file, and what `SSL_CERT_FILE` and `SSL_CERT_DIR` name, links in that
+     directory included). Startup makes the check before it opens the store, which replaces a
+     counter file that is a link. A command path runs as written, not cleaned, so the checked
+     program is the one that runs.
    - **An extra path that overlaps one of them is refused in every mode**, naming the setting and
      the entry (Q4). The operator chose that path, and dropping it fixes the overlap.
    - **A default path that contains one of them** depends on the mode. Examples: a secret under
