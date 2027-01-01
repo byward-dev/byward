@@ -421,8 +421,8 @@ From v0.11, links and second names count too ([upgrading](upgrade.md#v011-stdio-
   at `/keys/part` and again at `/data`, `/data` is refused. The temporary directory is the exception: what was
   mounted inside it before byward started holds no session directory.
   A `:rw` path is also refused when it shows a directory above byward's own files through another mount, as
-  with a volume at `/app` and at `/data`, and the keys on their own volume at `/app/conf/keys`: a process could
-  replace `/data/conf`, and the keys with it.
+  with a volume at `/data`, its directory `app` also at `/app`, and the store on its own volume at
+  `/app/conf/state`: a process could replace `/data/app/conf`, and the store with it.
   The message names the mount. Two separate directories of one volume, such as two Kubernetes
   `subPath` mounts, are fine. If byward can't read the table, it warns at every start.
 - These second names are **not** recognised, so keep them out of the paths you list:

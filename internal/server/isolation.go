@@ -180,9 +180,6 @@ func withSecondNames(own []ownPath, m isolation.Mounts) []ownPath {
 		if o.what == tempDirWhat { // session directories are made directly in it: a part of it mounted elsewhere holds none
 			out[i].second = slices.DeleteFunc(out[i].second, func(n isolation.SecondName) bool { return n.Part != "" })
 		}
-		if o.within != "" { // its directory's are added
-			continue
-		}
 		for d := filepath.Dir(o.path); d != filepath.Dir(d); d = filepath.Dir(d) {
 			if names := entryNames(m, d); len(names) > 0 {
 				above := passedThrough(o, d)
@@ -208,12 +205,10 @@ func entryNames(m isolation.Mounts, p string) []isolation.SecondName {
 		return nil
 	}
 	var out []isolation.SecondName
-	for _, n := range m.SecondNames(filepath.Dir(p)) {
-		if n.Part == "" {
-			n.Path = filepath.Join(n.Path, filepath.Base(p))
-			if !m.IsMountPoint(n.Path) {
-				out = append(out, n)
-			}
+	for _, n := range m.WholeSecondNames(filepath.Dir(p)) {
+		n.Path = filepath.Join(n.Path, filepath.Base(p))
+		if !m.IsMountPoint(n.Path) {
+			out = append(out, n)
 		}
 	}
 	return out

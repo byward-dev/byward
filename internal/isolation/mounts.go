@@ -112,12 +112,12 @@ func (m Mounts) at(p string) mount {
 // of an overlay's layers, nor a network share mounted twice as two file systems. A hard link is not found
 // either: no table lists it.
 func (m Mounts) SecondNames(p string) []SecondName {
-	out := m.shownAt(p)
+	out := m.shownAt(p, true)
 	for _, c := range m.all {
 		if c.point == p || !fspath.Within(p, c.point) || m.at(c.point).id != c.id {
 			continue
 		}
-		for _, n := range m.shownAt(c.point) {
+		for _, n := range m.shownAt(c.point, true) {
 			if fspath.Within(p, n.Path) {
 				continue
 			}
@@ -130,8 +130,12 @@ func (m Mounts) SecondNames(p string) []SecondName {
 	return out
 }
 
-// shownAt are the other paths at which mounts show p, or a part of it, from the file system p is on.
-func (m Mounts) shownAt(p string) []SecondName {
+// WholeSecondNames are the SecondNames of p that show all of it, without the search for its parts, whose time
+// grows with the square of the number of mounts inside p: all of them for the root.
+func (m Mounts) WholeSecondNames(p string) []SecondName { return m.shownAt(p, false) }
+
+// shownAt are the other paths at which mounts show p, or with parts a part of it, from the file system p is on.
+func (m Mounts) shownAt(p string, parts bool) []SecondName {
 	own := m.at(p)
 	inFS := filepath.Join(own.root, below(own.point, p))
 	var out []SecondName
@@ -143,7 +147,7 @@ func (m Mounts) shownAt(p string) []SecondName {
 		switch {
 		case fspath.Within(c.root, inFS):
 			n.Path = filepath.Join(c.point, below(c.root, inFS))
-		case fspath.Within(inFS, c.root):
+		case parts && fspath.Within(inFS, c.root):
 			n.Part = filepath.Join(p, below(inFS, c.root))
 		default:
 			continue

@@ -96,23 +96,24 @@ func TestASecondMountShowingTheEntryAnOwnPathStepsOutOfIsRefusedForAReadWritePat
 // shows that directory too. The mount point itself can't be.
 func TestASecondMountShowingADirectoryAboveAMountedOwnPathIsRefusedForAReadWritePath(t *testing.T) {
 	for _, c := range []struct {
-		name, keys string
-		write, ok  bool
+		name, mount, keys string
+		write, ok         bool
 	}{
-		{"in an ordinary directory", "app/mid/keys", true, false},
-		{"in an ordinary directory, read-only", "app/mid/keys", false, true},
-		{"directly in the shared directory", "app/keys", true, true},
+		{"in an ordinary directory", "app/mid/keys", "app/mid/keys", true, false},
+		{"in an ordinary directory, read-only", "app/mid/keys", "app/mid/keys", false, true},
+		{"inside a volume in an ordinary directory", "app/mid/vol", "app/mid/vol/keys", true, false},
+		{"directly in the shared directory", "app/keys", "app/keys", true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d, cfg, h := mountedKeys(t, "on")
-			h.mounts = mountTable(rootMount, "2 1 8:2 /vol/work "+inTable(d)+"/app rw - ext4 /dev/sdb1 rw", "3 1 8:2 /vol/work "+inTable(d)+"/data rw - ext4 /dev/sdb1 rw",
-				"4 2 8:3 / "+inTable(d)+"/"+c.keys+" rw - ext4 /dev/sdc1 rw")
+			h.mounts = mountTable(rootMount, "2 1 8:2 /vol/work/app "+inTable(d)+"/app rw - ext4 /dev/sdb1 rw", "3 1 8:2 /vol/work "+inTable(d)+"/data rw - ext4 /dev/sdb1 rw",
+				"4 2 8:3 / "+inTable(d)+"/"+c.mount+" rw - ext4 /dev/sdc1 rw")
 			cfg.KeysDir = filepath.Join(d, c.keys)
 			if err := os.MkdirAll(cfg.KeysDir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			err := planned(cfg, h, filepath.Join(d, "data"), c.write)
-			want := d + "/app/mid (a directory byward passes through to the sealing keys, BYWARD_KEYS_DIR; also at " + d + "/data/mid, through the mount at " + d + "/data), which an upstream process must not change"
+			want := d + "/app/mid (a directory byward passes through to the sealing keys, BYWARD_KEYS_DIR; also at " + d + "/data/app/mid, through the mount at " + d + "/data), which an upstream process must not change"
 			if c.ok && err != nil || !c.ok && (err == nil || !strings.Contains(err.Error(), want)) {
 				t.Errorf("%v, want it planned %v, or a refusal containing %q", err, c.ok, want)
 			}
