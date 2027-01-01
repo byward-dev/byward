@@ -166,12 +166,12 @@ func TestALegacyUpstreamsResultNeverAsksTheClientForInput(t *testing.T) {
 			t.Fatalf("answered %v, want the upstream's result with its other members", out)
 		}
 		for name, v := range res {
-			switch strings.ToLower(name) {
-			case "resulttype":
+			switch {
+			case strings.EqualFold(name, "resultType"):
 				if name != "resultType" || v != resultType {
 					t.Errorf("the result has %s %v, want resultType %v alone", name, v, resultType)
 				}
-			case "inputrequests", "requeststate":
+			case strings.EqualFold(name, "inputRequests"), strings.EqualFold(name, "requestState"):
 				t.Errorf("the client got the upstream's %s: %v", name, v)
 			}
 		}
@@ -183,6 +183,7 @@ func TestALegacyUpstreamsResultNeverAsksTheClientForInput(t *testing.T) {
 		for name, m := range map[string]map[string]any{
 			"as the protocol writes them": members("resultType", "inputRequests", "requestState"),
 			"in another case":             members("resulttype", "InputRequests", "requeststate"),
+			"in a case Unicode folds":     members("re\u017fultType", "inputReque\u017fts", "reque\u017ftState"), // as encoding/json reads them
 		} {
 			t.Run(pk.k.Noun+", "+name, func(t *testing.T) {
 				g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: m})
