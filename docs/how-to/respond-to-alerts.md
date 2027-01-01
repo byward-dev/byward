@@ -29,7 +29,7 @@ AADSTS number, and only Entra sends one:
 | `refresh` | `IdP refresh unavailable` (warn) or `IdP refresh failed` (error), with `idp_error_code`, `trace_id` and `correlation_id` (each when the IdP sent it) | [`token_rejected`](../reference/observability.md#events-and-ocsf-mapping), `reason` `temporarily_unavailable` or `server_error` |
 | `on_behalf_of` | the error line for the refused request or stdio process's ask, with `alert`, and `idp_error_code`, `trace_id` and `correlation_id` (each when the IdP sent it) | [`downstream_token_refused`](../reference/observability.md#events-and-ocsf-mapping) |
 
-An error in the IdP's callback query never counts: a browser can forge it. Its log line and audit event have `unconfirmed`
+An error in the IdP's callback query never counts: a browser can forge it. Its audit event, and its log line if it has one, have `unconfirmed`
 `true` instead. Only the token
 endpoint's answer, or the proxy's own credential, raises these alerts.
 

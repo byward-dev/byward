@@ -645,8 +645,7 @@ func (b *Broker) redirectError(w http.ResponseWriter, r *http.Request, redirect,
 	http.Redirect(w, r, withQuery(redirect, v), http.StatusFound) //nolint:gosec // G710: validated redirect URI
 }
 
-// noteIdPFailure logs and audits a failed IdP sign-in: the operator's fix (idp.Error.Fix: the IdP's
-// hint, else the alert's) and the IdP's error code, trace ID and correlation ID go to the log, never
+// noteIdPFailure logs and audits a failed IdP sign-in: the operator's fix (idp.Error.Fix) and the IdP's error code, trace ID and correlation ID go to the log, never
 // to the user. It returns the user's message.
 func (b *Broker) noteIdPFailure(r *http.Request, clientID string, err error) string {
 	ctx := r.Context()
@@ -669,7 +668,7 @@ func (b *Broker) noteIdPFailure(r *http.Request, clientID string, err error) str
 }
 
 // idpAttrs are the log attributes of an IdP error err for the operator (ADR-0021 §7): its fix as
-// reason (idp.Error.Fix: the IdP's hint, else the alert's), and the IdP's error code, trace ID and
+// reason (idp.Error.Fix), and the IdP's error code, trace ID and
 // correlation ID (idp.Error.LogAttrs), each only when present: a log line never has an empty
 // reason (#315). None for an error that is not an *idp.Error.
 func idpAttrs(err error) []any {

@@ -306,7 +306,7 @@ server that sent something on an idle connection. It is cut at the first text it
 IdP sign-in and refresh failures (the `the IdP ended the session; grant revoked` line among them) and refused On-Behalf-Of and token exchanges log the IdP's error code (`idp_error_code`, the
 AADSTS number for Entra), `trace_id` and `correlation_id`, each only when the IdP sent it, the IDs only as GUIDs. The IdP's `error` value is in the `error` field, or `(not shown: no OAuth error code)` when it has another form;
 with Entra, `correlation_id` equals our `request_id`, so a user's reference finds both logs.
-An error in the IdP's callback came through the browser, which can forge it. Its line, `IdP sign-in failed`, has `unconfirmed`
+An error in the IdP's callback came through the browser, which can forge it. When it is logged, its line, `IdP sign-in failed`, has `unconfirmed`
 `true`, and its `reason` begins with what to do first: find the sign-in in the IdP's own log and check that it failed with this error.
 byward's fix follows for an Entra code it knows. An error from the IdP's token endpoint has no such mark.
 

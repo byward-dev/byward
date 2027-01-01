@@ -96,7 +96,8 @@ func (e *Error) Unwrap() error { return e.Err }
 
 // IsOAuthCode reports whether s has the form of every registered OAuth error code: lower-case letters
 // and _, 1 to 64 of them. It is narrower than RFC 6749 §4.1.2.1, which allows most printable ASCII and any
-// length, so that no text of a sender's own reaches a log or a page.
+// length, so that no free text of a sender's (spaces, digits, capitals, punctuation) reaches a log
+// or a page.
 func IsOAuthCode(s string) bool {
 	return s != "" && len(s) <= 64 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz_") == ""
 }
