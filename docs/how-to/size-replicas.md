@@ -121,9 +121,12 @@ refuses to start with a stdio upstream and PostgreSQL ([deploy](deploy.md#1-choo
 ## The OAuth endpoints
 
 - **A refresh** at `/token` cost 1.3 ms of CPU and took 9.0 ms at the median (p99 18 ms), 2,000
-  in a row, on the SQLite store, with an IdP adapter that answers at once. A real refresh also waits for the IdP's token endpoint. Each
-  active client refreshes about once per access-token lifetime (`BYWARD_ACCESS_TOKEN_LIFETIME`,
-  default 1 hour): 10,000 active users make about 3 refreshes a second, a few thousandths of a core.
+  in a row, on the SQLite store, with an IdP adapter that answers at once. A real refresh also waits for the IdP's token endpoint. A
+  client that refreshes only when its token runs out does so about once per access-token lifetime
+  (`BYWARD_ACCESS_TOKEN_LIFETIME`, default 1 hour): 10,000 such active users make about 3 refreshes a second, a few thousandths of a core.
+  Some clients refresh far more often. ChatGPT refreshed 8 times in under 4 minutes (v0.9.0-rc.1). At a lifetime of 5 minutes, Claude Code 2.1.311 refreshed
+  before nearly every request (30 refreshes for about 35 requests, on v0.10.0-rc.2). The cause is not
+  verified, and it was not measured at 1 hour.
 - **A sign-in** (`/authorize`, the IdP's callback, the consent page and the code's redemption) was
   not measured. A user who stays active signs in about once per refresh-token lifetime (default 30
   days), far less often than they refresh.

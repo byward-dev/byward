@@ -256,8 +256,8 @@ claude mcp add --transport http my-mcp https://mcp.example.com/mcp
 Then sign in: run `/mcp` inside Claude Code, or `claude mcp login my-mcp` from a shell. The browser
 shows the proxy's consent page, then Entra's sign-in. With the reference server behind the proxy,
 ask Claude Code to call its `echo` tool to see a request go all the way through. Claude Code
-signing in through byward against Entra was last verified on 2026-11-28 (Claude Code 2.1.311,
-`main` at 394659d). Entra itself (two tenant users, refresh, revoke, the On-Behalf-Of Graph token and an
+signing in through byward against Entra was last verified on 2027-01-01 (Claude Code 2.1.311,
+v0.10.0-rc.2). Entra itself (two tenant users, refresh, revoke, the On-Behalf-Of Graph token and an
 app-only caller) was last verified on 2026-12-02 with v0.5.0-rc.1. This guide's own steps were last run
 end to end on 2026-11-06.
 

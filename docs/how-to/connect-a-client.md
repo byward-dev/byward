@@ -6,18 +6,20 @@ identity provider (IdP). Enter the URL exactly as you got it, path included.
 
 ## Which clients were run
 
-Each client below signed in through byward v0.9.0-rc.1 with Microsoft Entra ID on 2026-12-24.
+Each client below signed in through byward v0.9.0-rc.1 with Microsoft Entra ID on 2026-12-24. Claude Code
+was run again on v0.10.0-rc.2 on 2027-01-01, and is the only one run with [gateway mode](gateway.md),
+with several servers from one byward, and with a revoked access.
 
 | Client | Version | Registers with | Called a tool | Renewed its access without a new sign-in |
 |---|---|---|---|---|
-| [Claude Code](#claude-code) | 2.1.311 | CIMD | yes | not observed in this run; seen on 2026-11-06 |
+| [Claude Code](#claude-code) | 2.1.311 | CIMD | yes | yes, on 2027-01-01 |
 | [Claude.ai](#claudeai) | web | CIMD | yes | not observed |
 | [ChatGPT](#chatgpt) | web | CIMD | yes | yes |
 | [VS Code](#vs-code) | 1.151.1 | CIMD | not seen; it signed in and listed the tools | yes |
 | [Copilot CLI](#copilot-cli) | 1.0.129 | CIMD | yes | yes |
 | [Cursor](#cursor) | 3.32.10 | DCR | yes | yes |
 
-The run recorded results, not every click. Steps taken from a client's own documentation or help say
+The runs recorded results, not every click. Steps taken from a client's own documentation or help say
 so, with the date they were read; menu names may have changed since.
 
 ## What you see when you sign in
@@ -54,7 +56,17 @@ after that, or sooner if you don't use it for a long time or your access is revo
 - **To sign out:** `claude mcp logout my-mcp`. **To remove the server:** log out first, then
   `claude mcp remove my-mcp`, which deletes the stored tokens but doesn't revoke them
   ([Claude Code docs](https://code.claude.com/docs/en/mcp), read 2026-12-28).
+- **Clear authentication,** in `/mcp`, signs you out too: it revoked the access at byward.
 - **Questions from the server:** it showed a form and a link to open, and both answers reached the server.
+  Through a gateway resource it showed a form from each upstream; a link was not tried there.
+- **Several servers, or the same one added twice:** each entry had its own consent page and its own
+  sign-in at byward. The second entry for the same server didn't use the first one's.
+- **Several servers behind one URL:** the tools had their server's prefix, such as `a_whoami`. A tool that a
+  server added showed up by itself. While one server was down, a call to its tool got "The upstream b is temporarily
+  unavailable; try again later.", and the other server's tools worked.
+- **After your access is revoked,** a call fails with `MCP server "my-mcp" needs you to sign in again (run /mcp
+  to re-authenticate)`. The tool list may still show, from Claude Code's own copy. Authenticate again
+  in `/mcp`: the consent page comes back, and the tools work again.
 - **For the operator:** CIMD, host `claude.ai`. A fixed client ID also works
   ([static client](quickstart-entra.md#optional-claude-code-as-a-static-client)).
 
@@ -150,7 +162,8 @@ The run confirmed the sign-in, but the menu path to those settings was not recor
 ## Several servers from one byward
 
 Add each server's URL as its own entry. byward asks for consent for each one
-([what users see](several-resources.md#4-what-users-see)). This was not part of the client run.
+([what users see](several-resources.md#4-what-users-see)). Of the clients here, only
+[Claude Code](#claude-code) was run this way.
 
 ## When it doesn't work
 
@@ -180,9 +193,14 @@ that [`BYWARD_CLIENT_DENYLIST`](dcr.md#settings) names is always refused.
 
 ## Not yet verified
 
-These were not run with the clients above:
+With every client above, Claude Code included:
 
-- what each client shows after a refused sign-in, AADSTS50105 included, or after `byward revoke-user`;
+- what it shows after a refused sign-in, AADSTS50105 included;
+- a link to open, asked by a server in [gateway mode](gateway.md).
+
+With every client but Claude Code:
+
+- what it shows after `byward revoke-user`;
 - the same server added twice in one client;
 - several servers from one byward, each added as its own entry;
-- several servers behind one URL ([gateway mode](gateway.md)).
+- several servers behind one URL (gateway mode).
