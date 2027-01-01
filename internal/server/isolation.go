@@ -176,9 +176,10 @@ func withSecondNames(own []ownPath, m isolation.Mounts) []ownPath {
 			out[i].second = entryNames(m, o.path)
 			continue
 		}
-		out[i].second = m.SecondNames(o.path)
 		if o.what == tempDirWhat { // session directories are made directly in it: a part of it mounted elsewhere holds none
-			out[i].second = slices.DeleteFunc(out[i].second, func(n isolation.SecondName) bool { return n.Part != "" })
+			out[i].second = m.WholeSecondNames(o.path)
+		} else {
+			out[i].second = m.SecondNames(o.path)
 		}
 		for d := filepath.Dir(o.path); d != filepath.Dir(d); d = filepath.Dir(d) {
 			if names := entryNames(m, d); len(names) > 0 {
@@ -197,9 +198,10 @@ func passedThrough(o ownPath, dir string) ownPath {
 }
 
 // entryNames are the second names of p as an entry, which a process could replace: those of the
-// directory it is in, with its name. A mount point is left out, whichever of its names has the mount: the
+// directory it is in, with its name. None if p is a mount point, and not those that are one themselves: the
 // kernel lets a process rename one only from a mount namespace without that mount. An isolated process
-// shares byward's, and Landlock refuses it every mount and unmount, in a namespace of its own too.
+// shares byward's, and Landlock refuses it every mount and unmount, in a namespace of its own too. A mount at
+// one second name keeps the others in place too, but those are still returned, which refuses more than needed.
 func entryNames(m isolation.Mounts, p string) []isolation.SecondName {
 	if m.IsMountPoint(p) {
 		return nil

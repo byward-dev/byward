@@ -97,8 +97,9 @@ whose files are links inside the volume, need no change. The rules are in the
 This applies with a stdio upstream on a Linux host with Landlock, and `BYWARD_STDIO_ISOLATION` `auto` or `on`.
 byward now reads its mount table at startup, and applies the isolation rules to every place its keys,
 store, secret files and temporary directory are mounted. A `:rw` path is also checked against the other mounts of the
-files byward trusts. Run v0.11's `check --offline` in the container, with its volumes: it names the path and, where
-the last column needs it, the mount.
+files byward trusts. Run v0.11's `check --offline` in the container, with its volumes: it names the path you
+listed and byward's own, and usually the mount. If the two paths look unrelated and no mount is named, one of your
+mounts shows the same directory under both.
 
 | Startup refuses | Do this |
 |---|---|

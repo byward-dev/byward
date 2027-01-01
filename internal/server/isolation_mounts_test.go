@@ -173,6 +173,21 @@ func TestASecondMountUnderADefaultPathIsReportedOnceWithTheMountToRemove(t *test
 	}
 }
 
+// Two names of one file stand for two mounts of one directory: the second name to report is the one in the
+// directory asked about, not an earlier one that is the same on disk.
+func TestTheSecondNameInTheDirectoryItselfIsReportedBeforeOneThatIsTheSameOnDisk(t *testing.T) {
+	d := t.TempDir()
+	first := fileIn(t, d, "first")
+	at := filepath.Join(d, "at")
+	if err := os.Link(first, at); err != nil {
+		t.Fatal(err)
+	}
+	o, held := ownPath{path: filepath.Join(d, "own"), second: []isolation.SecondName{{Path: first, Mount: first}, {Path: at, Mount: at}}}.heldBy(at)
+	if !held || o.by == nil || o.by.Path != at {
+		t.Errorf("held %v, by %+v, want it held by its second name %s", held, o.by, at)
+	}
+}
+
 // The mount that shows an own path under a default path may be one above the default path, which is not to go.
 func TestAnOwnPathThatTheRootMountShowsUnderADefaultPathIsToBeMoved(t *testing.T) {
 	d, cfg, h := mountedKeys(t, "on")
