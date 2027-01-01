@@ -414,7 +414,7 @@ From v0.11, links and second names count too ([upgrading](upgrade.md#v011-stdio-
   upstream's client certificate is a secret file, as it holds the private key.
 - Paths are compared by name and by identity on disk, so another spelling of a directory is
   recognised.
-- A second mount of byward's own files counts too. byward reads the mount table
+- A second mount of byward's own files counts too ([upgrading](upgrade.md#v011-a-second-mount-of-bywards-own-files-stops-startup)). byward reads the mount table
   (`/proc/self/mountinfo`) at startup, and refuses `/data` when the keys are mounted at `/keys` and
   again at `/data/keys`, or when the host's `/srv` is mounted at `/data` and `/srv/keys` at `/keys`.
   A part of byward's own directories counts as well, and so does a volume mounted inside one of them: with one

@@ -92,6 +92,27 @@ With `auto`, the last one is a warning at every start and a `doctor` failure. Ku
 whose files are links inside the volume, need no change. The rules are in the
 [stdio how-to](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward).
 
+## v0.11: a second mount of byward's own files stops startup
+
+This applies with a stdio upstream on a Linux host with Landlock, and `BYWARD_STDIO_ISOLATION` `auto` or `on`.
+byward now reads its mount table at startup, and applies the isolation rules to every place its keys,
+store, secret files and temporary directory are mounted. Run v0.11's `check --offline` in the container, with its
+volumes: it names the path and the mount.
+
+| Startup refuses | Do this |
+|---|---|
+| an extra path, or the command's directory, that overlaps a second mount of byward's own files or of a part of them, such as `/data` with the keys at `/keys` and at `/data/keys`. A volume mounted inside one of byward's directories, such as at `/keys/part`, is a part of it | remove the second mount, or the extra path |
+| an extra path that mounts a directory above byward's own, such as the host's `/srv` at `/data` with `/srv/keys` at `/keys` | mount and list only the directory the upstream needs |
+| with `on`: a second mount at or under `/etc`, `/opt` or `/usr` | remove it |
+| a command, a script argument or an extra path that a `:rw` path holds through another mount, such as `/app/server.js` with its volume also listed `:rw` | put code on a volume, or a part of one, that no `:rw` path shows |
+
+With `auto`, the third one is a warning at every start and a `doctor` failure. Two separate directories of one
+volume, such as two Kubernetes `subPath` mounts, need no change.
+
+A new warning, `byward cannot tell whether its own files are mounted a second time`, means that byward could not use
+`/proc/self/mountinfo`, as in a chroot. It starts all the same. The rules are in the
+[stdio how-to](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward).
+
 ## v0.11: sign-in errors that only the browser reports
 
 An error in the IdP's sign-in callback comes through the browser, which can forge it. byward now marks it as
