@@ -59,6 +59,9 @@
 // second, it reads the rest of stdin to its end and writes "rest COUNT LAST" to stderr, the count
 // of bytes and the last one quoted, so the test can see what was written after the N.
 //
+// Flag -actearly has serveMCP act on a message before its newline: with more than 4 KiB of one read, and
+// no newline yet, it writes "acted" to stderr and exits with status 3.
+//
 // Flag -stubborn keeps running after stdin closes and after SIGTERM, printing "stdin closed" and
 // "got SIGTERM" to stdout when they happen. Mode "sleep" (first
 // argument) blocks forever, ignoring SIGTERM; it is the grandchild.
@@ -66,6 +69,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -151,6 +155,8 @@ func main() {
 			signal.Notify(holdDiscover, syscall.SIGUSR1)
 		case "-invaliddiscover":
 			invalidDiscover = true
+		case "-actearly":
+			actEarly = true
 		case "-tools":
 			probeTools = true
 		}
@@ -478,6 +484,9 @@ var discoverResult = map[string]any{"resultType": "complete", "supportedVersions
 // -invaliddiscover, serveMCP holds its -32602 the same way.
 var holdDiscover chan os.Signal
 
+// actEarly (flag -actearly) makes serveMCP act on the first part of a long message and exit.
+var actEarly bool
+
 // exitOnDiscover (flag -exitondiscover, given before -modern) makes serveModern exit with status 3
 // when it reads server/discover, without answering it.
 var exitOnDiscover bool
@@ -552,6 +561,15 @@ func serveMCP() {
 	initialized := false
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 1<<20), 8<<20)
+	if actEarly {
+		sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+			if len(data) > 4<<10 && bytes.IndexByte(data, '\n') < 0 {
+				fmt.Fprintln(os.Stderr, "acted")
+				os.Exit(3)
+			}
+			return bufio.ScanLines(data, atEOF)
+		})
+	}
 	for sc.Scan() {
 		var m message
 		if json.Unmarshal(sc.Bytes(), &m) != nil {

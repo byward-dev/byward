@@ -317,6 +317,36 @@ func TestTwoCallsOnOneStdioProcessEachGetTheirOwnQuestionAndAnswer(t *testing.T)
 	}
 }
 
+// #1403: a call whose 2025-11-25 process acts on it and exits before the call is written whole fails, and is
+// not sent again: the process may have run it, as this one did. The call is larger than a pipe, so it is never
+// written whole.
+func TestACallAStdioProcessHadAPartOfWhenItExitedIsNotSentAgain(t *testing.T) {
+	bin, err := fakeStdio()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := severalServerWith(t, severalOptions{stdio: true, gateway: true, keys: map[string]map[string]any{"a": {"upstream-command": []string{bin, "-tools", "-actearly", "-mcp"}}}})
+	access, _ := e.tokenFor(gatewayResource)
+	e.gatewayProbe(access, "a", "env", "") // opens the session the call goes to
+	before := e.processesStarted("a")
+	a := readAnswer(t, e.modern(access, "tools/call", "a_env", func(p map[string]any) { p["arguments"] = map[string]any{"pad": strings.Repeat("a", 256<<10)} }))
+	if a.Error == nil && !a.Result.IsError {
+		t.Errorf("the call got %+v, want an error", a)
+	}
+	acted := func() (n int) {
+		for _, rec := range logsink.Records[struct{ Msg, Upstream, Line string }](t, e.logs.String()) {
+			if rec.Msg == "upstream stderr" && rec.Upstream == "a" && rec.Line == "acted" {
+				n++
+			}
+		}
+		return n
+	}
+	eventually(t, "the process to have acted on the call", func() bool { return acted() > 0 })
+	if n := e.processesStarted("a") - before; n != 0 || acted() != 1 {
+		t.Errorf("acted on %d times, with %d more processes started, want once and none", acted(), n)
+	}
+}
+
 // #1325: a stdio upstream whose process does not read its stdin is left out of a gateway's list when the
 // list's own time is up, and not when the request timeout is, which is far longer; the others are listed.
 // Another client's call, left half written, holds up every message to the process.
