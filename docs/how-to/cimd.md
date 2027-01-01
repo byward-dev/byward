@@ -85,6 +85,62 @@ A temporary failure is logged as "client metadata unavailable" and answered with
 keys, a 403 for the document, or a fetch the proxy held back for its own limits. `byward_cimd_fetches_total` counts fetches by outcome
 ([observability](../reference/observability.md)).
 
+## Rotating a client's key
+
+This is for a client that signs in with `private_key_jwt`, whether it has a metadata document, registered itself
+([DCR](dcr.md)) or is a [static client](../reference/static-clients.md).
+
+**While a client's key set holds more than one signing key, its assertions must name theirs in the `kid` header.**
+Without a `kid`, byward accepts an assertion only when the set holds exactly one signing key: a valid public key whose
+`use` is `sig` or left out. OpenID Connect Core 1.0
+[§10.1](https://openid.net/specs/openid-connect-core-1_0.html#Signing) asks for a `kid` too when a set holds several keys.
+
+**With a `kid`,** a client changes its key without an outage. If its assertions have none yet, first give the
+current key a `kid` in the key set, wait until byward sees it (step 2), and send it.
+
+1. Add the new key to the key set, with a `kid` of its own. Leave the old key in.
+2. Wait until byward can see it:
+
+   | Where the keys are | When byward accepts a new `kid` |
+   |---|---|
+   | At a `jwks_uri` | A minute after you publish it. byward requests the set again for a `kid` it doesn't know, at most once a minute, so an assertion sent sooner can be refused |
+   | `jwks` in a metadata document | Once the document's cache time has passed (1 minute to 24 hours, as above) |
+   | `jwks` or `jwks_file` of a static client | After a restart |
+   | `jwks` in a dynamic registration | Never: a registration can't be changed. The client registers again, and its users sign in again |
+
+   It takes longer while byward can't load the set, or while a cache in front of it serves the old one.
+3. Sign with the new key and its `kid`. If byward refuses an assertion for its key, it revokes nothing and the
+   refresh token stays valid, so the client can try again. An authorization code expires after a minute, though, and the
+   TypeScript SDK may drop its tokens after such a refusal: the user then signs in again.
+4. Wait 6 minutes, until the last assertion signed with the old key has expired, and remove the old key.
+
+**A removed key still works for a while,** which matters when it has leaked:
+
+| Where the keys are | How long byward may still accept a removed key |
+|---|---|
+| At a `jwks_uri`, registered client | A minute, or an hour while byward's own [limits](../reference/outbound-connections.md#what-counts-as-a-site) hold its request back |
+| At a `jwks_uri`, client with a metadata document | As long as the document may be cached, an hour at most; up to a day while the set can't be loaded |
+| `jwks` in a metadata document | The document's cache time; up to a day while the document can't be loaded |
+| `jwks` or `jwks_file` of a static client | Until a restart |
+| `jwks` in a dynamic registration | Until the registration expires, 90 days after its last use |
+
+A cache in front of the set or the document adds its own time.
+
+**Without a `kid`,** a client can't avoid a gap. The set may hold only one key, so the new key has to replace the old
+one. byward refuses the new key until it has loaded the changed set, normally within the times in the table above. With
+`jwks` in a dynamic registration, the client registers again instead.
+
+**The TypeScript and Python MCP SDKs' own helpers send no `kid`,** and have no option for one, in the versions that were
+the latest on 2027-01-02. The client can sign its own assertion instead:
+
+| SDK | The helper | Where to plug in your own |
+|---|---|---|
+| TypeScript, `@modelcontextprotocol/sdk` 1.32.3 and `@modelcontextprotocol/client` 2.6.0 | `createPrivateKeyJwtAuth`, also when its key is a JWK with a `kid` | the provider's `addClientAuthentication` |
+| Python, `mcp` 2.4.1 | `SignedJWTParameters.create_assertion_provider()` | `assertion_provider`, for example of `OAuthApp` |
+
+Only `@modelcontextprotocol/sdk` 1.32.3 was run against byward: refused with two keys in the set, accepted with one.
+The others were read, not run.
+
 ## App notes
 
 **VS Code** may ask you to sign in twice when you add the server. If the server stays at

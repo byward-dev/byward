@@ -30,6 +30,7 @@ access token keeps working until it expires, at most an hour ([one app](revoke-a
 - **Authentication:** `none` (the default) or `private_key_jwt` with `jwks` or `jwks_uri`, which
   is fetched through the SSRF guard. A client secret is never issued, and a registration asking for
   one is refused.
+  To change the key, see [rotating a client's key](cimd.md#rotating-a-clients-key).
 - **Sizes:** a name of at most 100 bytes, at most 10 redirect URIs of 512 characters, a `jwks_uri` of
   at most 512 characters, and a `jwks` of at most 16 KiB and 10 keys. The stored registration is at
   most 28 KiB. A longer redirect URI is dropped, as any that fails the policy; anything else larger is
