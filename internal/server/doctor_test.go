@@ -401,6 +401,58 @@ func TestCheckOfflineAndDoctorCheckAStdioUpstreamWithoutStartingIt(t *testing.T)
 	}
 }
 
+// doctor fails, naming the directory and TMPDIR, when byward cannot make a stdio process's session
+// directory, so that every request to the upstream would fail (#1292): a read-only or a missing temporary
+// directory. It leaves nothing behind in a writable one, and a command that uses no session directory,
+// without isolation, needs none. check --offline writes nothing, so it passes each.
+func TestDoctorFailsWhenAStdioUpstreamsSessionDirectoryCannotBeMade(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a read-only directory")
+	}
+	const sessionArg = `"{session_dir}"`
+	for name, tc := range map[string]struct {
+		mode os.FileMode // of the temporary directory; 0 for none
+		arg  string
+		want doctor.Status
+	}{
+		"writable":                             {0o700, sessionArg, doctor.Pass},
+		"read-only":                            {0o500, sessionArg, doctor.Fail},
+		"missing":                              {0, sessionArg, doctor.Fail},
+		"read-only, with no session directory": {0o500, `"--flag"`, doctor.Pass},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, _ := stdioEnv(t, stdioAuthEnv(t))
+			env = append(env, `BYWARD_UPSTREAM_COMMAND=["/bin/sh",`+tc.arg+`]`, "BYWARD_STDIO_ISOLATION=off")
+			tmp := filepath.Join(t.TempDir(), "tmp")
+			if tc.mode != 0 {
+				if err := os.Mkdir(tmp, tc.mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("TMPDIR", tmp)
+			cfg, _, err := config.Load(nil, env, os.ReadFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := checkOffline(cfg); err != nil {
+				t.Errorf("check --offline: %v, want it to leave the temporary directory to doctor", err)
+			}
+			c := checkNamed(t, doctorReport(t, cfg), doctor.CheckUpstream.Name())
+			if c.Status != tc.want {
+				t.Fatalf("upstream: %+v, want %v", c, tc.want)
+			}
+			cause := map[os.FileMode]string{0o500: "permission denied", 0: "no such file or directory"}[tc.mode]
+			if tc.want == doctor.Fail && (!strings.Contains(c.Message, "the command was found") || !strings.Contains(c.Message, "session directory in its temporary directory "+tmp) ||
+				!strings.HasSuffix(c.Message, "fails: "+cause) || !strings.Contains(c.Fix, tmp) || !strings.Contains(c.Fix, "TMPDIR")) {
+				t.Errorf("upstream: %+v, want the command found, and the directory, its cause %q and TMPDIR named", c, cause)
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Errorf("doctor left %v in the temporary directory", left)
+			}
+		})
+	}
+}
+
 func TestCheckOfflineFindsStdioUpstreamMistakes(t *testing.T) {
 	cases := []struct {
 		name  string

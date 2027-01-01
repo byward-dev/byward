@@ -359,6 +359,20 @@ func TestCommandIsResolvedAgainstTheUpstreamPATH(t *testing.T) {
 	}
 }
 
+// Without its session directory no process starts, which is what doctor says of a temporary directory
+// byward cannot write (#1292).
+func TestNoProcessStartsWithoutItsSessionDirectory(t *testing.T) {
+	h := newHarness(t, func(c *Config) {
+		c.Command, c.TempDir = append(c.Command, "{session_dir}"), filepath.Join(t.TempDir(), "missing")
+	})
+	if _, _, err := h.m.Get(t.Context(), "a1", alice); err == nil || !strings.Contains(err.Error(), "session directory") {
+		t.Fatalf("Get: %v, want a start error naming the session directory", err)
+	}
+	if n := h.m.Len(); n != 0 {
+		t.Fatalf("%d processes left after a refused start", n)
+	}
+}
+
 func TestEachProcessGetsItsOwnSessionDirRemovedOnExit(t *testing.T) {
 	h := newHarness(t, func(c *Config) {
 		c.Command = []string{fakeBin, "--data={session_dir}/db"}

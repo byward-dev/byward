@@ -36,6 +36,8 @@ How much CPU and memory a replica needs is in [size a replica](size-replicas.md)
    mount, set `BYWARD_STORE_COUNTER_FILE` to a writable path outside `state/`: its default sits next
    to the keys directory ([layouts](state.md#layouts)).
 4. Back up the keys, the static clients file and your settings separately and securely.
+5. For a stdio upstream, give byward a writable temporary directory too, also with a read-only root
+   filesystem: mount a volume at `/tmp`, or set `TMPDIR` ([limits](stdio-upstream.md#4-limits)).
 
 ## 3. Several replicas on PostgreSQL
 

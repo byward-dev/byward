@@ -777,6 +777,26 @@ func checkTempDirFitsTokenSocket(tempDir string) error {
 	return nil
 }
 
+// makeSessionDir makes a process's session directory, or returns "" when nothing uses one: not the
+// command or its environment, no token socket, and no isolation, under which it is the only writable
+// place.
+func (m *Manager) makeSessionDir() (string, error) {
+	if !m.cmd.usesSessionDir() && m.cfg.DownstreamToken == nil && m.cfg.Isolation == nil {
+		return "", nil
+	}
+	return os.MkdirTemp(m.cfg.TempDir, sessionDirPattern)
+}
+
+// CheckSessionDir makes a session directory as each process start does, and removes it: an error
+// means that no process can start, or that its directory would stay behind. It starts none.
+func (m *Manager) CheckSessionDir() error {
+	dir, err := m.makeSessionDir()
+	if err != nil || dir == "" {
+		return err
+	}
+	return os.Remove(dir)
+}
+
 // spawn starts one upstream process. The session directory, if the command or the token socket
 // uses one, is created first and removed on every failure path; latest is the identity the token
 // socket answers for.
@@ -784,12 +804,10 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 	ctx, cancel := context.WithTimeout(ctx, m.cfg.SpawnTimeout)
 	defer cancel()
 
-	var dir string
 	iso := m.cfg.Isolation
-	if m.cmd.usesSessionDir() || m.cfg.DownstreamToken != nil || iso != nil { // with isolation, the only writable place
-		if dir, err = os.MkdirTemp(m.cfg.TempDir, sessionDirPattern); err != nil {
-			return nil, fmt.Errorf("stdio: session directory: %w", err)
-		}
+	dir, err := m.makeSessionDir()
+	if err != nil {
+		return nil, fmt.Errorf("stdio: session directory: %w", err)
 	}
 	var sock *tokensocket.Socket
 	var files []*os.File // every pipe end, closed on failure
