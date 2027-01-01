@@ -8,7 +8,8 @@ sign-in as an HTTP upstream. An upstream process only ever acts for one signed-i
   each MCP session gets its own upstream process.
 - **MCP 2026-07-28**, if your server speaks it: all of a user's requests, from all their MCP
   clients, share one upstream process for that user. byward asks each user's process
-  `server/discover` on that user's first 2026-07-28 request. A server that does not answer it as a
+  `server/discover` on that user's first 2026-07-28 request (from v0.11; before, one user's
+  process answered for every user). A server that does not answer it as a
   2026-07-28 server is treated as 2025-11-25 only, and clients fall back to that. Prefer a server that
   answers a request it doesn't know with an error, as the official SDKs do: one that stays silent makes
   each user wait 10 seconds, and leaves its tools out of a gateway's list that time. byward asks again after 10
