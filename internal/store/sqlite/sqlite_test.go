@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/storetest"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 var (
@@ -625,55 +627,323 @@ func TestRestoredDatabaseStartsANewEpochOnce(t *testing.T) {
 	}
 }
 
-// The counter mirror against the database's own counter: only a mirror ahead of the database is a
-// restore. One ahead is the crash window of a failed commit, which is treated as a restore on
-// purpose (fail safe).
-func TestOnlyACounterMirrorAheadOfTheDatabaseIsARestore(t *testing.T) {
-	cases := []struct {
-		name           string
-		mirror         func(writes int64) string // "" removes the file
-		restored, gone bool
+// The two counter files against the database's own counter: a file ahead of it is a restore, except the
+// next-counter file alone and by one, which is a write cut off before its commit. Whatever Open
+// found, it brings both files up to date, so the next start is normal. A store written by v0.10 has
+// no next-counter file, and v0.10, started again on a newer one's store, leaves that file behind.
+func TestOnlyACounterFileAheadOfTheDatabaseIsARestore(t *testing.T) {
+	const missing = -1 // the file is removed; else it holds the database's counter plus the number
+	for name, tc := range map[string]struct {
+		counter, next int64
+		want          Startup
 	}{
-		{"missing", func(int64) string { return "" }, false, true},
-		{"behind", func(int64) string { return "0\n" }, false, false},
-		{"equal", func(w int64) string { return strconv.FormatInt(w, 10) }, false, false},
-		{"one ahead", func(w int64) string { return strconv.FormatInt(w+1, 10) }, true, false},
-		{"far ahead", func(w int64) string { return strconv.FormatInt(w+1000, 10) }, true, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		"both as the last write left them":                  {0, 0, Startup{Epoch: 1}},
+		"stopped after the commit, before the counter file": {-2, 0, Startup{Epoch: 1}},
+		"stopped before the commit":                         {0, 1, Startup{Interrupted: true, Epoch: 1}},
+		"stopped before the commit, twice":                  {-2, 1, Startup{Interrupted: true, Epoch: 1}},
+		"a copy one write old":                              {1, 1, Startup{Restored: true, Epoch: 2}},
+		"a copy two writes old, stopped before the counter": {1, 2, Startup{Restored: true, Epoch: 2}},
+		"a copy two writes old, the counter file behind":    {0, 2, Startup{Restored: true, Epoch: 2}},
+		"a copy far older":                                  {1000, 1000, Startup{Restored: true, Epoch: 2}},
+		"both files missing":                                {missing, missing, Startup{CounterMissing: true, Epoch: 1}},
+		"the counter file missing":                          {missing, 0, Startup{Epoch: 1}},
+		"the counter file missing, a write cut off":         {missing, 1, Startup{Interrupted: true, Epoch: 1}},
+		"the counter file missing, an older copy":           {missing, 2, Startup{Restored: true, Epoch: 2}},
+		"the counter file missing, a stale next one":        {missing, -2, Startup{CounterMissing: true, Epoch: 1}},
+		"the counter file behind, no next one":              {-2, missing, Startup{CounterMissing: true, Epoch: 1}},
+		"both files behind":                                 {-2, -2, Startup{CounterMissing: true, Epoch: 1}},
+		"v0.10's store":                                     {0, missing, Startup{Epoch: 1}},
+		"v0.10's store, an older copy":                      {1, missing, Startup{Restored: true, Epoch: 2}},
+		"v0.10 wrote after a newer byward":                  {0, -2, Startup{Epoch: 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
 			dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
 			s := open(t, dir, counter)
 			if _, _, err := s.CreateGrant(ctx, grant("g1", "tid:a"), 0); err != nil {
 				t.Fatal(err)
 			}
-			writes, _, err := readCounter(counter)
-			if err != nil {
-				t.Fatal(err)
-			}
+			must(t, s.RememberConsent(ctx, consentOf("tid:a")))
+			writes := writesIn(t, s)
 			must(t, s.Close())
-			if m := tc.mirror(writes); m == "" {
-				must(t, os.Remove(counter))
-			} else {
-				must(t, os.WriteFile(counter, []byte(m), 0o600))
+			for file, ahead := range map[string]int64{counter: tc.counter, NextCounterFile(counter): tc.next} {
+				if ahead == missing {
+					must(t, os.Remove(file))
+				} else {
+					must(t, os.WriteFile(file, []byte(strconv.FormatInt(writes+ahead, 10)+"\n"), 0o600))
+				}
 			}
 			again := open(t, dir, counter)
-			if again.Startup().Restored != tc.restored || again.Startup().CounterMissing != tc.gone {
-				t.Fatalf("restored=%v counterMissing=%v, want %v %v", again.Startup().Restored, again.Startup().CounterMissing, tc.restored, tc.gone)
+			if got := again.Startup(); got != tc.want {
+				t.Fatalf("start: %+v, want %+v", got, tc.want)
 			}
-			wantEpoch := int64(1)
-			if tc.restored {
-				wantEpoch = 2
+			if kept := stored(t, again, consentOf("tid:a")); kept == tc.want.Restored {
+				t.Errorf("the remembered consent is kept: %v, want it forgotten after a restore only", kept)
 			}
-			if again.Startup().Epoch != wantEpoch {
-				t.Fatalf("epoch %d, want %d", again.Startup().Epoch, wantEpoch)
+			mirrorsHold(t, counter, writesIn(t, again))
+			if seen := writes + max(tc.counter, tc.next); tc.want.Restored && writesIn(t, again) <= seen {
+				t.Errorf("counting goes on at %d, want above %d, the highest write seen", writesIn(t, again), seen)
 			}
-			// The open rewrote the mirror: the next start is normal, so a restore is accepted once.
 			must(t, again.Close())
-			if got := open(t, dir, counter).Startup(); got != (Startup{Epoch: wantEpoch}) {
-				t.Fatalf("next start: %+v, want a normal start at epoch %d", got, wantEpoch)
+			if got := open(t, dir, counter).Startup(); got != (Startup{Epoch: tc.want.Epoch}) {
+				t.Fatalf("next start: %+v, want a normal start at epoch %d", got, tc.want.Epoch)
 			}
 		})
+	}
+}
+
+// writesIn is the database's write counter.
+func writesIn(t *testing.T, s *Store) (n int64) {
+	t.Helper()
+	must(t, s.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = 'writes'").Scan(&n))
+	return n
+}
+
+// mirrorsHold fails the test unless both counter files hold want.
+func mirrorsHold(t *testing.T, counter string, want int64) {
+	t.Helper()
+	for _, f := range []string{counter, NextCounterFile(counter)} {
+		if got, have, err := readCounter(f); err != nil || !have || got != want {
+			t.Errorf("%s holds %d (there: %v), %v; want %d, the database's counter", filepath.Base(f), got, have, err, want)
+		}
+	}
+}
+
+// A restore followed by one from a copy newer than the first: the counter goes on from the highest
+// write seen, not from the older copy's, so the second restore is found too, and the epoch never goes back.
+func TestASecondRestoreFromANewerCopyIsFoundToo(t *testing.T) {
+	dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
+	writeAndCopy := func(from, to int) string {
+		s := open(t, dir, counter)
+		for i := from; i < to; i++ {
+			must(t, s.RememberConsent(ctx, consentOf(fmt.Sprint("tid:", i))))
+		}
+		must(t, s.Close())
+		return copyDB(t, dir)
+	}
+	older := writeAndCopy(0, 3)
+	newer := writeAndCopy(3, 23)
+	writeAndCopy(23, 28)
+	for i, backup := range []string{older, newer} {
+		restoreDB(t, backup, dir)
+		s := open(t, dir, counter)
+		if got := s.Startup(); !got.Restored {
+			t.Errorf("restore %d: %+v, want it found", i+1, got)
+		}
+		must(t, s.Close())
+	}
+}
+
+// A write cut off at each step of its two mirrors, as a kill would: the files and the database are
+// then as the step left them. Nobody is signed out, and the write is there exactly when its commit ran.
+func TestAStopInsideAWriteIsNoRestore(t *testing.T) {
+	stop := errors.New("stopped here")
+	for name, tc := range map[string]struct {
+		at          func(counter string) string // the file whose write is the last thing that ran, or did not
+		written     bool
+		kept        bool
+		interrupted bool
+	}{
+		"before the next-counter file":       {NextCounterFile, false, false, false},
+		"between it and the commit":          {NextCounterFile, true, false, true},
+		"between the commit and the counter": {func(c string) string { return c }, false, true, false},
+		"after the counter file":             {func(c string) string { return c }, true, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
+			s := open(t, dir, counter)
+			before, cut := consentOf("tid:before"), consentOf("tid:cut")
+			must(t, s.RememberConsent(ctx, before))
+			replaceMirror(t, func(path string, v int64) error {
+				if path != tc.at(counter) {
+					return writeCounter(path, v)
+				}
+				if tc.written {
+					must(t, writeCounter(path, v))
+				}
+				return stop
+			})
+			// A failed mirror before the commit rolls back, which leaves what a kill there leaves.
+			if err := s.RememberConsent(ctx, cut); (err == nil) != tc.kept {
+				t.Errorf("the write = %v; want an error only when it is not stored", err)
+			}
+			writeMirror = writeCounter
+			must(t, s.Close())
+			again := open(t, dir, counter)
+			if got := again.Startup(); got != (Startup{Interrupted: tc.interrupted, Epoch: 1}) {
+				t.Errorf("start after the stop: %+v, want interrupted %v and no restore", got, tc.interrupted)
+			}
+			if !stored(t, again, before) || stored(t, again, cut) != tc.kept {
+				t.Errorf("the earlier write stored: %v, the cut one: %v; want true, %v", stored(t, again, before), stored(t, again, cut), tc.kept)
+			}
+			mirrorsHold(t, counter, writesIn(t, again))
+		})
+	}
+}
+
+// Open fails when it cannot write a counter file before its commit, and accepts nothing then: the next
+// start reports what this one found.
+func TestAStartThatCannotWriteACounterFileLeavesItsFindingsToTheNext(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files func(t *testing.T, counter string, writes int64) // what the start finds
+		want  Startup
+	}{
+		"nothing": {func(*testing.T, string, int64) {}, Startup{Epoch: 1}},
+		"a write cut off": {func(t *testing.T, counter string, writes int64) {
+			must(t, writeCounter(NextCounterFile(counter), writes+1))
+		}, Startup{Interrupted: true, Epoch: 1}},
+		"no counter files": {func(t *testing.T, counter string, _ int64) {
+			must(t, errors.Join(os.Remove(counter), os.Remove(NextCounterFile(counter))))
+		}, Startup{CounterMissing: true, Epoch: 1}},
+		"a restore": {func(t *testing.T, counter string, writes int64) {
+			must(t, writeCounter(NextCounterFile(counter), writes+50))
+		}, Startup{Restored: true, Epoch: 2}},
+		"a restore only the counter file shows": {func(t *testing.T, counter string, writes int64) {
+			must(t, errors.Join(writeCounter(counter, writes+1), os.Remove(NextCounterFile(counter))))
+		}, Startup{Restored: true, Epoch: 2}},
+	} {
+		for file, path := range map[string]func(string) string{"the counter file": func(c string) string { return c }, "the next-counter file": NextCounterFile} {
+			t.Run(name+", "+file+" unwritable", func(t *testing.T) {
+				dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
+				s := open(t, dir, counter)
+				writes := writesIn(t, s)
+				must(t, s.Close())
+				tc.files(t, counter, writes)
+				failWriting(t, path(counter), 1)
+				for range 2 {
+					if _, err := Open(bounded(t), Options{Dir: dir, CounterFile: counter}); !errors.Is(err, syscall.ENOSPC) {
+						t.Fatalf("Open = %v, want the counter file's error", err)
+					}
+				}
+				writeMirror = writeCounter
+				if got := open(t, dir, counter).Startup(); got != tc.want {
+					t.Fatalf("next start: %+v, want %+v", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// A start whose commit is done reports what it found and serves, also when the counter file can no longer
+// be written: failing then would hide from the operator why everyone was signed out. The log says so,
+// and the next start is a normal one.
+func TestAStartThatCannotWriteTheCounterFileAfterItsCommitReportsWhatItFound(t *testing.T) {
+	for ahead, want := range map[int64]Startup{0: {Epoch: 1}, 1: {Interrupted: true, Epoch: 1}, 50: {Restored: true, Epoch: 2}} {
+		t.Run(fmt.Sprint("the next-counter file ahead by ", ahead), func(t *testing.T) {
+			dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
+			s := open(t, dir, counter)
+			writes := writesIn(t, s)
+			must(t, s.Close())
+			must(t, writeCounter(NextCounterFile(counter), writes+ahead))
+			failWriting(t, counter, 2)
+			var logs logsink.Buffer
+			s, err := Open(bounded(t), Options{Dir: dir, CounterFile: counter, Log: slog.New(slog.NewJSONHandler(&logs, nil))})
+			must(t, err)
+			if got := s.Startup(); got != want {
+				t.Errorf("start: %+v, want %+v", got, want)
+			}
+			if out := logs.String(); strings.Count(out, `"reason":"store_counter_unwritable"`) != 1 {
+				t.Errorf("want one warning of the counter file:\n%s", out)
+			}
+			must(t, s.Close())
+			writeMirror = writeCounter
+			if got := open(t, dir, counter).Startup(); got != (Startup{Epoch: want.Epoch}) {
+				t.Fatalf("next start: %+v, want a normal one at epoch %d", got, want.Epoch)
+			}
+		})
+	}
+}
+
+// failWriting makes the writes of file fail from the nth on, as on a full disk, naming it as the
+// system does; other files are written.
+func failWriting(t *testing.T, file string, n int) {
+	t.Helper()
+	writes := 0
+	replaceMirror(t, func(path string, v int64) error {
+		if path == file {
+			if writes++; writes >= n {
+				return counterFileError(&fs.PathError{Op: "open", Path: path, Err: syscall.ENOSPC})
+			}
+		}
+		return writeCounter(path, v)
+	})
+}
+
+// While the counter file cannot be written, writes go on and succeed, since the next-counter file has
+// each one's number, and the log says so once per run of failures. A copy two writes old is still
+// found; one exactly one write old looks as after a crash, and is reported as that.
+func TestARestoreIsFoundWhileTheCounterFileCannotBeWritten(t *testing.T) {
+	for old, want := range map[int]Startup{1: {Interrupted: true, Epoch: 1}, 2: {Restored: true, Epoch: 2}} {
+		t.Run(fmt.Sprint(old, " writes old"), func(t *testing.T) {
+			dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
+			var logs logsink.Buffer
+			s, err := Open(bounded(t), Options{Dir: dir, CounterFile: counter, Log: slog.New(slog.NewJSONHandler(&logs, nil))})
+			must(t, err)
+			failWriting(t, counter, 1)
+			write := func(n int) { must(t, s.RememberConsent(ctx, consentOf(fmt.Sprint("tid:", n)))) }
+			warned := func(times int) {
+				t.Helper()
+				out := logs.String()
+				if n := strings.Count(out, `"reason":"store_counter_unwritable"`); n != times || strings.Count(out, `"level":"WARN"`) != n || strings.Contains(out, counter) {
+					t.Errorf("%d warnings, want %d, without the path:\n%s", n, times, out)
+				}
+			}
+			write(1)
+			write(2)
+			warned(1)
+			writeMirror = writeCounter
+			write(3)
+			failWriting(t, counter, 1)
+			write(4)
+			warned(2)
+			for n := range 2 {
+				if n == 2-old {
+					_, err := s.db.ExecContext(ctx, "VACUUM INTO ?", filepath.Join(dir, "copy.db"))
+					must(t, err)
+				}
+				write(5 + n)
+			}
+			must(t, s.Close())
+			writeMirror = writeCounter
+			restoreDB(t, filepath.Join(dir, "copy.db"), dir)
+			if got := open(t, dir, counter).Startup(); got != want {
+				t.Fatalf("start on the copy: %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// Both counter files are written under SQLite's write lock: no other process can commit between
+// reading the database's counter and writing it, and then find its newer number overwritten.
+func TestTheCounterFilesAreWrittenUnderTheWriteLock(t *testing.T) {
+	dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
+	s := open(t, dir, counter)
+	other := rawDB(t, dir)
+	_, err := other.ExecContext(ctx, "PRAGMA busy_timeout = 0")
+	must(t, err)
+	var files []string
+	replaceMirror(t, func(path string, v int64) error {
+		files = append(files, filepath.Base(path))
+		if _, err := other.ExecContext(ctx, "UPDATE meta SET value = value + 1 WHERE key = 'writes'"); err == nil {
+			t.Errorf("another process wrote to the store while %s was written", filepath.Base(path))
+		}
+		return writeCounter(path, v)
+	})
+	must(t, s.RememberConsent(ctx, consentOf("tid:a")))
+	if want := []string{"writes.next", "writes"}; !slices.Equal(files, want) {
+		t.Fatalf("counter files written: %v, want %v", files, want)
+	}
+	// The same write succeeds once the store's own is done: what refused it was the lock.
+	_, err = other.ExecContext(ctx, "UPDATE meta SET value = value + 1 WHERE key = 'writes'")
+	must(t, err)
+}
+
+// A commit is synced before the counter file is written, so a power loss does not leave the file
+// ahead of the database, which would read as a restore: synchronous is FULL (2) on the store's connection.
+func TestTheStoreSyncsEveryCommit(t *testing.T) {
+	var mode int
+	must(t, openTemp(t).db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&mode))
+	if mode != 2 {
+		t.Fatalf("PRAGMA synchronous = %d, want 2 (FULL)", mode)
 	}
 }
 
@@ -691,8 +961,8 @@ func TestFirstOpenIsANormalStart(t *testing.T) {
 	}
 }
 
-// Regression (runtime sweep): an error from a write means nothing was stored. The mirror is written
-// before the commit, so a counter path that cannot be written rolls the write back; the error names
+// Regression (runtime sweep): an error from a write means nothing was stored. The next-counter
+// file is written before the commit, so one that cannot be written rolls the write back; the error names
 // the counter file and the cause, never a path (security invariant 2, #575), though the rename's
 // error quotes two. The first two breaks fail the write for root too; root lists any directory, so
 // the third skips.
@@ -711,8 +981,8 @@ func TestAFailedCounterWriteStoresNothingAndIsNamedWithoutAPath(t *testing.T) {
 		}, "counter file", []syscall.Errno{syscall.ENOTDIR}},
 		// os.Rename refuses a directory as its target with EEXIST on every Unix (os/file_unix.go).
 		{"the file replaced by a directory", func(t *testing.T, _, counter string) {
-			must(t, os.Remove(counter))
-			must(t, os.Mkdir(counter, 0o700))
+			must(t, os.Remove(NextCounterFile(counter)))
+			must(t, os.Mkdir(NextCounterFile(counter), 0o700))
 		}, "counter file", []syscall.Errno{syscall.EEXIST}},
 		// The file is replaced, then its directory cannot be opened to sync the rename.
 		{"its directory cannot be listed", func(t *testing.T, cdir, _ string) {
@@ -780,8 +1050,8 @@ func TestACounterFileThatCannotBeSyncedOrClosedIsNamedWithoutItsPath(t *testing.
 			}
 			entries, err := os.ReadDir(cdir)
 			must(t, err)
-			if len(entries) != 1 || entries[0].Name() != "writes" {
-				t.Fatalf("the counter directory holds %v, want only the counter file", entries)
+			if len(entries) != 2 || entries[0].Name() != "writes" || entries[1].Name() != "writes.next" {
+				t.Fatalf("the counter directory holds %v, want only the two counter files", entries)
 			}
 		})
 	}
@@ -790,11 +1060,13 @@ func TestACounterFileThatCannotBeSyncedOrClosedIsNamedWithoutItsPath(t *testing.
 func TestCorruptCounterFileFailsOpen(t *testing.T) {
 	for name, content := range map[string]string{"not a number": "not a number", "negative": "-1", "empty": ""} {
 		t.Run(name, func(t *testing.T) {
-			counter := filepath.Join(t.TempDir(), "writes")
-			must(t, os.WriteFile(counter, []byte(content), 0o600))
-			_, err := Open(bounded(t), Options{Dir: t.TempDir(), CounterFile: counter})
-			if err == nil || !strings.Contains(err.Error(), "corrupt") {
-				t.Fatalf("err = %v, want the corrupt-counter refusal", err)
+			for _, file := range []string{"writes", "writes.next"} {
+				cdir := t.TempDir()
+				must(t, os.WriteFile(filepath.Join(cdir, file), []byte(content), 0o600))
+				_, err := Open(bounded(t), Options{Dir: t.TempDir(), CounterFile: filepath.Join(cdir, "writes")})
+				if err == nil || !strings.Contains(err.Error(), "corrupt") {
+					t.Errorf("%s: err = %v, want the corrupt-counter refusal", file, err)
+				}
 			}
 		})
 	}

@@ -301,7 +301,7 @@ to anyone who reaches the port, stdio upstream processes on the same host includ
         ([postgres](postgres.md#backup-and-restore)).
 - [ ] **Back up the state directory** (see [state](state.md)), and separately and securely the key
       directory, the static clients file with its secret and JWKS files, and your settings.
-- [ ] **Keep the restore counter outside the backup.** `store-writes` sits next to the key
+- [ ] **Keep the restore counter outside the backup.** `store-writes` and `store-writes.next` sit next to the key
       directory, not inside `state/`, so the proxy can notice a restored older store and refuse the
       refresh tokens issued before it ([restore detection](state.md#restore-detection)).
 

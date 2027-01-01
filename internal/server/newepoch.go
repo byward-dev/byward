@@ -13,7 +13,7 @@ import (
 
 // ErrNewEpochNeedsPostgres is NewEpoch's answer for the SQLite store, which finds a restore by
 // itself at startup.
-var ErrNewEpochNeedsPostgres = errors.New("new-epoch is for the PostgreSQL store (BYWARD_STORE_POSTGRES_DSN_FILE); the SQLite store finds a restore at startup from BYWARD_STORE_COUNTER_FILE (docs/how-to/state.md)")
+var ErrNewEpochNeedsPostgres = errors.New("new-epoch is for the PostgreSQL store (BYWARD_STORE_POSTGRES_DSN_FILE); the SQLite store finds a restore at startup from BYWARD_STORE_COUNTER_FILE, and after one it could not find, run byward revoke-all --yes (docs/how-to/state.md)")
 
 // reasonNewEpoch is the store_restored reason of an operator's new-epoch.
 const reasonNewEpoch = "operator new-epoch"

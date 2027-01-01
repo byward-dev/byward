@@ -696,6 +696,11 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 			c.StoreCounterFile = filepath.Join(d, "store-writes")
 			return d
 		}},
+		{"the store's next counter, named by itself", "the store's next counter, beside BYWARD_STORE_COUNTER_FILE", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			c.StoreCounterFile = filepath.Join(d, "store-writes")
+			return fileIn(t, d, "store-writes.next")
+		}},
 		{"the static clients", "the static clients, BYWARD_STATIC_CLIENTS_FILE", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			c.StaticClientsFile = fileOf(t, `{"clients":[]}`, 0o600)
 			return filepath.Dir(c.StaticClientsFile)

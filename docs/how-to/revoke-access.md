@@ -207,7 +207,8 @@ since then is accepted again until it expires, at most an hour, and an app-only 
 issue. Run `revoke-user` or `revoke-all`
 again for those users.
 
-The SQLite store finds a restore by itself at startup ([restore detection](state.md#restore-detection)).
+The SQLite store finds a restore by itself at startup, with a few exceptions: after one of those, run
+`byward revoke-all --yes` ([restores the proxy cannot detect](state.md#restores-the-proxy-cannot-detect)).
 With the PostgreSQL store, also run `byward store new-epoch --yes`
 ([backup and restore](postgres.md#backup-and-restore)): refresh tokens from before the new epoch are
 refused and every remembered consent is forgotten. It runs while the proxy runs, prints the new

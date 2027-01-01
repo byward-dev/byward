@@ -3,10 +3,11 @@
 // in one IMMEDIATE transaction on a single connection, so conditional updates are atomic and
 // CreateGrant and RevokeSubject are serialized.
 //
-// Restore detection (ADR-0007 §9): every write increments a counter in the database, mirrored to a
-// file kept next to the keys, outside the backup. At Open, a database behind that file was restored
-// from an older copy: the epoch is bumped and refresh tokens of grants from older epochs stop
-// working, so users sign in again.
+// Restore detection (ADR-0007 §9, counter.go): every write increments a counter in the database,
+// mirrored to two files kept next to the keys, outside the backup. At Open, a database behind them was
+// restored from an older copy, unless only the next-counter file is ahead, by one: that is a write cut
+// off. After a restore the epoch is bumped and refresh tokens of grants from older epochs stop working,
+// so users sign in again.
 package sqlite
 
 import (
@@ -17,10 +18,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,6 +61,8 @@ type Options struct {
 	// file: store.ErrNoStore when it is missing or has no schema or Dir is not a directory,
 	// store.ErrOlderSchema or store.ErrNewerSchema at another version. It never migrates.
 	MustExist bool
+	// Log takes the warning that the counter file could not be written after a commit; nil discards it.
+	Log *slog.Logger
 }
 
 // Store is the SQLite adapter.
@@ -66,7 +71,13 @@ type Store struct {
 	counterFile    string
 	restored       bool
 	counterMissing bool
+	interrupted    bool
 	epoch          int64 // set at Open, never changed afterwards
+	log            *slog.Logger
+	mirroring      struct { // the counter file's writes after a commit, for the log
+		sync.Mutex
+		logging.Failing
+	}
 }
 
 var _ store.Store = (*Store)(nil)
@@ -133,8 +144,12 @@ func CheckPaths(opts Options) error {
 	if fi, err := os.Stat(opts.CounterFile); err == nil && !fi.Mode().IsRegular() {
 		return errors.New("sqlite store: the counter file is not a regular file")
 	}
-	_, _, err = readCounter(opts.CounterFile)
-	return err
+	for _, f := range []string{opts.CounterFile, NextCounterFile(opts.CounterFile)} {
+		if _, _, err := readCounter(f); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // regularIfPresent refuses an entry at path that is not a regular file, or a symlink to nothing;
@@ -247,7 +262,11 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("sqlite store: open %q: %w", fileName, logging.FileError(err))
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, counterFile: opts.CounterFile}
+	log := opts.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	s := &Store{db: db, counterFile: opts.CounterFile, log: log}
 	prepare := migrate
 	if opts.MustExist {
 		prepare = current
@@ -309,49 +328,87 @@ func (s *Store) Ping(ctx context.Context) error {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// write runs fn in one IMMEDIATE transaction, increments the write counter and mirrors it to
-// the counter file before the commit. If the mirror cannot be written, nothing is committed, so an
-// error always means "not stored". If the commit or the directory sync then fails, the mirror is
-// one write ahead and the
-// next Open treats the database as restored: users sign in again (fail safe). The single
-// connection and the IMMEDIATE lock order every write, so the mirror follows commit order.
+// write is commit, for every write. An error means "not stored"; once the write is
+// committed it is a success, even when the counter file cannot be written, which is logged once per
+// run of failures. A restore is then still found, as the next-counter file has the write's number,
+// but for a copy exactly one write old (Startup.Interrupted).
+func (s *Store) write(ctx context.Context, fn func(*sql.Tx) error) error {
+	unmirrored, err := s.commit(ctx, fn)
+	if err != nil {
+		return err
+	}
+	s.mirroring.Lock()
+	defer s.mirroring.Unlock()
+	if unmirrored == nil {
+		s.mirroring.Recovered()
+	} else if s.mirroring.First() {
+		s.log.WarnContext(ctx, "the store counter file cannot be written after a write; the write is stored, but until the file can be written again, a restore of a copy exactly one write old is not detected",
+			"reason", "store_counter_unwritable", "setting", "BYWARD_STORE_COUNTER_FILE", "error", unmirrored.Error())
+	}
+	return nil
+}
+
+// commit runs fn in one IMMEDIATE transaction, increments the write counter and mirrors it to the
+// next-counter file before the commit and to the counter file after it. If the first mirror cannot
+// be written, nothing is committed. If the process stops or the commit fails after it, that file is
+// one write ahead and the counter file is not: the next Open tells that from a restore
+// (detectRestore). The single connection and the IMMEDIATE lock order every write, so the mirrors
+// follow commit order. synchronous(FULL) syncs the commit before it returns, so on Linux the
+// counter file is not ahead of the database after a power loss either; on macOS SQLite's sync does
+// not wait for the drive. unmirrored is the second mirror's failure.
 //
 // ctx ending is not such a failure: a client hanging up, or a shutdown, cancels writes routinely.
 // database/sql rolls a transaction back when its BeginTx context ends, so the transaction runs on
 // a context ctx cannot cancel. ctx still bounds the wait for the connection, fn and the counter
-// update; once the mirror is written, only a failed commit can undo the write.
-func (s *Store) write(ctx context.Context, fn func(*sql.Tx) error) error {
+// update; once the first mirror is written, only a failed commit can undo the write.
+func (s *Store) commit(ctx context.Context, fn func(*sql.Tx) error) (unmirrored, err error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("sqlite store: begin: %w", err)
+		return nil, fmt.Errorf("sqlite store: begin: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
 	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
-		return fmt.Errorf("sqlite store: begin: %w", err)
+		return nil, fmt.Errorf("sqlite store: begin: %w", err)
 	}
 	if err := fn(tx); err != nil {
 		_ = tx.Rollback()
-		return err
+		return nil, err
 	}
 	var writes int64
 	if err := tx.QueryRowContext(ctx, "UPDATE meta SET value = value + 1 WHERE key = 'writes' RETURNING value").Scan(&writes); err != nil {
 		_ = tx.Rollback()
-		return fmt.Errorf("sqlite store: write counter: %w", err)
+		return nil, fmt.Errorf("sqlite store: write counter: %w", err)
 	}
 	// The last point at which ctx can still decide: ended now, nothing is stored.
 	if err := ctx.Err(); err != nil {
 		_ = tx.Rollback()
-		return fmt.Errorf("sqlite store: write: %w", err)
+		return nil, fmt.Errorf("sqlite store: write: %w", err)
 	}
-	if err := writeMirror(s.counterFile, writes); err != nil {
+	if err := writeMirror(NextCounterFile(s.counterFile), writes); err != nil {
 		_ = tx.Rollback()
-		return err
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("sqlite store: commit: %w", err)
+		return nil, fmt.Errorf("sqlite store: commit: %w", err)
 	}
-	return nil
+	return s.mirrorCommitted(context.WithoutCancel(ctx), conn), nil
+}
+
+// mirrorCommitted writes the database's committed write counter to the counter file, under SQLite's
+// write lock: an operator command and the proxy write to one store, and neither may put its older
+// number over the other's newer one.
+func (s *Store) mirrorCommitted(ctx context.Context, conn *sql.Conn) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite store: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // it reads only
+	var writes int64
+	if err := tx.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = 'writes'").Scan(&writes); err != nil {
+		return fmt.Errorf("sqlite store: write counter: %w", err)
+	}
+	return writeMirror(s.counterFile, writes)
 }
 
 // CreateGrant implements store.Grants.

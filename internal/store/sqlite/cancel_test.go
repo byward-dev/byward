@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,16 +21,23 @@ func consentOf(subject string) store.Consent {
 		Redirect: "http://127.0.0.1/cb", Resource: "https://mcp.example.com/mcp"}, Scopes: []string{"mcp"}, ApprovedAt: t0, ExpiresAt: t0.Add(time.Hour)}
 }
 
-// onMirror makes do run inside every write from now on, once the mirror is written and before the
-// commit: the window in which a cancelled transaction would leave the mirror ahead of the database.
-func onMirror(t *testing.T, do func()) {
+// replaceMirror makes every write of a counter file call write, until the test ends.
+func replaceMirror(t *testing.T, write func(path string, v int64) error) {
 	t.Helper()
 	t.Cleanup(func() { writeMirror = writeCounter })
-	writeMirror = func(path string, v int64) error {
+	writeMirror = write
+}
+
+// onMirror makes do run inside every write from now on, once each of its counter files is written. The
+// first is written before the commit: the window in which a cancelled transaction would leave it
+// ahead of the database.
+func onMirror(t *testing.T, do func()) {
+	t.Helper()
+	replaceMirror(t, func(path string, v int64) error {
 		err := writeCounter(path, v)
 		do()
 		return err
-	}
+	})
 }
 
 // stored reports whether the consent is in s; any error but ErrNotFound fails the test.
@@ -61,6 +69,7 @@ func TestAWriteCancelledBetweenItsMirrorAndItsCommitIsKeptAndTheNextStartIsNorma
 	if !stored(t, s, bob) {
 		t.Error("the write cancelled after its mirror is not stored")
 	}
+	mirrorsHold(t, counter, writesIn(t, s))
 	must(t, s.Close())
 	again := open(t, dir, counter)
 	if st := again.Startup(); st != (Startup{Epoch: 1}) {
@@ -108,6 +117,30 @@ func TestAWriteWhoseContextEndsBeforeTheMirrorStoresNothing(t *testing.T) {
 	// Committed anyway, the epoch is 2; mirrored but not committed, the start is a false restore.
 	if st := open(t, dir, counter).Startup(); st != (Startup{Epoch: 1}) {
 		t.Fatalf("restart after the ended write: %+v, want a normal start at epoch 1", st)
+	}
+}
+
+// A write whose commit fails reports it and stores nothing, and the next write is not held up by it.
+func TestAWriteWhoseCommitFailsReportsItAndTheNextIsStored(t *testing.T) {
+	s := open(t, t.TempDir(), filepath.Join(t.TempDir(), "writes"))
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		// A reference to no row, checked at the commit only.
+		_, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys = ON; CREATE TABLE p (id INTEGER PRIMARY KEY);
+			CREATE TABLE c (p INTEGER REFERENCES p (id)); INSERT INTO c VALUES (1)`)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "sqlite store: commit: ") {
+		t.Fatalf("err = %v, want the commit's", err)
+	}
+	var tables int
+	must(t, s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name IN ('p', 'c')").Scan(&tables))
+	if tables != 0 {
+		t.Errorf("%d tables of the failed write are stored, want none", tables)
+	}
+	bob := consentOf("tid:bob")
+	must(t, s.RememberConsent(ctx, bob))
+	if !stored(t, s, bob) {
+		t.Error("the write after a failed commit is not stored")
 	}
 }
 

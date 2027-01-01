@@ -26,7 +26,7 @@ var relayCollectedBy = map[string]string{
 
 // bounded names the tables Collect leaves alone, each with why it cannot grow without bound.
 var bounded = map[string]string{
-	"meta":           "one row per store-wide value, such as the epoch",
+	"meta":           "one row per store-wide value, such as the epoch, and PostgreSQL's heartbeats, which Collect drops after 7 days (CollectDropsOnlyOldHeartbeats)",
 	"schema_version": "PostgreSQL's one row naming the schema version",
 }
 

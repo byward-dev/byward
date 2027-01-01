@@ -191,6 +191,10 @@ func TestCheckPathsRefusesWhatOpenWouldFailOn(t *testing.T) {
 		{"counter file is corrupt", func(l layout) (Options, string) {
 			return Options{Dir: l.path("state"), CounterFile: l.file("not a number\n", "corrupt")}, "the counter file is corrupt"
 		}},
+		{"next-counter file is corrupt", func(l layout) (Options, string) {
+			l.file("not a number\n", "c.next")
+			return Options{Dir: l.path("state"), CounterFile: l.path("c")}, `the next-counter file, the counter file's name with ".next", is corrupt`
+		}},
 		{"database is a directory", func(l layout) (Options, string) {
 			l.dir("state", fileName)
 			return Options{Dir: l.path("state"), CounterFile: l.path("c")}, `database file "byward.db": it is not a regular file`

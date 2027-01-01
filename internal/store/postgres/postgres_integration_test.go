@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/storetest"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/testcert"
 )
 
@@ -72,7 +74,21 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"EmptyIdPTokensReadBackAsNone", emptyIdPTokensReadBackAsNone},
 		{"AnOlderBinarysReapprovalDropsWhatItDoesNotRecord", anOlderBinarysReapprovalDropsWhatItDoesNotRecord},
 		{"ARestoreStartsOneEpochAcrossReplicas", aRestoreStartsOneEpochAcrossReplicas},
+		{"ARestoreTheSequenceCannotShowIsFound", aRestoreTheSequenceCannotShowIsFound},
+		{"ASecondRestoreFromANewerCopyIsFoundToo", aSecondRestoreFromANewerCopyIsFoundToo},
+		{"ARestoreStartsOneEpochWhenTheHeartbeatAfterItFails", aRestoreStartsOneEpochWhenTheHeartbeatAfterItFails},
+		{"ANewReplicasSingleHeartbeatIsNoProofOfARestore", aNewReplicasSingleHeartbeatIsNoProofOfARestore},
+		{"ARestoreBetweenALookAndItsHeartbeatIsFound", aRestoreBetweenALookAndItsHeartbeatIsFound},
+		{"OnlyTheHeartbeatShowsWhatAFailoverLost", onlyTheHeartbeatShowsWhatAFailoverLost},
+		{"OnlyAReplicasLooksStoreItsHeartbeat", onlyAReplicasLooksStoreItsHeartbeat},
+		{"CollectDropsOnlyOldHeartbeats", collectDropsOnlyOldHeartbeats},
 		{"AReplicasFirstCheckFindsARestore", aReplicasFirstCheckFindsARestore},
+		{"ARestoreWhoseNewEpochFailsIsFoundAgain", aRestoreWhoseNewEpochFailsIsFoundAgain},
+		{"ARestoreAfterAnAdoptedEpochStartsTheNext", aRestoreAfterAnAdoptedEpochStartsTheNext},
+		{"AFailedHeartbeatIsReportedAndNotTakenAsStored", aFailedHeartbeatIsReportedAndNotTakenAsStored},
+		{"AHeartbeatThatLandsLateIsNoRestore", aHeartbeatThatLandsLateIsNoRestore},
+		{"AReplicaSuspendedForDaysWarnsThatItCannotTell", aReplicaSuspendedForDaysWarnsThatItCannotTell},
+		{"HeartbeatsRunAtReadCommittedWhateverTheDefault", heartbeatsRunAtReadCommittedWhateverTheDefault},
 		{"AValueLostInACrashIsNoRestore", aValueLostInACrashIsNoRestore},
 		{"ConcurrentWritesAreNoRestore", concurrentWritesAreNoRestore},
 		{"NewEpochStartsAnEpochEachTimeThatRunningReplicasAdopt", newEpochStartsAnEpochEachTimeThatRunningReplicasAdopt},
@@ -342,9 +358,7 @@ func aRegistrationThatFailsAtTheCapEvictsAndReportsNothing(t *testing.T, srv *se
 	}
 	_, err := s.CreateClient(ctx, c("old"), 1)
 	must(t, err)
-	_, err = srv.conn(t, db).Exec(ctx, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
-		CREATE TRIGGER refuse BEFORE INSERT ON clients FOR EACH ROW EXECUTE FUNCTION refuse()`)
-	must(t, err)
+	refuseOn(t, srv, db, "INSERT", "clients")
 	evicted, err := s.CreateClient(ctx, c("new"), 1)
 	if evicted != nil || err == nil || errors.Is(err, store.ErrFull) || !strings.Contains(err.Error(), "refused by the test") {
 		t.Fatalf("evicted %v, err %v; want none and the trigger's refusal", evicted, err)
@@ -694,14 +708,12 @@ func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
 	if got := writes(); got != start+2 {
 		t.Fatalf("store_writes = %d after a refused write, want %d", got, start+2)
 	}
-	for i := range 5 {
-		must(t, s.SpendLogin(ctx, sha256.Sum256([]byte(fmt.Sprint("w", i))), t0, t0.Add(time.Minute)))
-	}
+	spend(t, s, "w", 5)
 	before := writes()
 	passes, err := s.collect(ctx, t0.Add(time.Hour), 2)
 	must(t, err)
-	if got := writes(); passes != 15 || got != before {
-		t.Fatalf("a collection's %d passes took %d store_writes values, want 15 passes and none", passes, got-before)
+	if got := writes(); passes != 16 || got != before {
+		t.Fatalf("a collection's %d passes took %d store_writes values, want 16 passes and none", passes, got-before)
 	}
 }
 
@@ -769,9 +781,7 @@ func collectSkipsWhileAnotherReplicaCollects(t *testing.T, srv *server) {
 // still shrinks, and keeps its store_writes value; the next one finishes.
 func aCollectionCutShortKeepsWhatItDeleted(t *testing.T, srv *server) {
 	s, db := srv.open(t)
-	for i := range 5 {
-		must(t, s.SpendLogin(ctx, sha256.Sum256([]byte(fmt.Sprint("l", i))), t0, t0.Add(time.Minute)))
-	}
+	spend(t, s, "l", 5)
 	holder, c := srv.conn(t, db), srv.conn(t, db)
 	tx, err := holder.Begin(ctx)
 	must(t, err)
@@ -796,14 +806,12 @@ func aCollectionCutShortKeepsWhatItDeleted(t *testing.T, srv *server) {
 	must(t, tx.Rollback(ctx))
 	passes, err := s.collect(ctx, t0.Add(time.Hour), 2)
 	must(t, err)
-	if passes != 13 {
-		t.Fatalf("%d passes, want one for each of the 13 statements, none with a full batch left", passes)
+	if passes != 14 {
+		t.Fatalf("%d passes, want one for each of the 14 statements, none with a full batch left", passes)
 	}
-	for i := range 5 {
-		must(t, s.SpendLogin(ctx, sha256.Sum256([]byte(fmt.Sprint("m", i))), t0, t0.Add(time.Minute)))
-	}
-	if passes, err := s.collect(ctx, t0.Add(time.Hour), 2); err != nil || passes != 15 || count(t, c, "spent_logins") != 0 {
-		t.Fatalf("%d passes, %v; want 15 (spent_logins in 2, 2, then 1 row) and no spent login left", passes, err)
+	spend(t, s, "m", 5)
+	if passes, err := s.collect(ctx, t0.Add(time.Hour), 2); err != nil || passes != 16 || count(t, c, "spent_logins") != 0 {
+		t.Fatalf("%d passes, %v; want 16 (spent_logins in 2, 2, then 1 row) and no spent login left", passes, err)
 	}
 	if collectBatch != 10000 {
 		t.Fatalf("collectBatch %d; want 10000 rows a pass", collectBatch)
@@ -961,6 +969,401 @@ func aRestoreStartsOneEpochAcrossReplicas(t *testing.T, srv *server) {
 	}
 }
 
+// look is one check by s that must find no restore.
+func look(t *testing.T, s *Store) {
+	t.Helper()
+	if restored, epoch, err := s.CheckRestore(ctx); err != nil || restored {
+		t.Fatalf("a look with no restore: restored=%v epoch=%d, %v", restored, epoch, err)
+	}
+}
+
+// lookFinds is one check by s that must find a restore and start epoch want.
+func lookFinds(t *testing.T, s *Store, want int64) {
+	t.Helper()
+	if restored, epoch, err := s.CheckRestore(ctx); err != nil || !restored || epoch != want {
+		t.Fatalf("a look after a restore: restored=%v epoch=%d, %v; want epoch %d started", restored, epoch, err, want)
+	}
+}
+
+// openLogged opens a store on database db with its log in the returned buffer.
+func openLogged(t *testing.T, srv *server, db string) (*Store, *logsink.Buffer) {
+	t.Helper()
+	logs := new(logsink.Buffer)
+	s, err := Open(bounded(t), Options{DSN: srv.dsn(db), Log: slog.New(slog.NewJSONHandler(logs, nil))})
+	must(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	return s, logs
+}
+
+// refuseOn makes the database refuse op, INSERT or UPDATE, on table until the returned function is called.
+func refuseOn(t *testing.T, srv *server, db, op, table string) (allow func()) {
+	t.Helper()
+	c := srv.conn(t, db)
+	_, err := c.Exec(ctx, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+		CREATE TRIGGER refuse BEFORE `+op+` ON `+table+` FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	must(t, err)
+	return func() {
+		t.Helper()
+		_, err := c.Exec(ctx, "DROP TRIGGER refuse ON "+table)
+		must(t, err)
+	}
+}
+
+// spend makes n writes, named apart from another call's.
+func spend(t *testing.T, s *Store, name string, n int) {
+	t.Helper()
+	for i := range n {
+		must(t, s.SpendLogin(ctx, sha256.Sum256(fmt.Appendf(nil, "%s%d", name, i)), t0, t0.Add(time.Minute)))
+	}
+}
+
+// Restores that leave the store_writes sequence at or above each replica's mark (#1318): the copy is
+// two heartbeats old, so each is found by them, and two replicas still start one epoch.
+func aRestoreTheSequenceCannotShowIsFound(t *testing.T, srv *server) {
+	for _, tc := range []struct {
+		name         string
+		lost, writes func(t *testing.T, s *Store, db string) // between the copy and the restore; after the restore
+	}{
+		{name: "nothing was written after the copy"},
+		{name: "only a command's write is lost", lost: func(t *testing.T, _ *Store, db string) {
+			command := srv.openOn(t, db)
+			_, err := command.RevokeSubject(ctx, "tid:a", t0.Add(time.Minute), t0.Add(time.Minute))
+			must(t, err)
+			must(t, command.Close())
+		}},
+		{name: "more writes followed the restore than it lost",
+			lost:   func(t *testing.T, s *Store, _ string) { spend(t, s, "lost", 20) },
+			writes: func(t *testing.T, s *Store, _ string) { spend(t, s, "after", 21) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, db := srv.open(t)
+			b := srv.openOn(t, db)
+			_, _, err := a.CreateGrant(ctx, grant("g", "tid:a"), 0)
+			must(t, err)
+			look(t, a)
+			look(t, b)
+			dump := copyOf(t, srv, db)
+			if tc.lost != nil {
+				tc.lost(t, a, db)
+			}
+			for range 2 {
+				look(t, a)
+				look(t, b)
+			}
+			restoreCopy(t, srv, db, dump)
+			if tc.writes != nil {
+				tc.writes(t, a, db)
+			}
+			lookFinds(t, a, 2)
+			if restored, epoch, err := b.CheckRestore(ctx); err != nil || restored || epoch != 2 {
+				t.Fatalf("B after the restore: restored=%v epoch=%d, %v; want it to adopt epoch 2", restored, epoch, err)
+			}
+			look(t, a)
+			look(t, b)
+		})
+	}
+}
+
+// A restore followed by one from a copy newer than the first: the sequence is then past the mark,
+// which went back with the first, but the heartbeat is older than the one stored since. It is found also
+// when that one was never stored: the copy's is from before the new epoch.
+func aSecondRestoreFromANewerCopyIsFoundToo(t *testing.T, srv *server) {
+	for _, tc := range []struct {
+		name    string
+		refused bool // the heartbeat after the first restore's new epoch
+	}{{"after a new heartbeat", false}, {"before one was stored", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db := srv.open(t)
+			look(t, s)
+			older := copyOf(t, srv, db)
+			spend(t, s, "a", 20)
+			look(t, s)
+			newer := copyOf(t, srv, db)
+			spend(t, s, "b", 5)
+			look(t, s)
+			restoreCopy(t, srv, db, older)
+			if tc.refused {
+				refuseOn(t, srv, db, "INSERT", "meta") // until the next restore replaces the table
+			}
+			lookFinds(t, s, 2)
+			restoreCopy(t, srv, db, newer)
+			lookFinds(t, s, 3)
+		})
+	}
+}
+
+// A heartbeat that fails right after the new epoch is no second restore: the replica then expects no row,
+// and the copy's went with the epoch.
+func aRestoreStartsOneEpochWhenTheHeartbeatAfterItFails(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	look(t, s)
+	dump := copyOf(t, srv, db)
+	look(t, s)
+	look(t, s)
+	restoreCopy(t, srv, db, dump)
+	allow := refuseOn(t, srv, db, "INSERT", "meta")
+	lookFinds(t, s, 2)
+	var left int
+	must(t, srv.conn(t, db).QueryRow(ctx, "SELECT count(*) FROM meta WHERE key = $1", s.heart.key).Scan(&left))
+	if left != 0 {
+		t.Fatal("this replica has a heartbeat in the store: the copy's, or one the trigger did not refuse")
+	}
+	allow()
+	look(t, s)
+	look(t, s)
+}
+
+// A new epoch that fails, here one only the heartbeat called for, leaves the restore to be found by the
+// next look.
+func aRestoreWhoseNewEpochFailsIsFoundAgain(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	look(t, s)
+	dump := copyOf(t, srv, db)
+	look(t, s)
+	look(t, s)
+	restoreCopy(t, srv, db, dump)
+	allow := refuseOn(t, srv, db, "UPDATE", "meta")
+	if restored, _, err := s.CheckRestore(ctx); err == nil || restored || !strings.Contains(err.Error(), "new epoch: ") {
+		t.Fatalf("restored=%v, %v; want the new epoch's error", restored, err)
+	}
+	allow()
+	lookFinds(t, s, 2)
+}
+
+// A replica that adopted an epoch another process started knows it for its own: a later restore to a
+// copy with that epoch is a new one, not one another replica has dealt with.
+func aRestoreAfterAnAdoptedEpochStartsTheNext(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	_, err := srv.openOn(t, db).NewEpoch(ctx)
+	must(t, err)
+	look(t, s) // adopts epoch 2
+	dump := copyOf(t, srv, db)
+	look(t, s)
+	look(t, s)
+	restoreCopy(t, srv, db, dump)
+	lookFinds(t, s, 3)
+}
+
+// A heartbeat the database refuses is the look's error, so that the server logs it, and counts as not
+// stored: the looks after it find neither a restore nor a lost heartbeat.
+func aFailedHeartbeatIsReportedAndNotTakenAsStored(t *testing.T, srv *server) {
+	db := srv.newDatabase(t)
+	s, logs := openLogged(t, srv, db)
+	look(t, s)
+	look(t, s)
+	allow := refuseOn(t, srv, db, "UPDATE", "meta")
+	for range 2 {
+		if _, found, err := s.FindRestore(ctx); err == nil || found {
+			t.Errorf("a look whose heartbeat fails: found=%v, %v; want its error and no restore", found, err)
+		}
+	}
+	allow()
+	look(t, s)
+	if out := logs.String(); out != "" {
+		t.Errorf("warned although no heartbeat was lost:\n%s", out)
+	}
+}
+
+// An earlier heartbeat of this replica that lands between a look and its heartbeat stays: the one that
+// found it there is not taken as stored, or the next look would read the earlier one as a restore.
+func aHeartbeatThatLandsLateIsNoRestore(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	look(t, s)
+	held := s.heart.last // what the look judged
+	_, err := srv.conn(t, db).Exec(ctx, "UPDATE meta SET value = $1 WHERE key = $2", s.heart.next(time.Now()), s.heart.key)
+	must(t, err)
+	must(t, s.beat(ctx, held, time.Now()))
+	look(t, s)
+}
+
+// A replica that has not looked for days and finds its row gone cannot tell a restore from Collect, so
+// it warns once, naming the command, and signs nobody out.
+func aReplicaSuspendedForDaysWarnsThatItCannotTell(t *testing.T, srv *server) {
+	s, logs := openLogged(t, srv, srv.newDatabase(t))
+	s.heart.last, s.heart.prev = time.Now().Add(-heartbeatRetention).UnixMicro(), 1
+	look(t, s)
+	look(t, s)
+	if out := logs.String(); strings.Count(out, `"reason":"store_heartbeat_expired"`) != 1 || !strings.Contains(out, "byward store new-epoch --yes") {
+		t.Errorf("want one warning naming new-epoch:\n%s", out)
+	}
+}
+
+// Heartbeats run at READ COMMITTED also where the database's default is SERIALIZABLE, so they make no
+// other write retry.
+func heartbeatsRunAtReadCommittedWhateverTheDefault(t *testing.T, srv *server) {
+	_, db := srv.open(t)
+	_, err := srv.conn(t, db).Exec(ctx, `CREATE FUNCTION rc() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+		IF current_setting('transaction_isolation') <> 'read committed' THEN RAISE EXCEPTION 'at %', current_setting('transaction_isolation'); END IF;
+		RETURN NEW; END $$;
+		CREATE TRIGGER rc BEFORE INSERT OR UPDATE ON meta FOR EACH ROW EXECUTE FUNCTION rc()`)
+	must(t, err)
+	s := srv.openOn(t, db, "options=-c%20default_transaction_isolation%3Dserializable")
+	// The control takesRunAtReadCommittedWhateverTheDefault has: the default is in force.
+	var isolation string
+	must(t, s.pool.QueryRow(ctx, "SELECT current_setting('transaction_isolation')").Scan(&isolation))
+	if isolation != "serializable" {
+		t.Fatalf("default isolation %q; want serializable", isolation)
+	}
+	look(t, s) // inserts the row
+	look(t, s) // updates it
+}
+
+// A replica that has stored one heartbeat and then finds no row only warns, as an idle failover within
+// 5 s of its start leaves the same. A write of its own that is lost is a restore even then, and so is
+// one that a replica running for longer finds; the new one adopts its epoch.
+func aNewReplicasSingleHeartbeatIsNoProofOfARestore(t *testing.T, srv *server) {
+	for _, tc := range []struct {
+		name             string
+		ownWrite, longer bool
+		restored         bool // by the new replica
+		epoch            int64
+	}{
+		{"alone", false, false, false, 1},
+		{"it lost a write of its own", true, false, true, 2},
+		{"another replica has run for longer", false, true, false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := srv.newDatabase(t)
+			older := srv.openOn(t, db)
+			if tc.longer {
+				look(t, older)
+			}
+			dump := copyOf(t, srv, db)
+			s, logs := openLogged(t, srv, db)
+			if tc.ownWrite {
+				spend(t, s, "own", 1)
+			}
+			look(t, s)
+			if tc.longer {
+				look(t, older)
+				look(t, older)
+			}
+			restoreCopy(t, srv, db, dump)
+			if tc.longer {
+				lookFinds(t, older, 2)
+			}
+			restored, epoch, err := s.CheckRestore(ctx)
+			if err != nil || restored != tc.restored || epoch != tc.epoch {
+				t.Fatalf("the new replica: restored=%v epoch=%d, %v; want %v, epoch %d", restored, epoch, err, tc.restored, tc.epoch)
+			}
+			if warned := strings.Contains(logs.String(), `"reason":"store_heartbeat_lost"`); warned == tc.restored {
+				t.Errorf("warned of a lost heartbeat: %v, want it only without a restore:\n%s", warned, logs.String())
+			}
+			look(t, s)
+		})
+	}
+}
+
+// A restore that lands after a look has judged the store and before its heartbeat is stored: the
+// heartbeat leaves the copy's row as it is, or stays away with it, so the next look still finds the restore.
+func aRestoreBetweenALookAndItsHeartbeatIsFound(t *testing.T, srv *server) {
+	for _, tc := range []struct {
+		name  string
+		looks int // before the copy
+	}{{"the copy has a heartbeat of this replica", 1}, {"it has none", 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db := srv.open(t)
+			for range tc.looks {
+				look(t, s)
+			}
+			dump := copyOf(t, srv, db)
+			for range 3 {
+				look(t, s)
+			}
+			held := s.heart.last // what the look judged
+			restoreCopy(t, srv, db, dump)
+			must(t, s.beat(ctx, held, time.Now()))
+			lookFinds(t, s, 2)
+			look(t, s)
+		})
+	}
+}
+
+// An asynchronous failover can lose a replica's own write and leave the sequence above its mark, as
+// PostgreSQL logs the sequence up to 32 values ahead: seen on 18.4 with a standby cut off before the
+// last writes, then promoted. So the heartbeat alone decides. Losing one warns, with what to repeat,
+// and signs nobody out: an idle store loses as much. Losing two is a restore. A loss within one
+// heartbeat leaves no trace, a known gap (docs/security-posture.md). No API loses a committed row, so the
+// older values put back and setval stand in for the failover.
+func onlyTheHeartbeatShowsWhatAFailoverLost(t *testing.T, srv *server) {
+	for _, tc := range []struct {
+		back             int // heartbeats lost
+		restored, warned bool
+	}{{0, false, false}, {1, false, true}, {2, true, false}} {
+		t.Run(fmt.Sprint(tc.back, " heartbeats lost"), func(t *testing.T) {
+			db := srv.newDatabase(t)
+			s, logs := openLogged(t, srv, db)
+			c := srv.conn(t, db)
+			var held []int64
+			for range 3 {
+				look(t, s)
+				var v int64
+				must(t, c.QueryRow(ctx, "SELECT value FROM meta WHERE key = $1", s.heart.key).Scan(&v))
+				held = append(held, v)
+			}
+			spend(t, s, "lost", 2)
+			_, err := c.Exec(ctx, "DELETE FROM spent_logins")
+			must(t, err)
+			_, err = c.Exec(ctx, "UPDATE meta SET value = $1 WHERE key = $2", held[len(held)-1-tc.back], s.heart.key)
+			must(t, err)
+			_, err = c.Exec(ctx, "SELECT setval('store_writes', $1)", storeWrites(t, c)+28)
+			must(t, err)
+			if restored, _, err := s.CheckRestore(ctx); err != nil || restored != tc.restored {
+				t.Fatalf("restored=%v, %v; want %v", restored, err, tc.restored)
+			}
+			look(t, s)
+			out, want := logs.String(), 0
+			if tc.warned {
+				want = 1
+			}
+			if n := strings.Count(out, `"reason":"store_heartbeat_lost"`); n != want || tc.warned && (!strings.Contains(out, "may be lost too") || !strings.Contains(out, "byward revoke-all --yes")) {
+				t.Errorf("%d warnings, want %d, saying that writes may be lost and naming revoke-all:\n%s", n, want, out)
+			}
+		})
+	}
+}
+
+// Only a replica's looks store a heartbeat, one row each, and take no store_writes value: an operator
+// command, which looks for no restore, leaves none.
+func onlyAReplicasLooksStoreItsHeartbeat(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	c := srv.conn(t, db)
+	rows := func() (n int) {
+		must(t, c.QueryRow(ctx, "SELECT count(*) FROM meta WHERE key LIKE $1", heartbeatPrefix+"%").Scan(&n))
+		return n
+	}
+	if _, err := s.NewEpoch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(); n != 0 {
+		t.Fatalf("%d heartbeats after an operator's new epoch, want none", n)
+	}
+	before := storeWrites(t, c)
+	look(t, s)
+	look(t, s)
+	if n, got := rows(), storeWrites(t, c); n != 1 || got != before {
+		t.Fatalf("after two looks: %d heartbeats and %d store_writes values taken, want 1 and none", n, got-before)
+	}
+}
+
+// Collect drops the heartbeat of a replica gone for 7 days and no other row of meta.
+func collectDropsOnlyOldHeartbeats(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	c := srv.conn(t, db)
+	now := time.Now()
+	_, err := c.Exec(ctx, "INSERT INTO meta (key, value) VALUES ('heartbeat:old', $1), ('heartbeat:young', $2)",
+		now.Add(-heartbeatRetention).UnixMicro(), now.Add(-heartbeatRetention+time.Minute).UnixMicro())
+	must(t, err)
+	must(t, s.Collect(ctx, now))
+	rows, err := c.Query(ctx, "SELECT key FROM meta ORDER BY key")
+	must(t, err)
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	must(t, err)
+	if want := []string{"epoch", "heartbeat:young"}; !slices.Equal(keys, want) {
+		t.Fatalf("meta after Collect: %v, want %v", keys, want)
+	}
+}
+
 // A replica whose first check comes after the restore still starts the new epoch: it has seen the
 // epoch since Open.
 func aReplicasFirstCheckFindsARestore(t *testing.T, srv *server) {
@@ -1018,9 +1421,7 @@ func aRestartedReplicasCollectionMarksItForARestore(t *testing.T, srv *server) {
 	b := srv.openOn(t, db)      // the restarted replica
 	must(t, b.Collect(ctx, t0)) // runBackground collects at once
 	restoreCopy(t, srv, db, dump)
-	if restored, epoch, err := b.CheckRestore(ctx); err != nil || !restored || epoch != 2 {
-		t.Fatalf("a restore after a restarted replica's collection: restored=%v epoch=%d, %v; want epoch 2 started", restored, epoch, err)
-	}
+	lookFinds(t, b, 2)
 }
 
 // After a crash the sequence may lose values no transaction committed (postgresql.org/docs/current/
@@ -1186,12 +1587,9 @@ func aReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant(t *testing.T, s
 	must(t, s.RememberConsent(ctx, consent))
 	must(t, s.PutRefreshToken(ctx, tok(1)))
 	must(t, s.RotateRefreshToken(ctx, store.RotateRequest{Old: tok(1).Hash, Next: tok(2), Now: t0.Add(time.Minute)}))
-	if _, err := srv.conn(t, db).Exec(ctx, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'revocation refused by the test'; END $$;
-		CREATE TRIGGER refuse BEFORE INSERT ON revocations FOR EACH ROW EXECUTE FUNCTION refuse()`); err != nil {
-		t.Fatal(err)
-	}
+	refuseOn(t, srv, db, "INSERT", "revocations")
 	err := s.RotateRefreshToken(ctx, store.RotateRequest{Old: tok(1).Hash, Next: tok(3), Now: t0.Add(2 * time.Minute)})
-	if err == nil || errors.Is(err, store.ErrReused) || !strings.Contains(err.Error(), "revocation refused by the test") {
+	if err == nil || errors.Is(err, store.ErrReused) || !strings.Contains(err.Error(), "refused by the test") {
 		t.Fatalf("reuse with a failing revocation = %v, want the trigger's refusal", err)
 	}
 	if _, err := s.Grant(ctx, "g"); err != nil {

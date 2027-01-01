@@ -163,3 +163,30 @@ replica as §6 of the #227 amendment had them.
    sight but does not hide an IPv4 address. A sweep every second, under its own advisory lock and in
    passes of at most 10,000 rows, deletes the buckets that are full again, found by an index on the
    time each is full. Rows per endpoint per replica stay below `100,000 × (1 s + refill) / refill`.
+
+## Amendment 2027-01-01 (#1318): restores the counters missed, and crashes they took for one
+
+1. **SQLite: two counter files.** One file written before the commit made a crash between the two look like a
+   restore, and signed everyone out. Each write now puts its number in `<counter file>.next` before the commit and
+   in the counter file after it, both under SQLite's write lock. At Open, only the next-counter file ahead, by
+   one, is a write cut off: byward starts normally and warns. Anything else ahead is a restore. A copy
+   exactly one write old after a stop between the commit and the counter file looks the same as a cut-off
+   write; a warning is the price of not signing everyone out after a crash. Once committed, a write is a success even
+   when the counter file cannot be written, which is logged: the next-counter file has its number, so only a
+   copy exactly one write old is then missed, with the same warning.
+2. **SQLite: after a restore the counter goes on from the highest number seen,** not from the copy's, so a second
+   restore, from a newer copy than the first, is found too.
+3. **PostgreSQL: a heartbeat per replica, beside the sequence.** The sequence misses a restore that lost only
+   another process's writes (an operator command), or that enough new writes followed. Each replica keeps a row
+   in `meta` with a new value after each look, every 5 s, and must find its last value again. It takes no
+   `store_writes` value. Exactly one value back is logged, not taken for a restore: an asynchronous failover of an
+   idle store loses that much, and must not sign everyone out. That includes no row after a single heartbeat, in the first 5 s after a
+   start. A sequence behind the replica's own writes stays a restore in each case. It corrects §5 of the amendment of
+   2026-11-13: a failover that lost committed writes is not always seen in the sequence, since PostgreSQL logs it up
+   to 32 values ahead. The row of a replica gone for 7 days is collected.
+   Operator commands store none.
+4. **No schema change.** v0.10 ignores the next-counter file and the heartbeats, so either version runs on the other's
+   store, with the detection of the version that runs. A backup restored while v0.10 runs leaves a next-counter
+   file that is too high: it must be deleted, or the next upgrade takes it for a restore.
+5. **`new-epoch` stays PostgreSQL's.** For a restore SQLite cannot find, `revoke-all` does the same and also ends
+   access tokens; its refusal says so.
