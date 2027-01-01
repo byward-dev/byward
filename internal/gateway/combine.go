@@ -11,7 +11,8 @@ import (
 // after a write of one that failed.
 const combineFor = time.Second
 
-// combined are the list changes the upstreams sent that wait to be told, so an upstream that sends many
+// combined are the list changes the upstreams sent that wait to be told, and for a shutdown how many of all
+// changes, recoveries included, were not written (tell). They wait so an upstream that sends many
 // costs each caller concerned at most one message per stream and one store write, per kind and round
 // (ADR-0036 §10 as amended, #1312). This replica's streams don't wait for the store: a change is first in
 // streams, then in writes.

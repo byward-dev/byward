@@ -21,6 +21,18 @@ func received(ch <-chan ListChange) []ListChange {
 	}
 }
 
+// subscribeEach subscribes each of callers, users by subject, to g's changes until the test ends.
+func subscribeEach(t *testing.T, g *Gateway, callers ...string) map[string]<-chan ListChange {
+	t.Helper()
+	subs := map[string]<-chan ListChange{}
+	for _, who := range callers {
+		ch, cancel := g.c.Changes.Subscribe("g", "user\x00"+who)
+		t.Cleanup(cancel)
+		subs[who] = ch
+	}
+	return subs
+}
+
 // A caller's change reaches that caller's subscriptions at its resource only, never another
 // caller's or another resource's (invariant 13); a public change reaches every subscription of the
 // resource, and none of another.

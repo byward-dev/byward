@@ -47,7 +47,7 @@ func (g *Gateway) announce(caller, upstream string, k *Kind) {
 }
 
 // tell is announce for a caller whose list on this replica is new already: its streams here, and every
-// other replica, are told. Once Close began, the first write that fails is the last one (giveUp): Close
+// other replica, are told. Once Close began, the first write begun since that fails is the last one (giveUp): Close
 // waits for what tells changes one after another, which would otherwise hold it up for publishTimeout each.
 func (g *Gateway) tell(caller, upstream string, k *Kind) {
 	g.toStreams(caller, upstream, k)
