@@ -110,6 +110,27 @@ func TestAnIDJAGIsRedeemedForOneAccessToken(t *testing.T) {
 	wantFields(t, "token_issued", recs[0], map[string]any{"grant_origin": "id-jag", "client_id": clientID, "user_key": "user-1", "grant_id": g.ID})
 }
 
+// usedClient counts its uses (useRecorder).
+type usedClient struct {
+	registration.Client
+	uses *int
+}
+
+func (c usedClient) RecordUse(context.Context, time.Time) error { *c.uses++; return nil }
+
+// A client that redeems ID-JAGs is one in use, as one that redeems a code is: each redemption tells its
+// registry so, and a refused one does not (#1406).
+func TestAnIDJAGRedemptionRecordsTheClientsUse(t *testing.T) {
+	uses := 0
+	e := newEnv(t, withIDJAGs(newIDJAGs()), wrapClients(func(c registration.Client) registration.Client { return usedClient{c, &uses} }))
+	if status, body := e.tokenAnswer(t, redeemIDJAGForm(url.Values{"assertion": {"another"}})); status != http.StatusBadRequest || uses != 0 {
+		t.Fatalf("a refused ID-JAG: %d %v, %d uses, want none", status, body["error"], uses)
+	}
+	if status, body := e.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusOK || uses != 1 {
+		t.Fatalf("%d %v, %d uses, want one", status, body["error"], uses)
+	}
+}
+
 // An ID-JAG's access token carries the roles and groups its resource's caller sets name, as a sign-in's
 // does, though the resource asserts none (ADR-0036 §11): its tool permissions decide on them.
 func TestAnIDJAGsTokenCarriesTheCallerSetsClaims(t *testing.T) {

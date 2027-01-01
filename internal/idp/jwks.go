@@ -33,7 +33,8 @@ var ErrKeysUnavailable = errors.New("idp: JWKS unavailable")
 
 // ErrNotSent is wrapped by the error of a Fetcher's client that did not send the request, for a limit
 // of its own (registration.FetchLimits). A KeySet does not count it as a fetch, so its next lookup
-// tries again instead of waiting for MinJWKSRefresh, and uses no key past JWKSReloadAge for it.
+// tries again instead of waiting for MinJWKSRefresh, and uses no key past JWKSReloadAge for it, nor one that a
+// failed reload before it ended (Freshness).
 var ErrNotSent = errors.New("idp: request not sent")
 
 // ErrUnknownKey is wrapped by KeySet.Key when the JWKS, as last fetched, has no key for the kid, or
@@ -48,9 +49,18 @@ type reloadKey struct{}
 // of the client may count apart from the first request for a JWKS.
 func Reloading(ctx context.Context) bool { return ctx.Value(reloadKey{}) != nil }
 
-// KeySet caches a JWKS. It is loaded again for an unknown kid, once it is JWKSReloadAge old and once it
-// moved (MovedTo), at most once per MinJWKSRefresh for all together; the last good set stays in use when
-// a reload fails, until it is MaxJWKSAge old. The refetch runs once at a time in the background, detached
+// Freshness is how old a KeySet's keys may be for one lookup (KeyAt), so that callers with different
+// rules can share a set. A reload that was not sent (ErrNotSent) leaves keys in use until they are
+// JWKSReloadAge old, or Failed if that is less and a reload was sent and failed since they were loaded.
+type Freshness struct {
+	Reload time.Duration // the age at which the keys are loaded again though the key asked for is there
+	Failed time.Duration // the age up to which they are used when a reload was sent and failed
+}
+
+// KeySet caches a JWKS. It is loaded again for an unknown kid, once it is JWKSReloadAge old (or as old as
+// the lookup's Freshness says) and once it moved (MovedTo), at most once per MinJWKSRefresh for all
+// together; the last good set stays in use when a reload fails, until it is MaxJWKSAge old (or as old as
+// the Freshness says). The refetch runs once at a time in the background, detached
 // from any caller's context, so a caller that goes away neither cancels it nor uses up the interval;
 // lookups of a cached key wait for it only as awaitReload says.
 type KeySet struct {
@@ -61,15 +71,12 @@ type KeySet struct {
 	mu      sync.Mutex
 	keys    jose.JSONWebKeySet
 	loaded  time.Time     // when keys was fetched; zero before the first success
-	due     time.Time     // when keys is to be loaded again: JWKSReloadAge after loaded, or once it moved
+	moved   time.Time     // since when keys is to be loaded again because it moved; zero when it has not
 	movedTo string        // the URL MovedTo gave last, "" for none
 	tried   time.Time     // when the last fetch ended, failed or not; zero before the first
 	lastErr error         // the last refetch's error, nil after a success
+	failed  bool          // a reload was sent and failed since loaded
 	running chan struct{} // closed when the in-flight refetch ends; nil when none runs
-
-	// prior is what the set this one renews had loaded, and when (Renewed).
-	prior       jose.JSONWebKeySet
-	priorLoaded time.Time
 
 	log *slog.Logger // nil: failed reloads are not logged
 
@@ -89,20 +96,6 @@ func NewKeySet(f *Fetcher, url string, now func() time.Time) *KeySet {
 // comes on top of the Fetcher's budget and its context has no deadline. One load at a time calls it.
 func NewLocatedKeySet(f *Fetcher, locate func(context.Context) string, now func() time.Time) *KeySet {
 	return &KeySet{fetch: f, locate: locate, now: now}
-}
-
-// Renewed is a KeySet for the same JWKS that loads it anew. While its first request is held back
-// (ErrNotSent), it answers with k's keys until they are JWKSReloadAge old, so that a caller that renews
-// a set does not lose working keys to a limit of its own. Once a request is sent, its outcome alone counts.
-func (k *KeySet) Renewed() *KeySet {
-	n := NewLocatedKeySet(k.fetch, k.locate, k.now)
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	n.prior, n.priorLoaded = k.keys, k.loaded
-	if k.loaded.IsZero() {
-		n.prior, n.priorLoaded = k.prior, k.priorLoaded
-	}
-	return n
 }
 
 // LastRequest is when the last request for the JWKS ended, now while one runs, and zero before the
@@ -131,23 +124,30 @@ func (k *KeySet) MovedTo(url string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.movedTo = url
-	if now := k.now(); now.Before(k.due) {
-		k.due = now
+	if k.moved.IsZero() {
+		k.moved = k.now()
 	}
 }
 
-// Key returns the public key for kid ("" matches a set with a single key). A cached key is returned
-// without waiting, unless its set is due for a reload (awaitReload): then the caller waits for that one,
-// at most locate's time and the Fetcher's budget, and gets the cached key if ctx ends first, or if the
-// reload fails and the set is not MaxJWKSAge old by then. A reload that was not sent (ErrNotSent) is no
-// failure of the IdP's: it leaves no key in use past JWKSReloadAge. If the key is absent and the last
-// fetch failed, or ctx ends while waiting for the refetch, the error wraps ErrKeysUnavailable (and
-// ctx.Err() in the latter case); otherwise it wraps ErrUnknownKey.
+// Key is KeyAt by the rule for an IdP's keys: loaded again once JWKSReloadAge old, and used until
+// MaxJWKSAge old when that fails.
 func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) {
+	return k.KeyAt(ctx, kid, Freshness{Reload: JWKSReloadAge, Failed: MaxJWKSAge})
+}
+
+// KeyAt returns the public key for kid ("" matches a set with a single key). A cached key is returned
+// without waiting, unless its set is due for a reload (awaitReload): then the caller waits for that one,
+// at most locate's time and the Fetcher's budget, and gets the cached key if ctx ends first or the
+// reload fails, while the set is younger than f.Failed. A reload that was not sent (ErrNotSent) is no
+// failure of the IdP's: it leaves no key in use past JWKSReloadAge, and brings none back that a failed
+// reload ended (Freshness). If the key is absent or too old and
+// the last fetch failed, or ctx ends while waiting for the refetch, the error wraps ErrKeysUnavailable
+// (and ctx.Err() in the latter case); otherwise it wraps ErrUnknownKey.
+func (k *KeySet) KeyAt(ctx context.Context, kid string, f Freshness) (*jose.JSONWebKey, error) {
 	k.mu.Lock()
 	now := k.now()
-	key := k.lookup(kid, now)
-	if key != nil && now.Before(k.due) {
+	key := lookup(k.keys, kid)
+	if key != nil && now.Before(k.due(f)) {
 		k.mu.Unlock()
 		return key, nil
 	}
@@ -155,18 +155,21 @@ func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) 
 	if running == nil {
 		if !k.tried.IsZero() && now.Sub(k.tried) < MinJWKSRefresh {
 			defer k.mu.Unlock()
-			return k.found(key, kid)
+			return k.found(kid, f)
 		}
 		running = make(chan struct{})
 		k.running = running
 		// Detached from cancellation so a departing caller cannot abort the shared refetch.
 		detached := context.WithoutCancel(ctx)
-		if !k.loaded.IsZero() || !k.priorLoaded.IsZero() {
+		if !k.loaded.IsZero() {
 			detached = context.WithValue(detached, reloadKey{}, true)
 		}
 		go k.refetch(detached, running)
 	}
-	if key != nil && !k.awaitReload(now) {
+	if key != nil && now.Sub(k.loaded) >= f.Failed {
+		key = nil // of use only if the reload brings it again, or is not sent
+	}
+	if key != nil && !k.awaitReload(now, f) {
 		k.mu.Unlock()
 		return key, nil
 	}
@@ -186,7 +189,16 @@ func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) 
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.found(k.lookup(kid, k.now()), kid)
+	return k.found(kid, f)
+}
+
+// due is when the set is to be loaded again for a lookup with f. Caller holds k.mu.
+func (k *KeySet) due(f Freshness) time.Time {
+	due := k.loaded.Add(f.Reload)
+	if !k.moved.IsZero() && k.moved.Before(due) {
+		return k.moved
+	}
+	return due
 }
 
 // awaitReload reports whether a caller whose key is cached waits for the reload its set is due for. It
@@ -196,19 +208,23 @@ func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) 
 // does again: that is no outage, and found then refuses the key. Lookups between a failed reload and the
 // end of the next one still get the key, as no one knows yet that a limit holds that one back. Caller
 // holds k.mu.
-func (k *KeySet) awaitReload(now time.Time) bool {
-	return k.lastErr == nil || errors.Is(k.lastErr, ErrNotSent) || k.tried.Before(k.due) || now.Sub(k.tried) >= JWKSReloadAge
+func (k *KeySet) awaitReload(now time.Time, f Freshness) bool {
+	return k.lastErr == nil || errors.Is(k.lastErr, ErrNotSent) || k.tried.Before(k.due(f)) || now.Sub(k.tried) >= JWKSReloadAge
 }
 
-// found is Key's answer for key, the lookup of kid. Caller holds k.mu.
-func (k *KeySet) found(key *jose.JSONWebKey, kid string) (*jose.JSONWebKey, error) {
-	if errors.Is(k.lastErr, ErrNotSent) {
-		now := k.now()
-		switch {
-		case key != nil && now.Sub(k.loaded) >= JWKSReloadAge:
-			key = nil // or whoever uses the limit up would keep a withdrawn key in use (#1308)
-		case key == nil && now.Sub(k.priorLoaded) < JWKSReloadAge:
-			key = lookup(k.prior, kid)
+// found is KeyAt's answer once no reload is to be waited for. Caller holds k.mu.
+func (k *KeySet) found(kid string, f Freshness) (*jose.JSONWebKey, error) {
+	key, now := lookup(k.keys, kid), k.now()
+	if k.lastErr != nil && !now.Before(k.due(f)) {
+		limit := f.Failed
+		if errors.Is(k.lastErr, ErrNotSent) {
+			limit = JWKSReloadAge // or whoever uses the limit up would keep a withdrawn key in use (#1308)
+			if k.failed {
+				limit = min(limit, f.Failed) // or they would bring back a key that failure ended (#1406)
+			}
+		}
+		if now.Sub(k.loaded) >= limit {
+			key = nil
 		}
 	}
 	if key != nil {
@@ -225,14 +241,13 @@ func (k *KeySet) refetch(parent context.Context, done chan struct{}) {
 	set, url, err := k.safeLoad(parent)
 	k.mu.Lock()
 	if k.lastErr = err; !errors.Is(err, ErrNotSent) {
-		k.tried = k.now()
-		k.prior, k.priorLoaded = jose.JSONWebKeySet{}, time.Time{}
+		k.tried, k.failed = k.now(), err != nil
 	}
 	log, reason := k.log, ""
 	if err == nil {
-		k.keys, k.loaded, k.due = set, k.tried, k.tried.Add(JWKSReloadAge)
+		k.keys, k.loaded, k.moved = set, k.tried, time.Time{}
 		if k.movedTo != "" && k.movedTo != url {
-			k.due = k.tried // the keys moved while this load ran
+			k.moved = k.tried // the keys moved while this load ran
 		}
 	} else {
 		reason = k.failedReload()
@@ -393,14 +408,6 @@ func SigningKeys(set jose.JSONWebKeySet) int {
 		}
 	}
 	return n
-}
-
-// lookup finds kid in the cached set, unless the set is MaxJWKSAge old. Caller holds k.mu.
-func (k *KeySet) lookup(kid string, now time.Time) *jose.JSONWebKey {
-	if now.Sub(k.loaded) >= MaxJWKSAge {
-		return nil
-	}
-	return lookup(k.keys, kid)
 }
 
 func lookup(set jose.JSONWebKeySet, kid string) *jose.JSONWebKey {

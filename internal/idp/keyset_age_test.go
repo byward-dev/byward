@@ -202,12 +202,43 @@ func TestASlowJWKSDelaysCallersOnceByAtMostOneFetch(t *testing.T) {
 	})
 }
 
+// Whether a caller has waited for the outage already goes by its own rule, not by the one for an IdP's keys.
+func TestAnOutageCostsOneWaitByTheLookupsRule(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		u.down, u.delay = true, 2*time.Second
+		for i, want := range []time.Duration{2 * time.Second, 0, 0} {
+			time.Sleep(time.Minute)
+			start := time.Now()
+			if _, err := ks.KeyAt(t.Context(), "a", Freshness{Reload: time.Minute, Failed: MaxJWKSAge}); err != nil || time.Since(start) != want {
+				t.Errorf("caller %d: %v after %v, want the key after %v", i+1, err, time.Since(start), want)
+			}
+			time.Sleep(3 * time.Second) // the reload ends
+		}
+	})
+}
+
 func TestASetThatTurnsADayOldDuringTheWaitIsNoLongerUsed(t *testing.T) {
 	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		time.Sleep(24*time.Hour - 2*time.Second)
 		u.delay = time.Hour
 		if got := keyState(ks, "a"); got != "unavailable" {
 			t.Fatalf("%s, want unavailable", got)
+		}
+	})
+}
+
+// A caller that need not wait during an outage gets no key from a set exactly a day old either.
+func TestASetADayOldIsNotUsedWithoutAWait(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		start := time.Now()
+		u.down = true
+		time.Sleep(MaxJWKSAge - 30*time.Minute)
+		if got := keyState(ks, "a"); got != "ok" {
+			t.Fatalf("half an hour before: %s, want ok", got)
+		}
+		time.Sleep(time.Until(start.Add(MaxJWKSAge)))
+		if got := keyState(ks, "a"); got != "unavailable" {
+			t.Fatalf("at a day: %s, want unavailable", got)
 		}
 	})
 }

@@ -558,7 +558,7 @@ type useRecorder interface {
 	RecordUse(ctx context.Context, now time.Time) error
 }
 
-// recordUse tells the client of a code redemption or a refresh (useRecorder); a failure is
+// recordUse tells the client of a code or ID-JAG redemption or a refresh (useRecorder); a failure is
 // logged, never a reason to fail the token request.
 func (b *Broker) recordUse(ctx context.Context, client registration.Client, now time.Time) {
 	ctx, cancel := detached(ctx) // the client did authenticate: its registration slides whatever the request's end (#693)

@@ -76,8 +76,8 @@ type MetadataFetcher interface {
 // CIMDConfig configures the CIMD registry.
 type CIMDConfig struct {
 	Fetch MetadataFetcher
-	// KeysClient fetches jwks_uri; it must be the SSRF guard's client, held to FetchLimits.
-	KeysClient *http.Client
+	// Keys holds the key sets at clients' jwks_uris, shared with the DCR registry.
+	Keys *KeySets
 	// TrustedHosts are CIMD hosts the operator vouches for (trust level verified); AllowedHosts,
 	// when non-empty, are the only other hosts accepted. Exact, lower-case ASCII host names.
 	TrustedHosts, AllowedHosts []string
@@ -105,7 +105,7 @@ type cimdEntry struct {
 	client           *cimdClient
 	fetched, expires time.Time
 	attempted, used  time.Time // the last fetch attempt and the last lookup
-	signedIn         bool      // the client redeemed a code or refreshed (recordUse)
+	signedIn         bool      // the client redeemed a code or an ID-JAG, or refreshed (recordUse)
 }
 
 // attempt is a fetch of a URL with no valid copy. A definite failure's error is repeated, not
@@ -299,13 +299,8 @@ func (r *CIMDRegistry) fetch(ctx context.Context, id, host string, now time.Time
 		r.cfg.Observe(FetchInvalid)
 		return nil, r.drop(id, fmt.Errorf("%w: %s: %v", ErrMetadataRefused, host, err))
 	}
-	r.mu.Lock()
-	var held *cimdClient
-	if e := r.entries[id]; e != nil {
-		held = e.client
-	}
-	r.mu.Unlock()
-	c := r.build(id, host, meta, held)
+	ttl := cacheTTL(res.Header)
+	c := r.build(id, host, meta, ttl)
 	r.cfg.Observe(FetchOK)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -314,7 +309,7 @@ func (r *CIMDRegistry) fetch(ctx context.Context, id, host string, now time.Time
 	if len(r.entries) >= MaxCIMDEntries && old == nil {
 		r.evictOne()
 	}
-	r.entries[id] = &cimdEntry{client: c, fetched: now, expires: now.Add(cacheTTL(res.Header)), attempted: now, used: now, signedIn: old != nil && old.signedIn}
+	r.entries[id] = &cimdEntry{client: c, fetched: now, expires: now.Add(ttl), attempted: now, used: now, signedIn: old != nil && old.signedIn}
 	return c, nil
 }
 
@@ -335,6 +330,14 @@ func (r *CIMDRegistry) recordUse(id string) {
 	if e := r.entries[id]; e != nil {
 		e.signedIn = true
 	}
+}
+
+// signedIn reports whether the client's held document is one recordUse marked.
+func (r *CIMDRegistry) signedIn(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.entries[id]
+	return e != nil && e.signedIn
 }
 
 func (r *CIMDRegistry) staleOr(id string, now time.Time, err error) (*cimdClient, error) {
@@ -391,26 +394,18 @@ func (r *CIMDRegistry) pruneAttempts(now time.Time) {
 	}
 }
 
-// build is the client m describes. Its key set renews held's, the client's until now (nil for none), when
-// that is at the same jwks_uri: so that it keeps its keys while the limits hold the request for them
-// back.
-func (r *CIMDRegistry) build(id, host string, m *clientMetadata, held *cimdClient) *cimdClient {
+// build is the client m describes, whose document is cached for ttl. Its keys are loaded again at that
+// age, an hour at most, and are used for a day when that fails, as the document is (MaxCIMDStale).
+func (r *CIMDRegistry) build(id, host string, m *clientMetadata, ttl time.Duration) *cimdClient {
 	trust := Domain
 	if r.trusted[host] {
 		trust = Verified
 	}
-	c := &cimdClient{host: host, recordUse: func() { r.recordUse(id) }}
 	keysAt := func(uri string) idp.KeySource {
-		c.keysURI = uri
-		if held != nil && held.keysURI == uri {
-			c.fetchedKeys = held.fetchedKeys.Renewed()
-		} else {
-			c.fetchedKeys = idp.NewKeySet(&idp.Fetcher{Client: r.cfg.KeysClient}, uri, r.cfg.Now)
-		}
-		return c.fetchedKeys
+		return clientKeySet{sets: r.cfg.Keys, uri: uri, rule: idp.Freshness{Reload: min(ttl, idp.JWKSReloadAge), Failed: idp.MaxJWKSAge}, inUse: func() bool { return r.signedIn(id) }}
 	}
-	c.metadataClient = newMetadataClient(id, m, trust, r.cfg.Deny, keysAt, r.cfg.JTI)
-	return c
+	return &cimdClient{metadataClient: newMetadataClient(id, m, trust, r.cfg.Deny, keysAt, r.cfg.JTI), host: host,
+		recordUse: func() { r.recordUse(id); r.cfg.Keys.recordUse(m.jwksURI) }}
 }
 
 // clientKeys applies the registered-JWKS rules (public keys, RSA at least MinRSABits) to keys
@@ -449,14 +444,13 @@ func cacheTTL(h http.Header) time.Duration {
 // cimdClient is a client described by a Client ID Metadata Document.
 type cimdClient struct {
 	metadataClient
-	host        string
-	keysURI     string      // the document's jwks_uri, and the key set from there
-	fetchedKeys *idp.KeySet // nil without a jwks_uri
-	recordUse   func()
+	host      string
+	recordUse func()
 }
 
-// RecordUse has the registry keep the client's document before those of clients nobody signed in
-// with. The broker calls it when the client redeems a code or refreshes, as dcrClient's.
+// RecordUse has the registry keep the client's document, and the key set at its jwks_uri, before those
+// of clients nobody signed in with. The broker calls it when the client redeems a code or an ID-JAG, or
+// refreshes, as dcrClient's.
 func (c *cimdClient) RecordUse(context.Context, time.Time) error {
 	c.recordUse()
 	return nil

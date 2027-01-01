@@ -335,7 +335,7 @@ func TestCIMDClientsAuthenticateWithAnyListedMethod(t *testing.T) {
 				keysClient = &http.Client{Transport: rewrite(tc.keysFrom)}
 			}
 			f := &fakeFetch{replies: map[string][]reply{cimdID: {{body: doc(tc.fields)}}}}
-			r := NewCIMDRegistry(CIMDConfig{Fetch: f, KeysClient: keysClient, JTI: e.jti, Now: func() time.Time { return now }})
+			r := NewCIMDRegistry(CIMDConfig{Fetch: f, Keys: NewKeySets(keysClient, func() time.Time { return now }), JTI: e.jti, Now: func() time.Time { return now }})
 			c, err := r.Client(context.Background(), cimdID)
 			if err != nil {
 				t.Fatal(err)

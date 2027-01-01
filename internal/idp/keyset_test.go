@@ -420,61 +420,85 @@ func TestKeySetPastAnHourIsUnavailableOnceAReloadAfterAFailedOneIsNotSent(t *tes
 	}
 }
 
-// A renewed key set answers with the old set's keys only while its own request is held back, and for an
-// hour after they were loaded (#1308).
-func TestARenewedKeySetUsesTheOldKeysOnlyWhileItsRequestIsNotSent(t *testing.T) {
+// A lookup brings its own rule (#1406): once the keys are f.Reload old they are loaded again, and used until
+// f.Failed old while that fails, or JWKSReloadAge old while it is not sent. A zero Failed uses none.
+func TestKeyAtGoesByTheLookupsRule(t *testing.T) {
+	minute, hour := Freshness{Reload: time.Minute}, Freshness{Reload: time.Hour, Failed: MaxJWKSAge}
 	for name, tc := range map[string]struct {
-		age   time.Duration // of the old keys, at the lookup
-		sent  bool          // a request went out first, and failed
-		found bool
+		rule          Freshness
+		age           time.Duration
+		sent          bool // the reload is sent, and fails
+		found, reload bool
 	}{
-		"held back":                       {age: time.Minute, found: true},
-		"held back, just under an hour":   {age: time.Hour - time.Nanosecond, found: true},
-		"held back, at an hour":           {age: time.Hour},
-		"sent and failed, then held back": {age: time.Minute, sent: true},
+		"younger than Reload":             {minute, time.Minute - time.Nanosecond, true, true, false},
+		"failed, no Failed":               {minute, time.Minute, true, false, true},
+		"failed, younger than Failed":     {hour, MaxJWKSAge - time.Nanosecond, true, true, true},
+		"failed, at Failed":               {hour, MaxJWKSAge, true, false, true},
+		"not due for the other rule":      {hour, time.Minute, true, true, false},
+		"not sent, no Failed":             {minute, time.Hour - time.Nanosecond, false, true, true},
+		"not sent, no Failed, at an hour": {minute, time.Hour, false, false, true},
+		"not sent, at an hour":            {hour, time.Hour, false, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := fakeidp.New(t, fakeidp.Generic)
 			js := newJWKSServer(t, f)
 			limited, fetcher := limitedFetcher()
 			c := testClock()
-			old := NewKeySet(fetcher, js.srv.URL, c.Now)
+			ks := NewKeySet(fetcher, js.srv.URL, c.Now)
 			kid := jwksKid(t, f)
-			if _, err := old.Key(context.Background(), kid); err != nil {
+			if _, err := ks.KeyAt(context.Background(), kid, tc.rule); err != nil {
 				t.Fatal(err)
 			}
-			renewed := old.Renewed()
-			if tc.sent {
-				js.fail.Store(true)
-				if _, err := renewed.Key(context.Background(), kid); !errors.Is(err, ErrKeysUnavailable) || errors.Is(err, ErrNotSent) {
-					t.Fatalf("the failed request: %v, want its failure, not the old keys", err)
-				}
-			}
-			limited.refusing.Store(true)
+			js.fail.Store(true)
+			limited.refusing.Store(!tc.sent)
 			c.Advance(tc.age)
-			for range 2 { // renewed again before it loaded anything, it passes the old keys on
-				if _, err := renewed.Key(context.Background(), kid); (err == nil) != tc.found || (err != nil && !errors.Is(err, ErrKeysUnavailable)) {
-					t.Fatalf("err = %v, want the old key %v", err, tc.found)
+			for range 2 { // the second finds the reload's outcome
+				if _, err := ks.KeyAt(context.Background(), kid, tc.rule); (err == nil) != tc.found || (err != nil && !errors.Is(err, ErrKeysUnavailable)) {
+					t.Fatalf("err = %v, want the key used: %v, else unavailable", err, tc.found)
 				}
-				renewed = renewed.Renewed()
 			}
-			if _, err := renewed.Key(context.Background(), "other"); !errors.Is(err, ErrKeysUnavailable) {
-				t.Fatalf("a key the old set lacks: %v, want unavailable", err)
-			}
-			limited.refusing.Store(false)
-			js.fail.Store(false)
-			f.RotateKeys(t)
-			f.RetireOldKeys()
-			c.Advance(MinJWKSRefresh)
-			if _, err := renewed.Key(context.Background(), kid); !errors.Is(err, ErrUnknownKey) {
-				t.Fatalf("once the JWKS is loaded without the key: %v, want it unknown", err)
-			}
-			limited.refusing.Store(true)
-			c.Advance(MinJWKSRefresh)
-			if _, err := renewed.Key(context.Background(), kid); !errors.Is(err, ErrKeysUnavailable) {
-				t.Fatalf("held back again after that: %v, want the withdrawn key still gone", err)
+			if sent := js.hits.Load() > 1; sent != (tc.reload && tc.sent) {
+				t.Fatalf("reload sent: %v, want %v", sent, tc.reload && tc.sent)
 			}
 		})
+	}
+}
+
+// A reload that is not sent brings no key back that a failed one ended, until a reload succeeds (#1406): else
+// whoever uses a limit up would undo a client's withdrawal of its key set.
+func TestAReloadThatIsNotSentBringsNoKeyBack(t *testing.T) {
+	f := fakeidp.New(t, fakeidp.Generic)
+	js := newJWKSServer(t, f)
+	limited, fetcher := limitedFetcher()
+	c := testClock()
+	ks := NewKeySet(fetcher, js.srv.URL, c.Now)
+	kid := jwksKid(t, f)
+	strict, lenient := Freshness{Reload: time.Minute}, Freshness{Reload: time.Minute, Failed: MaxJWKSAge}
+	for i, step := range []struct {
+		after           time.Duration
+		fails, held     bool
+		strict, lenient bool // the key is used
+	}{
+		{0, false, false, true, true},
+		{time.Minute, true, false, false, true},
+		{time.Minute, true, true, false, true},
+		{time.Minute, true, true, false, true},
+		{time.Minute, false, false, true, true},
+		{time.Hour - time.Nanosecond, true, true, true, true}, // no failure since the last load
+		{time.Nanosecond, true, true, false, false},
+	} {
+		c.Advance(step.after)
+		js.fail.Store(step.fails)
+		limited.refusing.Store(step.held)
+		for _, l := range []struct {
+			name string
+			rule Freshness
+			used bool
+		}{{"no Failed", strict, step.strict}, {"a day", lenient, step.lenient}} {
+			if _, err := ks.KeyAt(context.Background(), kid, l.rule); (err == nil) != l.used || (err != nil && !errors.Is(err, ErrKeysUnavailable)) {
+				t.Errorf("step %d, %s: %v, want the key used: %v, else unavailable", i, l.name, err, l.used)
+			}
+		}
 	}
 }
 

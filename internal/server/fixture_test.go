@@ -250,7 +250,7 @@ func serveCIMDFrom(t testing.TB, served *clientdocs.Server) {
 	orig := newCIMDRegistry
 	newCIMDRegistry = func(c registration.CIMDConfig) *registration.CIMDRegistry {
 		guard := ssrfguard.New(ssrfguard.Config{RootCAs: served.RootCAs, Dial: served.Dial})
-		c.Fetch, c.KeysClient = guard, guard.HTTPClient()
+		c.Fetch, c.Keys = guard, registration.NewKeySets(guard.HTTPClient(), time.Now)
 		return orig(c)
 	}
 	t.Cleanup(func() { newCIMDRegistry = orig })

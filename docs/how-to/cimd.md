@@ -71,6 +71,11 @@ temporary failure, because it is also what a site answers a sender it blocks: th
 refreshing at most 24 hours after the last successful fetch, but they aren't revoked, and work again
 if the document comes back.
 
+**To withdraw an app's keys** at a `jwks_uri`, its publisher serves a key set without them, `{"keys":[]}` for
+all. The proxy refuses them once it has loaded that set: when the keys it holds are as old as the document may be
+cached, or an hour old if that is less. Taking the key set down is slower: while requests for it fail, a 404
+included, the proxy uses the keys it holds until they are a day old.
+
 A refused app sees "This app is not registered with the proxy". If its document can't be fetched
 for now, the app sees "Try again in a minute", or HTTP 503 with `Retry-After: 60` at `/token` and `/revoke`. The proxy never redirects
 back to the app in either case. Each refusal is logged as a warning, "client metadata refused", with the client ID (when it is a valid one) and the reason: the document, or
