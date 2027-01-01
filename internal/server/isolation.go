@@ -178,7 +178,9 @@ func withSecondNames(own []ownPath, m isolation.Mounts) {
 }
 
 // entryNames are the second names of p as an entry, which a process could replace: those of the
-// directory it is in, with its name. A mount point cannot be replaced, whichever of its names has the mount.
+// directory it is in, with its name. A mount point is left out, whichever of its names has the mount: the
+// kernel lets a process rename one only from a mount namespace without that mount. An isolated process
+// shares byward's, and Landlock refuses it every mount and unmount, in a namespace of its own too.
 func entryNames(m isolation.Mounts, p string) []isolation.SecondName {
 	if m.IsMountPoint(p) {
 		return nil

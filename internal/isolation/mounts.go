@@ -134,8 +134,8 @@ func (m Mounts) SecondNames(p string) []SecondName {
 	return out
 }
 
-// IsMountPoint reports whether the resolved path p is where a mount is: the kernel lets no process
-// rename or remove it.
+// IsMountPoint reports whether the resolved path p is where a mount is: no process that has the
+// mount in its namespace can rename or remove it.
 func (m Mounts) IsMountPoint(p string) bool { return m.at(p).point == p }
 
 // below is p relative to dir, which holds it.
