@@ -21,7 +21,7 @@ const maxListenBytes = 1 << 20
 // stdio, or Close began (ADR-0036 §3 as amended: the core holds one GET listener per legacy upstream session,
 // to hear its list_changed, §10). end and forget stop it; it stops by itself once s is idle or the
 // upstream ended s. Once its caller's token is refused it only waits for s to be idle (awaitIdle); it goes on
-// once that token is not refused after all, or with the session's next request. A stdio upstream (no URL) gets none: its GET would lease the process as a stream,
+// once that token is not refused after all, or once the session has a newer identity (usedBy). A stdio upstream (no URL) gets none: its GET would lease the process as a stream,
 // which the process caps could not evict while the session lasts (§14), so its list changes reach
 // clients when their lists expire.
 //
@@ -143,7 +143,7 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 // token gets too old (resource.TokenEnd). It returns once ctx ends (#1321). The relay's endWithToken does this for
 // a direct resource's stream; this is the 2nd copy.
 func (st *upstreamState) endWith(ctx context.Context, cancel context.CancelFunc, id resource.Identity) {
-	tok := (&resource.TokenEnd{Revoked: st.revoked, Now: st.now, Every: st.keepAlive}).Stream(resource.WithIdentity(ctx, id))
+	tok := (&resource.TokenEnd{Revoked: st.revoked, Now: st.now, Every: st.keepAlive}).Stream(resource.WithIdentity(ctx, id), false)
 	defer tok.Stop()
 	for {
 		select {
@@ -176,7 +176,7 @@ func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Ide
 
 // awaitIdle waits, for a listener whose caller's identity gone has ended, until s is idle, and ends it: a quiet
 // upstream gets no other request that would notice (expire). It reports whether the listener goes on instead,
-// since s got a request after gone's last, or gone has not ended after all, asked again each RetryMax: a deny list that
+// since s has a newer identity (usedBy), or gone has not ended after all, asked again each RetryMax: a deny list that
 // could not be read for a moment says so of every token. A later request starts another listener in its place (listen).
 func (st *upstreamState) awaitIdle(ctx context.Context, s *legacySession, key string, gone *resource.Identity) bool {
 	for {

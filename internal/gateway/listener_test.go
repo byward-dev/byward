@@ -837,6 +837,55 @@ func TestARequestThatArrivesAsItsCallersOlderTokenEndsIsListenedFor(t *testing.T
 	})
 }
 
+// A session whose sign-in ended, so its listener only waits, is listened in again with the next of the caller's
+// sign-ins the upstream answers, in one GET; one it refuses opens none (#1310, #1321).
+func TestAWaitingListenerGoesOnOnlyWithASignInTheUpstreamAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		var mu sync.Mutex
+		var gets []string // the sign-in of each GET
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id, _ := resource.IdentityFrom(r.Context())
+			if r.Method == http.MethodGet {
+				mu.Lock()
+				gets = append(gets, id.GrantID)
+				mu.Unlock()
+			}
+			if id.GrantID == "refused" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			l.ServeHTTP(w, r)
+		}), func(c *Config) { c.Now, c.SessionIdle, c.Changes = time.Now, 0, NewHub() })
+		defer func() { _ = g.Close(context.Background()) }()
+		first := time.Now().Add(time.Minute)
+		for _, step := range []struct {
+			grant string
+			exp   time.Time
+			wait  time.Duration
+			gets  []string
+			open  int
+		}{
+			{"one", first, 0, []string{"one"}, 1},
+			{"", first, 2 * time.Minute, []string{"one"}, 0}, // no request: one's token expires, and the listener waits
+			{"refused", first.Add(time.Hour), time.Minute, []string{"one"}, 0},
+			{"two", first.Add(time.Hour), time.Minute, []string{"one", "two"}, 1},
+		} {
+			if step.grant != "" {
+				postID(g, resource.Identity{PrincipalType: "user", Subject: "u1", GrantID: step.grant, ExpiresAt: step.exp}, "tools/call", `"name":"l_x"`)
+			}
+			time.Sleep(step.wait)
+			synctest.Wait()
+			mu.Lock()
+			got := slices.Clone(gets)
+			mu.Unlock()
+			if _, _, open := getState(l); !slices.Equal(got, step.gets) || open != step.open {
+				t.Fatalf("after %q: GETs as %q, %d open; want %q, %d open", step.grant, got, open, step.gets, step.open)
+			}
+		}
+	})
+}
+
 // A listener that waited for its session to be idle, and goes on since a request came whose client had given up, is a
 // listener like any other: the next request leaves its GET stream open (#1321).
 func TestAListenerThatGoesOnIsNotReplacedByTheNextRequest(t *testing.T) {
