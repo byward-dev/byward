@@ -240,6 +240,8 @@ func TestThePublisherIsShownReadably(t *testing.T) {
 		"XN--BCHER-KVA.example":  "bücher.example (xn--bcher-kva.example)",
 		"xn--bcher-kva.example":  "bücher.example (xn--bcher-kva.example)",
 		"xn--bcher-kva.example.": "bücher.example (xn--bcher-kva.example)",
+		// Twenty stacked marks, which would cover the lines beside it (#1309).
+		"xn--a-4cbaaaaaaaaaaaaaaaaaaa.example": "a" + strings.Repeat("\u0316", 4) + ".example (xn--a-4cbaaaaaaaaaaaaaaaaaaa.example)",
 		// The ASCII name beside is the one the browser goes to: "_" and "--" names map as the browser
 		// maps them, not to a punycode of the full-width spelling.
 		"ｍｙ_app.example": "ｍｙ_app.example (my_app.example)",

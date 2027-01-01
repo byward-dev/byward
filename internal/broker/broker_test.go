@@ -691,8 +691,10 @@ func TestTheErrorPageShowsOnlySchemeHostAndPathOfARedirectURI(t *testing.T) {
 // A registered redirect URI may have an @ in its path: the page still says which host each one names (#1309).
 func TestTheErrorPageNamesTheHostsOfRedirectURIsWithAnAtSign(t *testing.T) {
 	for sent, want := range map[string]string{
-		"https://evil.example/@team/cb": "registered https://app.example/…, sent https://evil.example/… Reference:",
-		"https://app.example/@other/cb": "registered https://app.example/…, sent https://app.example/…; they differ in a part not shown here, such as the query Reference:",
+		"https://evil.example/@team/cb":              "registered https://app.example/…, sent https://evil.example/… Reference:",
+		"https://app.example/@other/cb":              "registered https://app.example/…, sent https://app.example/…; they differ in a part not shown here, such as the query Reference:",
+		"https://user:MESSAGE@evil.example/@team/cb": "redirect URI https://evil.example/… rejected: must not contain user information Reference:",
+		"https://evil.example/%zz@":                  "redirect URI <invalid URL> rejected: not an absolute URI Reference:",
 	} {
 		e := newEnv(t)
 		e.reg.reregister(clientID, "https://app.example/@team/cb")

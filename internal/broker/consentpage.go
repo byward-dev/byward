@@ -142,7 +142,7 @@ func redirectRefusal(err error) string {
 }
 
 // shownRedirect is raw as logging.URL shows it, or its scheme and host with "/…" when that won't show it
-// for an @ past the host, as in https://app.example/@team/cb: the reader needs the host most.
+// for an @ past the host (in the path, query or fragment), as in https://app.example/@team/cb: the reader needs the host most.
 func shownRedirect(raw string) string {
 	if shown := logging.URL(raw); shown != logging.InvalidURL {
 		return shown
@@ -165,7 +165,7 @@ func displayName(name, fallback string) string {
 	return fallback
 }
 
-// maxStackedMarks is how many combining marks cleaned leaves on one character: enough for any script, too few
+// maxStackedMarks is how many combining marks cleaned leaves on one character: enough for nearly every name, too few
 // to draw over the lines above and below.
 const maxStackedMarks = 4
 
@@ -253,7 +253,7 @@ func showHost(h string) string {
 	}
 	if !strings.ContainsFunc(h, func(r rune) bool { return r >= utf8.RuneSelf }) { // plain ASCII as written
 		if uni := host.BrowserUnicode(ascii); uni != ascii {
-			return uni + " (" + ascii + ")"
+			return cleaned(uni, len(uni)) + " (" + ascii + ")" // uncut: only its stacked marks can go
 		}
 		return h
 	}

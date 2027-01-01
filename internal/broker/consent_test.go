@@ -267,6 +267,8 @@ func TestClientNamesAreSanitisedForDisplay(t *testing.T) {
 		{"a name of only combining marks falls back", "\u0301 \u0336\u20dd", "fallback"},
 		{"more than four marks on a character go", "a" + strings.Repeat("\u0316", 9) + "b\u0301", "a" + strings.Repeat("\u0316", 4) + "b\u0301"},
 		{"a mark that goes does not start the count again", "a\u0316\u0316\u200b\u0316\u0316\u200b\u0316", "a\u0316\u0316\u0316\u0316"},
+		{"enclosing marks count too", "a" + strings.Repeat("\u20dd", 9), "a" + strings.Repeat("\u20dd", 4)},
+		{"a spacing mark does not start the count again", "\u0915\u0316\u0316\u0316\u0316\u0903\u0316", "\u0915\u0316\u0316\u0316\u0316\u0903"},
 		{"a Burmese syllable keeps its marks", "\u1019\u103c\u103d\u103e\u1031\u102c\u1037\u103a", "\u1019\u103c\u103d\u103e\u1031\u102c\u1037\u103a"},
 		{"an empty name falls back", "", "fallback"},
 		{"80 characters at most", strings.Repeat("x", 100), strings.Repeat("x", 79) + "…"},
@@ -324,6 +326,12 @@ func TestOnlyAVouchedClientsNameStandsWithoutQuotationMarks(t *testing.T) {
 		if name, own := ownName(staticClient{id: "https://app.example/client.json", name: "\u3164", trust: trust}); own != wantOwn || name != "https://app.example/client.json" {
 			t.Errorf("a client of trust %q without a name is shown as %q, its own word: %v; want its ID and %v", trust, name, own, wantOwn)
 		}
+	}
+}
+
+func TestAVouchedClientsPageDoesNotCallTheNameTheAppsOwnWord(t *testing.T) {
+	if body := newEnv(t).showConsent(t, nil).body; strings.Contains(body, "calling itself") {
+		t.Errorf("the page of an app the operator vouches for says that it calls itself so: %s", body)
 	}
 }
 
