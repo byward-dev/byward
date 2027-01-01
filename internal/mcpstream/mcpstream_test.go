@@ -100,7 +100,7 @@ func TestEachWriteIsOneFramedEvent(t *testing.T) {
 	}
 }
 
-// Each event and keep-alive sets its own deadline, WriteTimeout (30 s) from its start, and lifts it
+// Each event, keep-alive and priming event sets its own deadline, WriteTimeout (30 s) from its start, and lifts it
 // once written: a client that stops reading cannot hold a stream's goroutine past it, and a quiet
 // stream is not reset when it passes (#1200).
 func TestEachWriteIsBoundedByWriteTimeout(t *testing.T) {
@@ -144,7 +144,7 @@ func TestEachWriteIsBoundedByWriteTimeout(t *testing.T) {
 	}
 }
 
-// An event or a keep-alive that cannot be written, at its write or at its flush, records its stream
+// An event, a keep-alive or a priming event that cannot be written, at its write or at its flush, records its stream
 // as cut off with client_closed: its MCP client is gone (#533). One that is written records nothing.
 func TestAWriteThatFailsRecordsItsStreamAsClientClosed(t *testing.T) {
 	for op, do := range map[string]func(Writer) error{

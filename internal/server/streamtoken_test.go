@@ -33,8 +33,9 @@ type streamProxy struct {
 	running runningProxy
 	wired   *broker.Config
 	cfg     *config.Config
-	// getVersion is the MCP-Protocol-Version its GET streams are opened with. "", empty, which byward
-	// takes for none as an earlier client may send, has them outlive their token's expiry; 2025-11-25 has them end at it.
+	// getVersion is the MCP-Protocol-Version its GET streams are opened with: 2025-11-25 has them end
+	// at their token's expiry; "", empty, which byward takes for none as an earlier client may send,
+	// has them outlive it.
 	getVersion string
 }
 
@@ -175,8 +176,8 @@ func (p streamProxy) revokeUser(t *testing.T, n string) {
 	}
 }
 
-// userToken makes, as sealAccessFor does ones that last, user n's access tokens as the broker sealed them an hour ago, for its grant n, each
-// refused for its expiry from at.
+// userToken makes, as sealAccessFor does ones that last, user n's access tokens as the broker sealed
+// them an hour ago, for its grant n, each refused for its expiry from at.
 func (p streamProxy) userToken(t *testing.T, n string) func(at time.Time) string {
 	return func(at time.Time) string {
 		t.Helper()
@@ -280,9 +281,8 @@ func (p streamProxy) both(how string) opener {
 
 // A direct HTTP resource's GET stream and subscriptions/listen end once their token's user, grant or
 // every user is revoked, though the upstream goes on sending (#1301). Its expiry alone ends neither a listen
-// nor a GET that names no version,
-// and does not keep a later revocation from ending them. A call in flight goes on: its answer is let
-// finish.
+// nor a GET that names no version, and does not keep a later revocation from ending them. A call in
+// flight goes on: its answer is let finish.
 func TestADirectHTTPResourcesStreamsEndWhenTheirTokenIsRevokedEvenOnceExpired(t *testing.T) {
 	finish := make(chan struct{})
 	p := startStreamProxy(t, nil, append(authEnv(t), "BYWARD_UPSTREAM_URL="+pushing(t, finish).URL+"/mcp"))
@@ -347,8 +347,9 @@ func TestADirectResourcesStreamsEndWhenTheIdPRefusesTheirUsersRefresh(t *testing
 	p.refusedRefreshEndsStreams(t, p.running.s)
 }
 
-// An app-only caller has no grant: its listen, and its GET stream opened without a version, at a direct HTTP resource outlive its token's expiry and byward's
-// age bound on it, and revoke-user with its key, or revoke-all, ends them.
+// An app-only caller has no grant: its listen, and its GET stream opened without a version, at a
+// direct HTTP resource outlive its token's expiry and byward's age bound on it, and revoke-user with
+// its key, or revoke-all, ends them.
 func TestAnAppOnlyCallersStreamsEndWhenItIsRevokedEvenOnceItsTokenExpired(t *testing.T) {
 	first, second := fakeidp.NewGUID(), fakeidp.NewGUID()
 	fake := fixtureEntra(t)
