@@ -148,9 +148,33 @@ func TestAccessTokenIsRemovedWithoutTouchingTheRestOfTheQuery(t *testing.T) {
 		"x=1&access%5Ftoken=y&access_token=z&z=%20": "x=1&z=%20",
 		"q=access_token":                            "q=access_token",
 		"plain=1&b=2":                               "plain=1&b=2",
+		"a[]=1&access.token=x&&access_token[]=y&b=": "a[]=1&&b=",
+		"access+token=x&b=1":                        "b=1",
 	} {
 		if got := withoutAccessToken(raw); got != want {
 			t.Errorf("%q: got %q want %q", raw, got, want)
+		}
+	}
+}
+
+// A byte that would break the request line reaches the upstream percent-encoded, and every other byte of a query
+// that decodes as sent (#1321).
+func TestAQueryReachesTheUpstreamInAWellFormedRequestLine(t *testing.T) {
+	up := fakeupstream.New()
+	t.Cleanup(up.Close)
+	relay := relayTo(t, up, "/mcp")
+	const kept = `%20+a=~!$'()*,-./:?@[]_"<>\^{|}` + "`"
+	for raw, want := range map[string]string{
+		"a b HTTP/1.1": "a%20b%20HTTP/1.1", "q=\xff\u00e9": "q=%FF%C3%A9", "a#b": "a%23b", "a\x7f": "a%7F", "a\tb": "a%09b", kept: kept,
+		"a=1&access_token[%zz]=x": "a=1", // Go can't decode it, but qs reads it
+		"a=1&access.token=x":      "a=1", "Access_Token=x&a=1": "a=1", "[]access_token=x": "",
+	} {
+		r := httptest.NewRequest("POST", "/mcp", nil)
+		r.URL.RawQuery = raw
+		w := httptest.NewRecorder()
+		relay.ServeHTTP(w, r)
+		if got, _ := up.Last(); w.Code != http.StatusOK || got.RawQuery != want {
+			t.Errorf("%q: status %d, the upstream got %q, want %q", raw, w.Code, got.RawQuery, want)
 		}
 	}
 }
@@ -559,7 +583,8 @@ func TestAnUpstreamsInformationalResponsesCarryOnlyLinkAndTheSession(t *testing.
 // The headers the proxy set before the relay ran (CORS, the request ID, and every value of each) survive
 // an upstream's 1xx, which ReverseProxy clears the header map after, whatever final response follows:
 // the upstream's own, a failure it sends, or the relay's 502 when it hangs up. They never override a
-// header the upstream's final response sets, and the upstream's own CORS and cache headers stay dropped.
+// header the upstream's final response sets, but stand beside its Vary, and the upstream's own request ID, CORS
+// and cache headers stay dropped.
 // Lifecycle cell completes and upstream gone / after 1xx (TestTheRelayLifecycleMatrix); kept for what it pins beyond the cell.
 func TestTheProxysOwnHeadersSurviveAnUpstreamsInformationalResponse(t *testing.T) {
 	for _, tc := range []struct {
@@ -569,12 +594,14 @@ func TestTheProxysOwnHeadersSurviveAnUpstreamsInformationalResponse(t *testing.T
 	}{
 		{"a success", func(w http.ResponseWriter) {
 			w.Header().Set("Vary", "Accept")
+			w.Header().Set("X-Request-Id", "the-upstreams")
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Cache-Control", "public, max-age=600")
 			_, _ = io.WriteString(w, "{}")
 		}, http.StatusOK},
 		{"a failure", func(w http.ResponseWriter) {
 			w.Header().Set("Vary", "Accept")
+			w.Header().Set("X-Request-Id", "the-upstreams")
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Cache-Control", "public, max-age=600")
 			w.WriteHeader(http.StatusInternalServerError)
@@ -618,15 +645,19 @@ func TestTheProxysOwnHeadersSurviveAnUpstreamsInformationalResponse(t *testing.T
 			if !hinted || res.StatusCode != tc.want {
 				t.Fatalf("103 seen %v, final status %d; want a 103 then %d", hinted, res.StatusCode, tc.want)
 			}
-			if res.Header.Get("X-Request-Id") != "req-1" || !slices.Equal(res.Header.Values("Access-Control-Allow-Origin"), []string{"https://app.example"}) ||
+			if !slices.Equal(res.Header.Values("X-Request-Id"), []string{"req-1"}) || !slices.Equal(res.Header.Values("Access-Control-Allow-Origin"), []string{"https://app.example"}) ||
 				!slices.Equal(res.Header.Values("Access-Control-Expose-Headers"), []string{"Mcp-Session-Id", "X-Request-Id"}) {
 				t.Fatalf("final headers %v; want the proxy's request ID and CORS back, every value, and not the upstream's", res.Header)
 			}
 			if got := res.Header.Values("Cache-Control"); !slices.Equal(got, []string{"no-store"}) {
 				t.Fatalf("Cache-Control %q; want the proxy's no-store only, never the upstream's (#811)", got)
 			}
-			if tc.want != http.StatusBadGateway && !slices.Equal(res.Header.Values("Vary"), []string{"Accept"}) {
-				t.Fatalf("Vary %q; want the upstream's final header as it set it", res.Header.Values("Vary"))
+			wantVary := []string{"Origin", "Accept"} // as without the 103
+			if tc.want == http.StatusBadGateway {
+				wantVary = []string{"Origin"}
+			}
+			if got := res.Header.Values("Vary"); !slices.Equal(got, wantVary) {
+				t.Fatalf("Vary %q; want %q, the proxy's beside the upstream's (#1321)", got, wantVary)
 			}
 			srv.Close() // flushes the server's log
 			if strings.Contains(serverLog.String(), "superfluous") {

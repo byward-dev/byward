@@ -82,5 +82,7 @@ reserved, so it is the proxy's design choice (F13).
   which the binding seals as it always did, on a 1xx; drops an HTTP/2 upstream's interim 101 (which
   takes that hook, not the 101 refusal above, and would otherwise end the response); and puts the
   proxy's own headers (CORS, `X-Request-Id`) back on the final response, never over one it sets.
+  _Amended (#1321):_ `Vary` goes back beside the upstream's, as without a 1xx, and the relay drops an upstream's
+  `X-Request-Id`, so a client gets only the ID in byward's log.
 - In the first two cases the binding still held, since a raw ID gets 404, but the upstream's own
   session ID leaked. All three affected v0.1.0-rc.1.

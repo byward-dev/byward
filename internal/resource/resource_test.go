@@ -158,16 +158,37 @@ func TestGuardValidTokenReachesNextWithIdentity(t *testing.T) {
 }
 
 func TestGuardTokenSentTwice(t *testing.T) {
-	r := httptest.NewRequest("POST", "/mcp?access_token=q", nil)
-	r.Header.Set("Authorization", "Bearer good")
-	if w := serve(Guard(meta(), fakeValidator{}, nil, reached), r); w.Code != 400 {
-		t.Fatalf("got %d", w.Code)
+	for _, key := range []string{"access_token", "access.token"} {
+		r := httptest.NewRequest("POST", "/mcp?a=1&b=1&"+key+"=q&c=1&d=1", nil)
+		r.Header.Set("Authorization", "Bearer good")
+		if w := serve(Guard(meta(), fakeValidator{}, nil, reached), r); w.Code != 400 {
+			t.Fatalf("%s: got %d, want 400", key, w.Code)
+		}
 	}
-	r = httptest.NewRequest("POST", "/mcp", nil)
+	r := httptest.NewRequest("POST", "/mcp", nil)
 	r.Header.Add("Authorization", "Bearer a")
 	r.Header.Add("Authorization", "Bearer b")
 	if w := serve(Guard(meta(), fakeValidator{}, nil, reached), r); w.Code != 400 {
 		t.Fatalf("two headers: got %d", w.Code)
+	}
+}
+
+// Each name that PHP, Node's qs, Rack or ASP.NET reads as access_token counts as it, and a near miss doesn't. The
+// readings were tried with PHP 8.6.1, qs 6.17.2 and Rack 2.2.26 and 3.2.9; ASP.NET Core's is from its source, but
+// for ſ, which .NET's documented rule implies.
+func TestEveryNameAnUpstreamReadsAsAccessTokenCounts(t *testing.T) {
+	for key, want := range map[string]bool{
+		"access_token": true, "access.token": true, "access token": true, "  access_token": true, "access[token": true,
+		"access_token\x00x": true, "access_token[]": true, "access_token[a]": true, "access.token[]": true,
+		"[access_token]": true, "[access_token][]": true, "Access_Token": true, "acce\u017fs_token": true,
+		"]access_token": true, "access_token]": true, "[[access_token]": true, "[]access_token": true, "access_token]x": true,
+		"": false, "token": false, "access_toke": false, "access_tokens": false, "access_token_hint": false, "access_token.x": false,
+		"my_access_token": false, "access-token": false, "accesstoken": false, "access[token]": false, "x[access_token]": false,
+		"[x]access_token": false, "\x00access_token": false,
+	} {
+		if got := NamesAccessToken(key); got != want {
+			t.Errorf("NamesAccessToken(%q) = %v, want %v", key, got, want)
+		}
 	}
 }
 

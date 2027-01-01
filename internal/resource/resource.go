@@ -269,13 +269,15 @@ const (
 
 // Guard admits requests carrying a valid token in `Authorization: Bearer`: a proxy token, or an
 // app-only token while they are on (v chooses, ADR-0022); an app the app gate refuses gets 403
-// insufficient_scope, every other refusal 401. Tokens in the query string are ignored (the relay removes `access_token` before the upstream sees it); a token sent
+// insufficient_scope, every other refusal 401. Tokens in the query string are ignored (the relay removes `access_token`, under every name NamesAccessToken knows, before the upstream sees it); a token sent
 // both ways gets 400.
 func Guard(m Metadata, v Validator, rec *audit.Log, next http.Handler) http.Handler {
 	challenge := `Bearer resource_metadata="` + m.PathInsertedURL() + `", scope="` + m.Scope + `"`
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		_, inQuery := q["access_token"]
+		inQuery := false
+		for k := range r.URL.Query() {
+			inQuery = inQuery || NamesAccessToken(k)
+		}
 		auth := r.Header.Values("Authorization")
 		if len(auth) > 1 || (inQuery && len(auth) > 0) {
 			writeError(w, http.StatusBadRequest, "", "invalid_request", "The token must be sent once, in the Authorization header")
@@ -318,6 +320,28 @@ func Guard(m Metadata, v Validator, rec *audit.Log, next http.Handler) http.Hand
 		}
 		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 	})
+}
+
+// phpName writes a query parameter's name as PHP reads it, which turns a ".", a space and a "[" that nothing
+// closes into "_".
+var phpName = strings.NewReplacer(".", "_", " ", "_", "[", "_")
+
+// NamesAccessToken reports whether an upstream may read key, a query parameter's decoded name, as
+// access_token (#1321). PHP reads it as phpName does, skips leading spaces and ends a name at a NUL; PHP, Node's qs
+// and Rack read access_token[…] as an array of that name; qs reads [access_token] as it, and Rack 2.2 any name
+// whose first characters that are no bracket are it; and ASP.NET ignores letter case, for which ſ counts as an s.
+func NamesAccessToken(key string) bool {
+	const name = "access_token"
+	key, _, _ = strings.Cut(strings.TrimLeft(key, " "), "\x00")
+	key = strings.ReplaceAll(strings.TrimLeft(key, "[]"), "ſ", "s")
+	if len(key) < len(name) {
+		return false
+	}
+	key, rest := key[:len(name)], key[len(name):]
+	if rest != "" && rest[0] != '[' && (rest[0] != ']' || strings.Contains(key, "[")) { // access[token] is an array named access
+		return false
+	}
+	return strings.EqualFold(phpName.Replace(key), name)
 }
 
 func bearer(auth []string) (string, bool) {

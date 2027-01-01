@@ -24,7 +24,7 @@ in again".
 
 1. **Tokens only from `Authorization: Bearer`.** Tokens in the query string or form body are ignored;
    `access_token` is stripped from the query before relaying; a token sent both ways gets 400
-   `invalid_request`.
+   `invalid_request`. _Amended (#1321):_ so is every name PHP, Node's `qs`, Rack or ASP.NET reads as it.
 2. **Check order, no store read:** type prefix → AEAD open (key chosen by key ID; resource URL and
    token type as associated data) → format version → `exp`/`iat` with the 30 s leeway → in-memory deny
    list (grant ID, per-user cut-off; fail closed when more than 30 s stale, ADR-0006). The result is the
