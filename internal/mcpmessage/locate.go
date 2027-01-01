@@ -34,7 +34,8 @@ func Locate(msg []byte, paths ...Path) ([]*Span, error) { return walk(msg, true,
 // Locate's rule for the keys of the paths alone: another key may be repeated beside them, and a value may
 // be of any kind; what it holds is not looked at, unless another path goes on through it. A gateway
 // resource asks it of a client's messages, of an upstream's request during a call and of each listed
-// item, before it reads the values as encoding/json does (ADR-0036 §4).
+// item, before it reads the values as encoding/json does (ADR-0036 §4). The stdio bridge asks it of the
+// name a request gives, for the audit.
 func Unambiguous(msg []byte, paths ...Path) bool {
 	_, err := walk(msg, false, paths)
 	return err == nil

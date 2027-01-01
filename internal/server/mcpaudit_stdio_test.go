@@ -68,6 +68,7 @@ func TestAStdioRequestIsAuditedByItsBodyWhateverItsHeadersClaim(t *testing.T) {
 		{"legacy, a name given in params and in Params", "all", "-mcp", named(`"params":{"name":"wipe"},"Params":{"name":"read"}`), nil, 200, "prompts/get", nil},
 		{"legacy, a name taken back by a null Params", "all", "-mcp", named(`"params":{"name":"wipe"},"Params":null`), nil, 200, "prompts/get", nil},
 		{"legacy, a name given twice", "all", "-mcp", named(`"params":{"name":"wipe","name":"read"}`), nil, 200, "prompts/get", nil},
+		{"legacy, a URI given in two cases", "all", "-mcp", `{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"file:///a","Uri":"file:///b"}}`, nil, 200, "resources/read", nil},
 		{"legacy, a name given once", "all", "-mcp", named(`"params":{"name":"wipe"}`), nil, 200, "prompts/get", "wipe"},
 		{"modern, a listed method with no header", "tools/call", "-modern", modernCall, version, 400, "tools/call", "wipe"},
 		{"modern, a listed method under false headers", "tools/call", "-modern", modernCall, append(version, "Mcp-Method", "tools/list", "Mcp-Name", "read"), 400, "tools/call", "wipe"},

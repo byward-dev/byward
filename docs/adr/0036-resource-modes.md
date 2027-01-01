@@ -19,7 +19,8 @@
   `requestState` is audited as a failure); amended 2026-12-29 (#1252, #1261: §15, a call
   that is answered unavailable, or by byward in its upstream's place, is audited as a failure); amended
   2026-12-30 (#1299: §§3, 4, a key given twice or in another case); amended 2026-12-31 (#1366: §5, an
-  upstream's error with HTTP 400 or 404)
+  upstream's error with HTTP 400 or 404); amended 2027-01-01 (#1307: §§15, 23, what the audit
+  records of a request, and the name-length warnings' limit per upstream)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
