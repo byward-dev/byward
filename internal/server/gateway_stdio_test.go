@@ -381,7 +381,7 @@ func TestAListLeavesOutAStdioUpstreamThatDoesNotReadInTheListTimeout(t *testing.
 	if w := post(t.Context(), b, "pauseread", ""); !strings.Contains(w.Body.String(), `"paused"`) {
 		t.Fatalf("pauseread answered %d %s", w.Code, w.Body)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond) // this client leaves with its call partly written
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second) // this client leaves with its call partly written
 	defer cancel()
 	post(ctx, b, "echo", `,"pad":"`+strings.Repeat("a", 2<<20)+`"`)
 
