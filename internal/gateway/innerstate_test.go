@@ -144,14 +144,15 @@ func TestACarriedStateGoesOnlyWithItsOwnCallersCall(t *testing.T) {
 		state   string
 		after   time.Duration
 		reason  string
+		hint    string // the answer may have reached the upstream before, but for a state that was never the caller's or the call's
 	}{
-		{name: "another caller", g: g, ev: ev, subject: "tid:other", tool: "o_x", state: state, reason: StateOtherCaller},
-		{name: "another tool", g: g, ev: ev, subject: "tid:oid", tool: "o_y", state: state, reason: StateOtherCall},
-		{name: "a prompt of the same name", g: g, ev: ev, k: Prompts, subject: "tid:oid", tool: "o_x", state: state, reason: StateOtherCall},
-		{name: "another gateway resource", g: h, ev: hev, subject: "tid:oid", tool: "o_x", state: state, reason: StateUnreadable},
-		{name: "a name that was another upstream's", g: g, ev: ev, subject: "tid:oid", tool: "o_x", state: elsewhere(func(c *stateClaims) { c.Upstream = "p" }), reason: StateOtherCall},
-		{name: "a name that was another item's", g: g, ev: ev, subject: "tid:oid", tool: "o_x", state: elsewhere(func(c *stateClaims) { c.Original = "z" }), reason: StateOtherCall},
-		{name: "an expired one", g: g, ev: ev, subject: "tid:oid", tool: "o_x", state: state, after: ParkTime, reason: StateExpired}, // last: the clock moves on
+		{name: "another caller", g: g, ev: ev, subject: "tid:other", tool: "o_x", state: state, reason: StateOtherCaller, hint: wantCallAgain},
+		{name: "another tool", g: g, ev: ev, subject: "tid:oid", tool: "o_y", state: state, reason: StateOtherCall, hint: wantCallAgain},
+		{name: "a prompt of the same name", g: g, ev: ev, k: Prompts, subject: "tid:oid", tool: "o_x", state: state, reason: StateOtherCall, hint: wantCallAgain},
+		{name: "another gateway resource", g: h, ev: hev, subject: "tid:oid", tool: "o_x", state: state, reason: StateUnreadable, hint: wantIfAnswered},
+		{name: "a name that was another upstream's", g: g, ev: ev, subject: "tid:oid", tool: "o_x", state: elsewhere(func(c *stateClaims) { c.Upstream = "p" }), reason: StateOtherCall, hint: wantIfAnswered},
+		{name: "a name that was another item's", g: g, ev: ev, subject: "tid:oid", tool: "o_x", state: elsewhere(func(c *stateClaims) { c.Original = "z" }), reason: StateOtherCall, hint: wantIfAnswered},
+		{name: "an expired one", g: g, ev: ev, subject: "tid:oid", tool: "o_x", state: state, after: ParkTime, reason: StateExpired, hint: wantIfAnswered}, // last: the clock moves on
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clock.Advance(tc.after)
@@ -160,6 +161,9 @@ func TestACarriedStateGoesOnlyWithItsOwnCallersCall(t *testing.T) {
 			out := served(tc.g, tc.subject, k.call, `"name":"`+tc.tool+`","requestState":"`+tc.state+`","inputResponses":{"q":{}}`)
 			if reason := refusedState(out); reason != tc.reason {
 				t.Errorf("answered %v, want -32602 with reason %s", out, tc.reason)
+			}
+			if stateHint(out) != tc.hint {
+				t.Errorf("answered %v, want the hint %q", out, tc.hint)
 			}
 			if got := tc.ev.takeStateRefused(); !slices.Equal(got, []string{k.Noun + " " + tc.reason}) {
 				t.Errorf("StateRefused was told %q, want [%s %s]", got, k.Noun, tc.reason)

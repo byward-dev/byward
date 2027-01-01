@@ -527,7 +527,7 @@ func (g *Gateway) forward(w http.ResponseWriter, req request, k *Kind, name stri
 		return
 	}
 	if carried != nil && (e.upstream != carried.Upstream || e.original != carried.Original) { // the name is another's now
-		g.refuseState(w, req, k, StateOtherCall)
+		g.refuseState(w, req, k, StateOtherCall, hintIfAnswered) // an earlier retry may have reached the upstream
 		return
 	}
 	if g.c.Routed != nil {
