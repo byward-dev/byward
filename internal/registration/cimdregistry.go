@@ -449,8 +449,8 @@ type cimdClient struct {
 }
 
 // RecordUse has the registry keep the client's document, and the key set at its jwks_uri, before those
-// of clients nobody signed in with. The broker calls it when the client redeems a code or refreshes, as
-// dcrClient's.
+// of clients nobody signed in with. The broker calls it when the client redeems a code or an ID-JAG, or
+// refreshes, as dcrClient's.
 func (c *cimdClient) RecordUse(context.Context, time.Time) error {
 	c.recordUse()
 	return nil

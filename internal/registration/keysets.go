@@ -4,13 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/byward-dev/byward/internal/host"
 	"github.com/byward-dev/byward/internal/idp"
 )
 
@@ -38,8 +36,10 @@ type KeySets struct {
 	client *http.Client
 	now    func() time.Time
 
-	mu   sync.Mutex
-	sets map[string]*keySet // by keySetKey
+	mu sync.Mutex
+	// sets is by jwks_uri as the clients spell it: one shared by several spellings would be fetched by the
+	// first one's, which a stranger could choose so that the host refuses it.
+	sets map[string]*keySet
 	// dropped is when the jwks_uri of each set that a full cache dropped was last requested: it is not
 	// requested again within idp.MinJWKSRefresh of that, or cycling through more URLs than the cache holds
 	// would fetch for every request (#1308).
@@ -69,16 +69,6 @@ func (s *keySet) dropsBefore(o *keySet) bool {
 	return s.used.Before(o.used)
 }
 
-// keySetKey is uri with its host as a browser spells it, so that every spelling of a host shares one set.
-func keySetKey(uri string) string {
-	u, err := url.Parse(uri)
-	if err != nil {
-		return uri
-	}
-	u.Host = host.BrowserName(u.Hostname()) // a jwks_uri is on port 443 (validateMetadata)
-	return u.String()
-}
-
 // clientKeySet is the key set at one client's jwks_uri, looked up when a key is needed, so that a client
 // lookup that never authenticates (at /authorize, say) adds nothing to the cache.
 type clientKeySet struct {
@@ -102,25 +92,24 @@ func (s clientKeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, er
 // cache's rule). A set dropped that way is not built again within idp.MinJWKSRefresh of its last request:
 // until then its clients' keys are unavailable.
 func (c *KeySets) get(uri string, inUse bool) (*idp.KeySet, error) {
-	key := keySetKey(uri)
 	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if s, ok := c.sets[key]; ok {
+	if s, ok := c.sets[uri]; ok {
 		s.used, s.inUse = now, s.inUse || inUse
 		return s.keys, nil
 	}
-	if requested, ok := c.dropped[key]; ok {
+	if requested, ok := c.dropped[uri]; ok {
 		if now.Sub(requested) < idp.MinJWKSRefresh {
 			return nil, fmt.Errorf("%w: %w: the key set was dropped from a full cache less than %v after its last request", idp.ErrKeysUnavailable, idp.ErrNotSent, idp.MinJWKSRefresh)
 		}
-		delete(c.dropped, key)
+		delete(c.dropped, uri)
 	}
 	if len(c.sets) >= MaxKeySets {
 		c.evictOne(now)
 	}
 	s := &keySet{keys: idp.NewKeySet(&idp.Fetcher{Client: c.client}, uri, c.now), used: now, inUse: inUse}
-	c.sets[key] = s
+	c.sets[uri] = s
 	return s.keys, nil
 }
 
@@ -132,7 +121,7 @@ func (c *KeySets) recordUse(uri string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if s, ok := c.sets[keySetKey(uri)]; ok {
+	if s, ok := c.sets[uri]; ok {
 		s.inUse = true
 	}
 }
@@ -153,7 +142,7 @@ func (c *KeySets) evictOne(now time.Time) {
 
 // remember keeps when a dropped set's jwks_uri was last requested. A full record first forgets those
 // idp.MinJWKSRefresh old, then the oldest. Callers hold c.mu.
-func (c *KeySets) remember(key string, requested, now time.Time) {
+func (c *KeySets) remember(uri string, requested, now time.Time) {
 	if len(c.dropped) >= maxDroppedKeySets {
 		oldest := ""
 		for k, at := range c.dropped {
@@ -167,5 +156,5 @@ func (c *KeySets) remember(key string, requested, now time.Time) {
 			delete(c.dropped, oldest)
 		}
 	}
-	c.dropped[key] = requested
+	c.dropped[uri] = requested
 }

@@ -58,7 +58,8 @@ type Freshness struct {
 
 // KeySet caches a JWKS. It is loaded again for an unknown kid, once it is JWKSReloadAge old (or as old as
 // the lookup's Freshness says) and once it moved (MovedTo), at most once per MinJWKSRefresh for all
-// together; the last good set stays in use when a reload fails, until it is MaxJWKSAge old. The refetch runs once at a time in the background, detached
+// together; the last good set stays in use when a reload fails, until it is MaxJWKSAge old (or as old as
+// the Freshness says). The refetch runs once at a time in the background, detached
 // from any caller's context, so a caller that goes away neither cancels it nor uses up the interval;
 // lookups of a cached key wait for it only as awaitReload says.
 type KeySet struct {

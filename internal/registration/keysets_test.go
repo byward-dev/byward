@@ -14,6 +14,7 @@ import (
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/roundtrip"
 )
 
 // A registered client's jwks_uri is fetched once, not on every authentication at /token and
@@ -63,7 +64,7 @@ func TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire(t *testing.T) {
 }
 
 // A registered client that replaces its key under the same key ID, which KeySet refetches
-// for only after an hour, authenticates with the new key once its kept key set expires, at DCRKeysTTL (#1230): it is
+// for only after an hour, authenticates with the new key once its kept key set is loaded again, at DCRKeysTTL (#1230): it is
 // locked out for at most a minute, not for as long as a longer-lived cache would keep the old key.
 func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 	if DCRKeysTTL != time.Minute {
@@ -94,8 +95,8 @@ func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 	}
 }
 
-// A CIMD client's key set lives as long as its document, a day at most, but a key the client withdraws
-// is refused once the set is an hour old (#1300).
+// However long a CIMD client's document may be cached, a key the client withdraws is refused once the keys
+// are an hour old (#1300).
 func TestACIMDClientsWithdrawnKeyIsRefusedAfterAnHour(t *testing.T) {
 	e := newAuthEnv(t)
 	var served atomic.Pointer[string]
@@ -122,9 +123,9 @@ func TestACIMDClientsWithdrawnKeyIsRefusedAfterAnHour(t *testing.T) {
 	}
 }
 
-// A CIMD client's keys are loaded anew with its document, so a withdrawn key is refused then, not only
-// after an hour.
-func TestACIMDClientsWithdrawnKeyIsRefusedWithANewDocument(t *testing.T) {
+// A CIMD client's keys are loaded again once they are as old as its document may be cached, so a withdrawn
+// key is refused then, not only after an hour.
+func TestACIMDClientsWithdrawnKeyIsRefusedAfterItsDocumentsCacheTime(t *testing.T) {
 	e := newAuthEnv(t)
 	var served atomic.Pointer[string]
 	jwks, none := publicJWKS(t, e.cert), `{"keys":[]}`
@@ -224,7 +225,8 @@ func (u *unavailable) RoundTrip(r *http.Request) (*http.Response, error) {
 func keysAt(name any) string { return fmt.Sprintf("https://keys.example/%v", name) }
 
 // The cache holds at most MaxKeySets: a full one drops the one used least recently. A key set is kept
-// per jwks_uri, however its host is spelled.
+// per jwks_uri as it is spelled, and fetched from there: a stranger's spelling, which the host may refuse,
+// is not fetched for the client's (#1406).
 func TestTheClientsKeySetsAreBounded(t *testing.T) {
 	if MaxKeySets != 1000 {
 		t.Fatalf("MaxKeySets %d, want the 1,000 docs/reference/outbound-connections.md gives (#1253)", MaxKeySets)
@@ -240,8 +242,8 @@ func TestTheClientsKeySetsAreBounded(t *testing.T) {
 		return s
 	}
 	first := get(keysAt(0))
-	if first != get("https://KEYS.example/0") || get("https://bücher.example/0") != get("https://xn--bcher-kva.example/0") || first == get("https://other.example/0") {
-		t.Fatal("want one key set per jwks_uri, and the same one for every spelling of its host")
+	if first != get(keysAt(0)) || first == get(keysAt(1)) || first == get("https://keys.example./0") {
+		t.Fatal("want one key set per jwks_uri, and another for another spelling of its host")
 	}
 	c = NewKeySets(&http.Client{Transport: &unavailable{}}, clock.Now)
 	start := clock.Now()
@@ -474,7 +476,7 @@ func TestClientsThatShareAKeySetKeepTheirOwnRule(t *testing.T) {
 				var broken atomic.Bool
 				server := keyServer(t, func() string { return publicJWKS(t, e.cert) })
 				next := server.Transport
-				keys := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				keys := &http.Client{Transport: roundtrip.Func(func(r *http.Request) (*http.Response, error) {
 					switch {
 					case broken.Load() && tc.held:
 						return nil, idp.ErrNotSent
@@ -508,10 +510,6 @@ func TestClientsThatShareAKeySetKeepTheirOwnRule(t *testing.T) {
 		}
 	}
 }
-
-type roundTrip func(*http.Request) (*http.Response, error)
-
-func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // The record of dropped key sets is bounded: a full one forgets those a minute old, then the oldest.
 func TestTheRecordOfDroppedKeySetsIsBounded(t *testing.T) {

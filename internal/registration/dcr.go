@@ -231,7 +231,7 @@ type dcrClient struct {
 
 // RecordUse renews the registration's sliding expiry and marks it used, so it is not collected as
 // never used (ADR-0008 §3), and has the key set at its jwks_uri kept as one in use. The broker calls it
-// when the client redeems a code or refreshes.
+// when the client redeems a code or an ID-JAG, or refreshes.
 func (c *dcrClient) RecordUse(ctx context.Context, now time.Time) error {
 	c.keys.recordUse(c.jwksURI)
 	return c.clients.UseClient(ctx, c.id, now, now.Add(DCRLifetime), DCRRenewal)
