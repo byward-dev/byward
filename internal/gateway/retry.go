@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -165,7 +166,7 @@ func (g *Gateway) recovered(retried, upstream string, k *Kind) {
 	for _, c := range told {
 		g.changed(c, upstream, k)
 	}
-	if retried != "" {
+	if retried != "" && !slices.Contains(told, retried) { // told already if a later fetch of its list failed (put)
 		g.toStreams(retried, upstream, k)
 		told = append(told, retried)
 	}

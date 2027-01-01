@@ -782,7 +782,9 @@ decides something):
         have answered that fetch before the change. The list still serves the request that fetched it, but
         is cached as stale, so the caller's next call or list fetches it anew. _Why:_ it was cached as fresh,
         even over a newer one, and calls were decided from it for up to a minute. Only the lists the change
-        concerns are fetched again: a caller's change doesn't cost another caller's fetch. _Rejected:_ one
+        concerns are fetched again: a caller's change doesn't cost another caller's fetch. byward may hear of no change
+        at all, so a list also never replaces one whose fetch began later, except that an answer replaces a
+        later failure that holds no later items. _Rejected:_ one
         counter per upstream and kind, with which an upstream that keeps sending changes for one caller
         would turn off the cache for all.
       - **The events cursor** (the structure review at acceptance): events are read so that one
