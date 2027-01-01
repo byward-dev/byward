@@ -164,7 +164,9 @@ the new epoch are refused, so those users sign in again, and every remembered co
 
 **While the replicas run, they find a restore themselves.** Every write takes a value from a
 sequence that `pg_dump` saves, and each replica remembers the highest value it saw committed. A
-sequence below that means the database came back from an older copy. Within about 5 s, one replica
+sequence below that means the database came back from an older copy. Since v0.11.0, each replica also
+stores a heartbeat of its own every 5 s, and must find it again at its next look: that shows a restore that lost
+only an operator command's revocation, or that many new writes followed. Within about 5 s, one replica
 starts a new epoch and logs it (`"reason":"store_restore"`, and the `store_restored` audit event);
 the others adopt it.
 
@@ -173,12 +175,33 @@ epoch whatever the replicas found, and it is the only way to cover these cases:
 
 - the replicas were stopped during the restore, or have restarted since: a replica remembers only
   what it saw since its own start;
-- writes made while `pg_dump` ran: it saves the sequence outside its data snapshot, so the copy can
-  hold a higher value than its data;
-- a point-in-time recovery to a moment the replicas never saw.
+- a copy taken up to about 10 s before the restore. The replicas then only warn (`"reason":"store_heartbeat_lost"`),
+  since a failover looks the same, or log nothing when none stored a heartbeat in between;
+- a restore in the first 5 s after a replica's start, unless it lost one of that replica's own writes or another
+  replica has run for longer: the new replica has stored one heartbeat, and only warns in the same way;
+- a replica that hasn't looked for over three days, such as on a suspended machine: it warns
+  (`"reason":"store_heartbeat_expired"`) when its heartbeat is gone.
 
-A failover to an asynchronous standby that lost committed transactions looks like a restore, and is
-handled as one: those users sign in again.
+**Keep the replicas' clocks synchronized (NTP).** A replica whose clock is 7 days or more behind another's loses its
+heartbeat each time the other removes old ones, every 5 minutes. It takes that for a restore, and everyone signs in again.
+
+**After a failover to an asynchronous standby, repeat the revocations of the last seconds.** It can lose the last
+committed transactions, a `revoke-user` or `revoke-all` among them, and byward can't always tell:
+
+| The failover lost | What byward does |
+|---|---|
+| two or more of any replica's heartbeats (5 s or more) | handles it as a restore: those users sign in again |
+| one heartbeat | that replica signs nobody out, and warns with `"reason":"store_heartbeat_lost"`: writes of the last seconds may be lost too |
+| less than that | usually nothing, and logs nothing |
+
+When in doubt, run `byward revoke-all --yes`.
+
+**Synchronous replication avoids the loss:** name the standby in `synchronous_standby_names`, keep
+`synchronous_commit` at `on` (the default), and fail over only to a synchronous standby. Each commit then waits until
+that standby has it on disk ([PostgreSQL: synchronous replication](https://www.postgresql.org/docs/current/warm-standby.html#SYNCHRONOUS-REPLICATION)).
+
+A lost write can also show as a restore by itself, but don't rely on it: PostgreSQL logs a sequence up to 32 values
+ahead, so a standby can stand at a higher value than the primary did.
 
 ## Upgrades
 

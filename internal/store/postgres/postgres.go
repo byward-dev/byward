@@ -38,16 +38,18 @@ type Options struct {
 	// schema, or Open fails having created and migrated nothing: store.ErrNoStore when it does not
 	// exist or holds none, store.ErrOlderSchema or store.ErrNewerSchema at another version.
 	MustExist bool
-	// Log takes the warning that the store relay's LISTEN connection receives no notifications
-	// (notify.go); nil discards it.
+	// Log takes the warnings that the store relay's LISTEN connection receives no notifications
+	// (notify.go), and that a lost heartbeat leaves a restore in doubt (FindRestore); nil discards them.
 	Log *slog.Logger
 }
 
 // Store is the PostgreSQL adapter.
 type Store struct {
 	pool   *pgxpool.Pool
-	mark   mark      // this replica's view of store_writes and the epoch, for restore detection
-	listen *listener // the relay's LISTEN connection (notify.go)
+	mark   mark       // this replica's view of store_writes and the epoch, for restore detection
+	listen *listener  // the relay's LISTEN connection (notify.go)
+	heart  *heartbeat // finds the restores mark cannot (heartbeat.go)
+	log    *slog.Logger
 }
 
 var _ store.Store = (*Store)(nil)
@@ -80,7 +82,7 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 	}, func(ctx context.Context) error {
 		_, err := pool.Exec(ctx, "SELECT pg_notify('"+relayChannel+"', '')")
 		return err
-	}, log)}
+	}, log), log: log, heart: newHeartbeat()}
 	// The epoch at Open is the first one this replica has seen: a restore found by its first check
 	// starts a new epoch, unless another replica already has.
 	if err := pool.QueryRow(ctx, epochSQL).Scan(&s.mark.epoch); err != nil {
@@ -514,7 +516,7 @@ func (s *Store) collect(ctx context.Context, now time.Time, batch int) (passes i
 	n := ts(now)
 	for _, q := range []struct {
 		table, where string
-		arg          time.Time
+		arg          any
 	}{
 		{"grants", "expires_at <= $1", n}, // cascades to codes and refresh tokens
 		{"codes", "expires_at <= $1", n},
@@ -529,6 +531,7 @@ func (s *Store) collect(ctx context.Context, now time.Time, batch int) (passes i
 		{"gateway_relay", "expires_at <= $1", n},
 		{"clients", "expires_at <= $1", n},
 		{"clients", "used_at IS NULL AND created_at <= $1", ts(now.Add(-store.UnusedClientLifetime))},
+		{"meta", "key LIKE '" + heartbeatPrefix + "%' AND value <= $1", now.Add(-heartbeatRetention).UnixMicro()},
 	} {
 		// ctid = ANY(ARRAY(...)) is a TID scan of the rows the subquery locked.
 		del := "DELETE FROM " + q.table + " WHERE ctid = ANY(ARRAY(SELECT ctid FROM " + q.table +

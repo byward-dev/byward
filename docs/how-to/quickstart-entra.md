@@ -205,7 +205,7 @@ byward-data/
 ├── assertion-keys/   identity assertion signing keys (step 2)
 ├── clients.json      static clients, optional (see the end of this guide)
 ├── state/            the SQLite store, created on first start; back this up (state.md)
-└── store-writes      restore-detection counter, kept outside state/
+└── store-writes      restore-detection counter, kept outside state/, with store-writes.next beside it
 ```
 
 With the container image. It runs as uid 65532 by default; `--user` makes it run as you, so it can

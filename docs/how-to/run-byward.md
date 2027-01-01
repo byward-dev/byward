@@ -77,7 +77,7 @@ byward-data/
 ├── assertion-keys/   identity assertion signing keys
 ├── clients.json      static clients, optional (static-clients.md)
 ├── state/            the SQLite store, created on first start; back this up (state.md)
-└── store-writes      restore-detection counter, kept outside state/
+└── store-writes      restore-detection counter, kept outside state/, with store-writes.next beside it
 ```
 
 Each path has a setting of its own (`BYWARD_KEYS_DIR`, `BYWARD_ASSERTION_KEYS_DIR`,

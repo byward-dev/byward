@@ -689,6 +689,9 @@ func ownPaths(cfg *config.Config, h isolationHost) ([]ownPath, error) {
 		{what: "the resources file, " + cfg.Values.NameAsGiven("resources-file"), path: cfg.ResourcesFile},
 		{what: tempDirWhat, path: h.tempDir},
 	}
+	if cfg.StoreCounterFile != "" {
+		named = append(named, ownPath{what: "the store's next counter, beside " + cfg.Values.NameAsGiven("store-counter-file"), path: sqlite.NextCounterFile(cfg.StoreCounterFile)})
+	}
 	for _, f := range cfg.SecretFiles() {
 		named = append(named, ownPath{what: "a secret file, " + f.From, path: f.Path})
 	}

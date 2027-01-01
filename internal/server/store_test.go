@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -127,18 +128,8 @@ func TestRestoredStoreIsReportedAtStartup(t *testing.T) {
 	}
 	stop(t, a)
 	// The store by its setting, never its path (security invariant 2, #575).
-	warned := 0 // every such warning must name the setting alone; there is one
-	for _, r := range logsink.Records[map[string]any](t, logs.String()) {
-		if r["reason"] != "store_restore" {
-			continue
-		}
-		if _, hasValue := r["value"]; hasValue || r["setting"] != "BYWARD_STORE_DIR" || r["epoch"] != float64(2) || strings.Contains(fmt.Sprint(r), cfg.StoreDir) {
-			t.Errorf("warning %v: want the setting alone, no value, no path", r)
-		}
-		warned++
-	}
-	if warned != 1 {
-		t.Fatalf("startup log %s: want exactly one store_restore warning, with epoch 2, naming the setting alone", logs.String())
+	if r := onlyWarning(t, logs.String(), "store_restore", "BYWARD_STORE_DIR", cfg.StoreDir); r["epoch"] != float64(2) {
+		t.Errorf("warning %v: want epoch 2", r)
 	}
 	// ADR-0021 §3: the restore is on the audit stream too, which operators ship off the host.
 	type record struct {
@@ -164,8 +155,10 @@ func TestMissingCounterFileIsReportedAtStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if err := os.Remove(cfg.StoreCounterFile); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{cfg.StoreCounterFile, cfg.StoreCounterFile + ".next"} {
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var logs bytes.Buffer
 	a, err := buildAuth(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), Observability{})
@@ -174,19 +167,75 @@ func TestMissingCounterFileIsReportedAtStartup(t *testing.T) {
 	}
 	stop(t, a)
 	// The file by its setting, never its path (security invariant 2, #575).
-	warned := 0 // every such warning must name the setting alone; there is one
-	for _, r := range logsink.Records[map[string]any](t, logs.String()) {
-		if r["reason"] != "store_counter_missing" {
-			continue
-		}
-		if _, hasValue := r["value"]; hasValue || r["setting"] != "BYWARD_STORE_COUNTER_FILE" || strings.Contains(fmt.Sprint(r), cfg.StoreCounterFile) {
-			t.Errorf("warning %v: want the setting alone, no value, no path", r)
-		}
-		warned++
+	onlyWarning(t, logs.String(), "store_counter_missing", "BYWARD_STORE_COUNTER_FILE", cfg.StoreCounterFile)
+}
+
+// A write cut off by a kill is a warning at the next start, not a restore: it names revoke-all, the way
+// out if the store was in fact put back from a copy one write old, and never a path.
+func TestAWriteCutOffBeforeTheStartIsReportedNotTakenForARestore(t *testing.T) {
+	_, cfg := storeEnv(t)
+	withStore(t, cfg, func(*sqlite.Store) {})
+	writes, err := os.ReadFile(cfg.StoreCounterFile)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if warned != 1 {
-		t.Fatalf("startup log %s: want exactly one store_counter_missing warning, naming the setting alone", logs.String())
+	n, err := strconv.Atoi(strings.TrimSpace(string(writes)))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(cfg.StoreCounterFile+".next", []byte(strconv.Itoa(n+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	a, err := buildAuth(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), Observability{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop(t, a)
+	if r := onlyWarning(t, logs.String(), "store_write_interrupted", "BYWARD_STORE_DIR", filepath.Dir(cfg.StoreCounterFile)); !strings.Contains(fmt.Sprint(r["msg"]), "byward revoke-all --yes") {
+		t.Errorf("warning %v: want revoke-all named", r)
+	}
+	if strings.Contains(logs.String(), `"reason":"store_restore"`) {
+		t.Errorf("a restore reported:\n%s", logs.String())
+	}
+}
+
+// A counter file that cannot be written while byward runs reaches the operator's log, by its setting.
+func TestACounterFileThatCannotBeWrittenIsReported(t *testing.T) {
+	_, cfg := storeEnv(t)
+	var logs bytes.Buffer
+	st, err := openStore(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if err := errors.Join(os.Remove(cfg.StoreCounterFile), os.Mkdir(cfg.StoreCounterFile, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RevokeAll(context.Background(), time.Now(), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	onlyWarning(t, logs.String(), "store_counter_unwritable", "BYWARD_STORE_COUNTER_FILE", cfg.StoreCounterFile)
+}
+
+// onlyWarning is the log's one record with reason: a warning that names the setting alone, with
+// no value, and never path (security invariant 2, #575).
+func onlyWarning(t *testing.T, logs, reason, setting, path string) map[string]any {
+	t.Helper()
+	var found []map[string]any
+	for _, r := range logsink.Records[map[string]any](t, logs) {
+		if r["reason"] == reason {
+			found = append(found, r)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d records with the reason %s, want one:\n%s", len(found), reason, logs)
+	}
+	r := found[0]
+	if _, hasValue := r["value"]; hasValue || r["level"] != "WARN" || r["setting"] != setting || strings.Contains(fmt.Sprint(r), path) {
+		t.Errorf("record %v: want a warning with the setting %s, no value and no path", r, setting)
+	}
+	return r
 }
 
 func TestUnusableStateDirectoryStopsStartupNamingTheSetting(t *testing.T) {

@@ -426,7 +426,8 @@ so refresh tokens issued before it are refused and their users sign in again, an
 remembered consent. Running replicas adopt the epoch at once. A database that holds no byward schema
 exits 2, as for `revoke-user`; the command never creates or migrates the schema. It prints the new
 epoch and the database, and is audited as `store_restored` with the reason `operator new-epoch`. With the SQLite store it exits 2: SQLite finds a
-restore by itself at startup ([state](../how-to/state.md#restore-detection)). See
+restore by itself at startup, and after one it can't find, run `byward revoke-all --yes`
+([state](../how-to/state.md#restores-the-proxy-cannot-detect)). See
 [PostgreSQL](../how-to/postgres.md#backup-and-restore).
 
 ## `byward jwks`

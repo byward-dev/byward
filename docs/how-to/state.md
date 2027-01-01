@@ -27,8 +27,9 @@ The full list is in [the settings reference](../reference/settings.md).
 
 ## Restore detection
 
-Every write to the store also updates the counter file. At startup, a database that is behind its
-counter file was restored from an older copy. The proxy then:
+Every write to the store is also counted outside the database: in `store-writes.next` just before it is
+committed, and in the counter file `store-writes` just after. At startup, a database that is behind them
+was restored from an older copy. The proxy then:
 
 - starts a new store epoch;
 - refuses refresh tokens issued before the restore, so those users sign in again (their access
@@ -40,13 +41,36 @@ Revocations recorded after the backup are lost with the restore: an access token
 is accepted again until it expires (at most one hour; an app-only token at most 29 hours after its issue). If that matters, revoke those users again
 after a restore.
 
-This only works if the counter file is **not** in the backup: keep it outside the state directory and
-outside whatever backs the state directory up. The proxy refuses to start if the counter file is
-inside the state directory.
+This only works if the two counter files are **not** in the backup: keep them outside the state directory and
+outside whatever backs the state directory up. `store-writes.next` is always beside the counter file.
+The proxy refuses to start if the counter file is inside the state directory.
 
-If the counter file is missing while the database has data, the proxy starts and logs
-`"reason":"store_counter_missing"`: a restore could not be detected at that start. This happens after
-the file was lost or moved, for example on a fresh pod with the counter on an `emptyDir`.
+**A crash or a kill during a write is not a restore.** Since v0.11.0, only `store-writes.next` is then ahead, by
+one: the proxy starts normally, nobody is signed out, and it logs `"reason":"store_write_interrupted"`. Before,
+such a start could sign everyone out.
+
+**If the counter files can't be written while the proxy runs,** such as on a full disk or in a read-only directory,
+every write to the store fails and nothing is stored: sign-ins, token refreshes and revocations fail. If only
+`store-writes` can't be written, the proxy keeps working and logs `"reason":"store_counter_unwritable"`. In both cases
+a restart and every operator command, `revoke-user` and `revoke-all` too, fail until you fix it, and name the
+counter file.
+
+### Restores the proxy cannot detect
+
+After one of these, run `byward revoke-all --yes`: everyone signs in again, and remembered consents are
+forgotten too.
+
+| Restore | What the proxy logs at its start |
+|---|---|
+| The counter files came back together with the database, such as from a snapshot of the whole data volume | nothing |
+| The counter files are gone (lost, moved, or on a fresh pod's `emptyDir`), or older than the store | a warning, `"reason":"store_counter_missing"` |
+| The copy is exactly one write old, and `store-writes` lacks that write: byward was killed just before it wrote the file, or could not write it (then it also logged `"reason":"store_counter_unwritable"` while running) | a warning, `"reason":"store_write_interrupted"`: the files look as after a crash |
+
+**If you go back to v0.10 or older and restore a backup for it,** also delete `store-writes.next`. The older version
+doesn't update that file, so after the next upgrade it would look like a restore, and everyone would sign in again.
+
+On Linux, a power loss doesn't look like a restore: each write is synced to disk before the
+counter file is. On macOS it can, since SQLite's sync there doesn't wait for the drive.
 
 ## Layouts
 
@@ -56,7 +80,7 @@ the file was lost or moved, for example on a fresh pod with the counter on an `e
 ```text
 /var/lib/byward/keys/2026-11-06    sealing keys (you create them, see sealing-keys.md)
 /var/lib/byward/clients.json       static clients (optional while CIMD or DCR is on)
-/var/lib/byward/store-writes       counter file, next to the keys directory
+/var/lib/byward/store-writes       counter file, next to the keys directory; store-writes.next beside it
 /var/lib/byward/state/             state directory: back this up, and only this
 ```
 
@@ -72,6 +96,6 @@ turns detection off for that start.
 
 Back up the state directory while the proxy is stopped, or with a tool that copies a consistent
 SQLite snapshot. A documented Litestream setup with a restore drill is planned (ADR-0007 §8). Restoring
-an older copy is safe: the proxy detects it at the next start as described above. Migrations are
+an older copy is safe: the proxy detects it at the next start as described above, with [a few exceptions](#restores-the-proxy-cannot-detect). Migrations are
 forward-only, so an older proxy cannot open a database a newer one has upgraded; keep the backup taken
 before an upgrade.

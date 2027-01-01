@@ -27,11 +27,11 @@ How much CPU and memory a replica needs is in [size a replica](size-replicas.md)
 
 1. Give the data directory (`BYWARD_DATA_DIR`, default `/var/lib/byward`) a persistent volume that
    uid 65532 can write. By default it holds the sealing keys (`keys/`), the assertion keys
-   (`assertion-keys/`), the restore counter (`store-writes`) and the database (`state/`). The proxy
+   (`assertion-keys/`), the restore counter (`store-writes` and `store-writes.next`) and the database (`state/`). The proxy
    must be able to write the data directory and the state directory, or it does not start.
 2. Run exactly one replica. In Kubernetes, use the `Recreate` strategy, so an upgrade stops the old
    pod before the new one opens the same volume.
-3. Back up `state/` only. Keep the restore counter out of that backup, or a restored copy goes
+3. Back up `state/` only. Keep the restore counter (`store-writes` and `store-writes.next`) out of that backup, or a restored copy goes
    unnoticed ([restore detection](state.md#restore-detection)). If the keys come from a read-only
    mount, set `BYWARD_STORE_COUNTER_FILE` to a writable path outside `state/`: its default sits next
    to the keys directory ([layouts](state.md#layouts)).
@@ -303,7 +303,7 @@ secrets:
 - Give the reverse proxy a long idle (read) timeout for the MCP path. byward sends no keep-alives on a direct
   HTTP upstream's quiet stream, so a short timeout cuts it again and again. Some Go SDK clients close their
   session at the sixth cut ([which ones](connect-a-client.md#when-it-doesnt-work)).
-- Back up `byward-data/state/`, not the whole directory: `store-writes` must stay out of the backup.
+- Back up `byward-data/state/`, not the whole directory: `store-writes` and `store-writes.next` must stay out of the backup.
 
 ## Example: Kubernetes
 

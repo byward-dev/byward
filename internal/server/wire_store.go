@@ -41,8 +41,8 @@ func storeRelay(cfg *config.Config, st openedStore) (store.Relay, error) {
 
 // restoreChecker is a store shared by replicas, which finds a restore while they run (PostgreSQL,
 // ADR-0007 §9 as amended for #227); SQLite finds one at Open. restored is true on the replica that
-// started the new epoch. FindRestore reads, StartEpoch writes after a restore was found: each has its
-// own bound (#1180).
+// started the new epoch. FindRestore looks, and when it finds none may store a mark for its next look;
+// StartEpoch writes the new epoch after one was found. Each has its own bound (#1180).
 type restoreChecker interface {
 	FindRestore(ctx context.Context) (seen int64, found bool, err error)
 	StartEpoch(ctx context.Context, seen int64) (restored bool, epoch int64, err error)
@@ -80,7 +80,8 @@ const restoreCheckEvery = 5 * time.Second
 // the refresh tokens from before the restore working.
 const newEpochTimeout = 30 * time.Second
 
-// watchRestore runs rc.FindRestore every restoreCheckEvery, bounded by broker.StoreCallTimeout, and
+// watchRestore runs rc.FindRestore now, which stores the replica's first heartbeat (#1318), and every
+// restoreCheckEvery, bounded by broker.StoreCallTimeout, and
 // after a restore it found rc.StartEpoch, bounded by newEpochTimeout (#1180), until ctx ends. The replica that starts
 // the new epoch logs and audits it, as a restore found at startup is; a failure is logged once until
 // a check succeeds again.
@@ -90,11 +91,6 @@ func watchRestore(ctx context.Context, rc restoreChecker, log *slog.Logger, rec 
 	defer t.Stop()
 	var failing logging.Failing
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
 		checkCtx, cancel := context.WithTimeout(ctx, broker.StoreCallTimeout)
 		seen, found, err := rc.FindRestore(checkCtx)
 		cancel()
@@ -113,6 +109,11 @@ func watchRestore(ctx context.Context, rc restoreChecker, log *slog.Logger, rec 
 			if restored {
 				logRestore(log, rec, epoch, setting, value, "restored from an older copy, found while running")
 			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }
@@ -177,7 +178,7 @@ func openStoreFor(ctx context.Context, cfg *config.Config, log *slog.Logger, rec
 	if cfg.StorePostgresDSN != "" {
 		return openPostgres(ctx, cfg, log, mustExist)
 	}
-	st, err := sqlite.Open(ctx, sqlite.Options{Dir: cfg.StoreDir, CounterFile: cfg.StoreCounterFile, MustExist: mustExist})
+	st, err := sqlite.Open(ctx, sqlite.Options{Dir: cfg.StoreDir, CounterFile: cfg.StoreCounterFile, MustExist: mustExist, Log: log})
 	if err != nil {
 		if fix := operatorFix(err); mustExist && fix != "" {
 			return nil, fmt.Errorf("%s: %w; %s (see docs/how-to/state.md)", cfg.Values.NameAsGiven("store-dir"), err, fix)
@@ -190,8 +191,11 @@ func openStoreFor(ctx context.Context, cfg *config.Config, log *slog.Logger, rec
 		// By its setting alone, never its path (security invariant 2, #575).
 		logRestore(log, rec, s.Epoch, "BYWARD_STORE_DIR", "", "restored from an older copy")
 	case s.CounterMissing:
-		log.Warn("store counter file missing: a restore of the state directory could not be detected at this start",
+		log.Warn("the store counter files are missing or older than the store: a restore of the state directory could not be detected at this start",
 			"reason", "store_counter_missing", "setting", "BYWARD_STORE_COUNTER_FILE")
+	case s.Interrupted:
+		log.Warn("the last store write before this start was cut off, as by a crash or a kill; nobody is signed out. If you restored the state directory from a backup instead, run byward revoke-all --yes: a copy exactly one write old looks the same",
+			"reason", "store_write_interrupted", "setting", "BYWARD_STORE_DIR")
 	}
 	// The SQLite store by its setting, never its path (security invariant 2, #575): startup's listing
 	// shows the paths, and an operator command prints no listing.

@@ -70,6 +70,10 @@ func TestARestoreFoundWhileRunningIsAuditedOnceAndAFailingCheckIsLoggedOncePerRu
 			defer close(done)
 			watchRestore(ctx, rc, log, audit.New(log, nil, time.Now), "BYWARD_STORE_POSTGRES_DSN_FILE", "host=db.example")
 		}()
+		synctest.Wait()
+		if n := strings.Count(logs.String(), "checking the store for a restore failed"); n != 1 {
+			t.Errorf("%d checks logged at the start, want the first at once: it stores the replica's first heartbeat", n)
+		}
 		time.Sleep(10*restoreCheckEvery + time.Second)
 		stop()
 		<-done

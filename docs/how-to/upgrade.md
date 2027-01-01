@@ -45,7 +45,8 @@ sign in again.
   2. Restore the backup. On PostgreSQL, restore into an empty database.
   3. Start the older version.
   4. On PostgreSQL, run `byward store new-epoch --yes` ([PostgreSQL](postgres.md#backup-and-restore)). On
-     SQLite, byward detects the restore at its start.
+     SQLite, byward detects the restore at its start. Going back from v0.11 or newer to v0.10 or older on SQLite,
+     delete `store-writes.next` before step 3 ([why](#v011-finding-a-restore-of-the-store)).
 
   Users then sign in again and answer the consent page again, and revocations made since the backup
   are lost ([restore detection](state.md#restore-detection)). The commands for the Helm chart on PostgreSQL
@@ -209,10 +210,33 @@ a script, a prompt or a log search that matches the old text:
 
 The code `-32602`, `data.reason` and the audit's `reason` are unchanged.
 
+## v0.11: finding a restore of the store
+
+No setting to change (#1318). byward now finds more restores of its store, and no longer takes a crash for one.
+
+**SQLite:**
+
+- **Everyone may have to sign in again once, if v0.10 was killed during a write.** Its counter file doesn't show whether
+  that was a crash or a restore. Stop v0.10 normally before the upgrade.
+- **There is a second counter file, `store-writes.next`,** beside `store-writes`. Keep both out of the store's
+  [backup](state.md#backups).
+- **If you go back to v0.10 and restore a backup for it, delete `store-writes.next`.** v0.10 doesn't update that file, so
+  the next upgrade would take it for a restore, and everyone would sign in again.
+
+**PostgreSQL:**
+
+- **A failover that loses 5 seconds or more of writes can now count as a restore:** everyone signs in again. After one that
+  loses less, byward may only warn, or not notice. Repeat the revocations of the last seconds
+  ([failover](postgres.md#backup-and-restore)).
+- **Keep the replicas' clocks synchronized.** One that is 7 days or more behind signs everyone out again and again.
+
 ## v0.11: alerts and log searches to check
 
 Nothing stops, but look at these:
 
+- **New warnings about the store,** by their `reason` (#1318): `store_write_interrupted`, `store_counter_unwritable`,
+  `store_heartbeat_lost` and `store_heartbeat_expired`. What to do is in [state](state.md#restore-detection) for SQLite and in
+  [PostgreSQL](postgres.md#backup-and-restore).
 - **`session_rejected` and `upstream_request_refused`** have an app-only caller's `user_key` as `<tid>:<oid>`, as
   every other record does. It was `client:<tid>:<oid>`. Change a query or alert that matches the `client:` prefix.
   Records written before the upgrade keep the old form (#1338).

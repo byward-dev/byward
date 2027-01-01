@@ -715,7 +715,7 @@ const (
 	revokeUserUsage       = "byward: usage: byward revoke-user (--key=<user key> | <user key>) [-- stdio-upstream-command [args...]]\n"
 	revokeAllUsage        = "byward: usage: byward revoke-all --yes [-- stdio-upstream-command [args...]] (signs every user out)\n"
 	newEpochUsage         = "byward: usage: byward store new-epoch --yes [-- stdio-upstream-command [args...]] (refresh tokens from before it stop working)\n"
-	newEpochNeedsPostgres = "byward: store new-epoch: new-epoch is for the PostgreSQL store (BYWARD_STORE_POSTGRES_DSN_FILE); the SQLite store finds a restore at startup from BYWARD_STORE_COUNTER_FILE (docs/how-to/state.md)\n"
+	newEpochNeedsPostgres = "byward: store new-epoch: new-epoch is for the PostgreSQL store (BYWARD_STORE_POSTGRES_DSN_FILE); the SQLite store finds a restore at startup from BYWARD_STORE_COUNTER_FILE, and after one it could not find, run byward revoke-all --yes (docs/how-to/state.md)\n"
 	// storeMissing follows "BYWARD_STORE_DIR" when the state directory holds no store.
 	storeMissing = ": no byward store there: byward.db is missing; run the command with the proxy's settings (see docs/how-to/state.md)\n"
 	// revoked ends revoke-all's success line, after the store's name.

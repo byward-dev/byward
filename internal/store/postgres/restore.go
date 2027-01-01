@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -16,7 +17,11 @@ import (
 // an older copy. Values of transactions that did not commit are never used: after a crash the
 // sequence may lose them (postgresql.org/docs/current/functions-sequence.html), which must not look
 // like a restore. Writes made while pg_dump runs are not covered: it reads the sequence outside its
-// data snapshot.
+// data snapshot. The heartbeat (heartbeat.go) finds the restores this sequence cannot.
+//
+// A sequence below the mark proves that writes are lost; one that is not proves nothing. PostgreSQL logs
+// it up to 32 values ahead (SEQ_LOG_VALS in its sequence.c), so after a crash or a promotion it can stand
+// above the last value taken although writes are gone.
 
 // mark is what this replica has seen: the highest committed store_writes value, and the newest
 // epoch.
@@ -56,9 +61,9 @@ func (m *mark) reset(writes, epoch int64) {
 // restore together start one epoch. The bytes spell "byw:rest".
 const restoreLock int64 = 0x6279773a72657374
 
-// CheckRestore compares the store_writes sequence with this replica's mark and, when it went back,
-// starts a new epoch: FindRestore, then StartEpoch, under one ctx. A sequence below the mark means a
-// restore: under restoreLock, unless another replica has started a new epoch since this one last
+// CheckRestore compares the store_writes sequence with this replica's mark and its heartbeat with the
+// one it stored last and, when either went back, starts a new epoch: FindRestore, then StartEpoch,
+// under one ctx. Under restoreLock, unless another replica has started a new epoch since this one last
 // looked, it starts one, as the SQLite store does at Open. It reports whether this replica started
 // one (refresh tokens of older grants stopped working and every remembered consent was forgotten;
 // the other replicas adopt the epoch and report false) and the current epoch.
@@ -70,8 +75,11 @@ func (s *Store) CheckRestore(ctx context.Context) (restored bool, epoch int64, e
 	return s.StartEpoch(ctx, seen)
 }
 
-// FindRestore is CheckRestore's read: it reports whether the store_writes sequence went back below
-// this replica's mark, and the newest epoch this replica has seen, to pass to StartEpoch. The server
+// FindRestore is CheckRestore's look: it reports whether the store_writes sequence went back below
+// this replica's mark, or its heartbeat to an older one, and the newest epoch this replica has seen,
+// to pass to StartEpoch. When neither did, it stores the next heartbeat. A heartbeat exactly one back
+// is logged, not reported: a failover to a standby a moment behind looks so on an idle store, and
+// must not sign everyone out. The server
 // calls it as often as it syncs the deny list, and bounds it apart from StartEpoch, which can take
 // far longer (#1180).
 func (s *Store) FindRestore(ctx context.Context) (seen int64, found bool, err error) {
@@ -82,7 +90,11 @@ func (s *Store) FindRestore(ctx context.Context) (seen int64, found bool, err er
 // StartEpoch is CheckRestore's write, after FindRestore found a restore: newEpoch for seen.
 func (s *Store) StartEpoch(ctx context.Context, seen int64) (restored bool, epoch int64, err error) {
 	r, err := s.newEpoch(ctx, seen)
-	return r.restored, r.epoch, err
+	if err != nil {
+		return false, 0, err
+	}
+	_ = s.beat(ctx, 0, time.Now()) // the epoch has started whatever becomes of it; the next look stores one
+	return r.restored, r.epoch, nil
 }
 
 // restore is what a new epoch found.
@@ -91,26 +103,38 @@ type restore struct {
 	epoch    int64
 }
 
-// findRestore reads the sequence: found is false, with the current epoch, when it did not go back;
-// true, with the epoch this replica has seen, when it did.
+// findRestore reads the sequence and the heartbeat: found is true, with the epoch this replica has seen,
+// when one of them went back; false, with the current epoch, when neither did, or when the heartbeat is
+// one back or gone after days, which proves no restore and is logged.
 func (s *Store) findRestore(ctx context.Context) (seen int64, found bool, epoch int64, err error) {
 	// The mark first: every value in it was taken from the sequence before the read below, so a
 	// sequence that was not restored reads at least as high. Taken after, a write committing in
 	// between would look like a restore.
 	writes, seen := s.mark.get()
-	var last int64
+	var last, beat int64
 	var called bool
-	if err := s.pool.QueryRow(ctx, "SELECT last_value, is_called, "+epochSQL+" FROM store_writes").Scan(&last, &called, &epoch); err != nil {
+	if err := s.pool.QueryRow(ctx, "SELECT last_value, is_called, "+epochSQL+", coalesce((SELECT value FROM meta WHERE key = $1), 0) FROM store_writes", s.heart.key).Scan(&last, &called, &epoch, &beat); err != nil {
 		return 0, false, 0, fmt.Errorf("postgres store: restore check: %w", err)
 	}
 	if !called {
 		last = 0 // a sequence nothing has taken from yet
 	}
-	if last >= writes {
-		s.mark.sawEpoch(epoch)
-		return seen, false, epoch, nil
+	if last < writes {
+		return seen, true, seen, nil
 	}
-	return seen, true, seen, nil
+	now := time.Now()
+	switch s.heart.judge(beat, now) {
+	case older:
+		return seen, true, seen, nil
+	case oneLost:
+		s.log.WarnContext(ctx, "the store lost this replica's last heartbeat, as after a failover, so writes of the last seconds may be lost too. This replica takes it for no restore and signs nobody out; another may. Repeat the revocations made in that time, or run byward revoke-all --yes when in doubt. If you restored the database, run byward store new-epoch --yes",
+			"reason", "store_heartbeat_lost")
+	case collected:
+		s.log.WarnContext(ctx, "this replica has not checked the store for days, so it cannot tell whether the store was restored meanwhile. If it was, run byward store new-epoch --yes",
+			"reason", "store_heartbeat_expired")
+	}
+	s.mark.sawEpoch(epoch)
+	return seen, false, epoch, s.beat(ctx, beat, now)
 }
 
 // NewEpoch starts a new epoch whatever the sequence says: `byward store new-epoch`, the step after
@@ -147,6 +171,11 @@ func (s *Store) newEpoch(ctx context.Context, seen int64) (restore, error) {
 					return err
 				}
 			}
+			// The copy's row of this replica goes with the epoch, to make room for the heartbeat that follows,
+			// which replaces no row it did not expect: a second restore is then found too.
+			if _, err := tx.Exec(ctx, "DELETE FROM meta WHERE key = $1", s.heart.key); err != nil {
+				return err
+			}
 			return tx.QueryRow(ctx, "SELECT nextval('store_writes')").Scan(&writes)
 		})
 	})
@@ -154,5 +183,6 @@ func (s *Store) newEpoch(ctx context.Context, seen int64) (restore, error) {
 		return restore{}, fmt.Errorf("postgres store: new epoch: %w", err)
 	}
 	s.mark.reset(writes, r.epoch)
+	s.heart.forget()
 	return r, nil
 }
