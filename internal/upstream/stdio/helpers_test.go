@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/isolation"
+	"github.com/byward-dev/byward/internal/testutil/commanddir"
 )
 
 // fakeBin is the fake stdio upstream (internal/testutil/fakestdio), built once for the package.
@@ -33,10 +32,8 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fakeBin = filepath.Join(dir, "fakestdio")
-	build := exec.Command("go", "build", "-o", fakeBin, "../../testutil/fakestdio") //nolint:gosec // G204: fixed go command; fakeBin is our temp path
-	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build fake upstream: %v\n%s", err, out)
+	if fakeBin, err = commanddir.Build(dir, "fakestdio"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	code := m.Run()

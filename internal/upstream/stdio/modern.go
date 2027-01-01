@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -262,8 +263,8 @@ func (b *Bridge) speaksModern(ctx context.Context, c *userConn, user string) (bo
 	return c.modern, c.probeErr
 }
 
-// discover asks the process server/discover: a DiscoverResult means it speaks the modern era, any other
-// answer or none within timeout that it does not (awaitProbe). A probe that could not be
+// discover asks the process server/discover: its answer says whether it speaks the modern era
+// (answersModern), and none within timeout that it does not (awaitProbe). A probe that could not be
 // sent, a write the timeout cuts short included, is an error: no verdict.
 func (c *userConn) discover(ctx context.Context, timeout time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
@@ -274,21 +275,43 @@ func (c *userConn) discover(ctx context.Context, timeout time.Duration) (bool, e
 	return c.awaitProbe(ctx.Done())
 }
 
+// answersModern reports whether m, a process's answer to the probe, is a modern server's: a
+// DiscoverResult, whatever versions it lists, or a refusal of the probe's version (-32022) that lists
+// versions, each of them modern and a date, as gateway's upstreamState.initialize reads a version too.
+// A server that lists an older version too is taken for a legacy one, though the specification has any
+// -32022 say modern: it takes initialize, and a client may stop at that error without trying it
+// (ADR-0003 §4, #1204).
+func answersModern(m []byte) bool {
+	var res struct {
+		Result struct {
+			SupportedVersions []string `json:"supportedVersions"`
+		} `json:"result"`
+		Error struct {
+			Code int `json:"code"`
+			Data struct {
+				Supported []string `json:"supported"`
+			} `json:"data"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(m, &res) != nil {
+		return false
+	}
+	if res.Error.Code != mcpmessage.CodeUnsupportedVersion {
+		return len(res.Result.SupportedVersions) > 0
+	}
+	return len(res.Error.Data.Supported) > 0 && !slices.ContainsFunc(res.Error.Data.Supported, func(v string) bool {
+		_, err := time.Parse(time.DateOnly, v)
+		return err != nil || v < modernVersion
+	})
+}
+
 // awaitProbe waits for the probe's answer until the process ends or deadline is closed. An answer
-// is the verdict: modern if it is a DiscoverResult, else not. A process that ended before
+// is the verdict (answersModern). A process that ended before
 // answering is an error: no verdict. A deadline alone is the verdict not modern.
 func (c *userConn) awaitProbe(deadline <-chan struct{}) (bool, error) {
-	isDiscoverResult := func(m []byte) bool {
-		var res struct {
-			Result struct {
-				SupportedVersions []string `json:"supportedVersions"`
-			} `json:"result"`
-		}
-		return json.Unmarshal(m, &res) == nil && len(res.Result.SupportedVersions) > 0
-	}
 	select {
 	case m := <-c.probe:
-		return isDiscoverResult(m), nil
+		return answersModern(m), nil
 	case <-c.ended:
 	case <-deadline:
 	}
@@ -299,14 +322,14 @@ func (c *userConn) awaitProbe(deadline <-chan struct{}) (bool, error) {
 	// read here too.
 	select {
 	case m := <-c.probe:
-		return isDiscoverResult(m), nil
+		return answersModern(m), nil
 	default:
 	}
 	select {
 	case <-c.ended:
 		select { // only a race reaches this: an answer delivered between the two checks above
 		case m := <-c.probe:
-			return isDiscoverResult(m), nil
+			return answersModern(m), nil
 		default:
 			return false, fmt.Errorf("%w before answering server/discover", ErrExited)
 		}

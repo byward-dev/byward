@@ -88,7 +88,7 @@ func (c conn) send(req request, method string, params map[string]json.RawMessage
 	switch {
 	case w.status != http.StatusOK && (!own || err != nil || errorStatus(code) != w.status):
 		return response{failed: failure()}, fmt.Errorf("it answered HTTP %d", w.status)
-	case own && code == codeUnsupportedVersion: // the version byward chose for this request: nothing its client can change
+	case own && code == mcpmessage.CodeUnsupportedVersion: // the version byward chose for this request: nothing its client can change
 		return response{}, errors.New("it does not speak " + Version)
 	case own && (w.status != http.StatusOK || code == codeMissingCapability || code == mcpmessage.CodeHeaderMismatch): // 200 is all the stdio bridge, or a stream already begun, can send
 		res.status = errorStatus(code)

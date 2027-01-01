@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183), 2026-12-28 (#1255), 2026-12-31 (#1323), 2026-12-31 (#1315), 2027-01-01 (#1381) and 2027-01-01 (#1409); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183), 2026-12-28 (#1255), 2026-12-31 (#1323), 2026-12-31 (#1315), 2027-01-01 (#1381), 2027-01-01 (#1409) and 2027-01-02 (#1204); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -84,6 +84,23 @@ entities.
    than 30 seconds old stays, so a server that refuses every `initialize` is asked again at most once
    in 30 seconds. Rejected: ending it whenever a process exits, which would bring back the 10-second
    wait for servers that never answer the probe.
+   _Amended 2027-01-02 (#1204):_ **a process that refuses the probe's version may be a modern one.** byward
+   asks with 2026-07-28. A server of later versions only answers `-32022` and lists them in
+   `data.supported`. That counts as modern when the list has a version and each one is a date from
+   2026-07-28 on. _Why:_ such a process was stopped, and a client of its own version was sent to
+   `initialize`, which it does not serve. An empty or missing list, or one with an older version or
+   anything else in it, says "not modern", as before. The rule trusts the list to be complete: a server that
+   leaves out a 2025-11-25 it still serves counts as modern for 24 hours, and no official SDK is known to do
+   so. _A deviation:_ 2026-07-28 says of this error,
+   whatever it lists, "Do **not** fall back to `initialize`" (basic/transports/stdio). But a server of 2025-11-25 and a later version, without
+   2026-07-28, works today for a client of 2025-11-25 and 2026-07-28, since byward's 400 sends it to
+   `initialize`. Given the server's own error instead, the TypeScript client would stop there; the Python
+   client would go on to `initialize` (read in typescript-sdk 09a097de and python-sdk 528341bd, not run).
+   _Cost:_ a client of the later version gets 2025-11-25 from that server, or the 400 when it speaks nothing
+   older, as before. Look at this again when byward speaks 2027-03-30 (#1067): it then has a modern version
+   in common with such a server. `-32021`, a capability the client did not declare, stays "not modern",
+   though 2026-07-28 has it say modern: no server is known to answer the probe with it, and the official
+   clients don't count it either.
 5. **Guardrails:** per-upstream and per-user caps on live processes with least-recently-used
    eviction of idle ones; idle timeout (default 30 min); stderr always drained and logged; a
    crash fails only the affected session or user.

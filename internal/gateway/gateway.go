@@ -41,10 +41,6 @@ import (
 // Version is the one protocol version this slice serves, to clients and upstreams alike (§10).
 const Version = "2026-07-28"
 
-// codeUnsupportedVersion is the JSON-RPC error for a protocol version the server does not speak
-// (2026-07-28); its data names the versions it does, which a client retries its discovery with.
-const codeUnsupportedVersion = -32022
-
 // codeMissingCapability is the JSON-RPC error for a request that needs a capability its client did not
 // declare (2026-07-28), such as elicitation.
 const codeMissingCapability = -32021
@@ -371,7 +367,7 @@ func (g *Gateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	version := versionOf(msg)
 	if version != Version {
 		data := map[string]any{"supported": []string{Version}, "requested": version}
-		writeJSON(w, http.StatusBadRequest, answer.ErrorWithData(env.ID, codeUnsupportedVersion, "Unsupported protocol version: this gateway resource serves "+Version+" only", data))
+		writeJSON(w, http.StatusBadRequest, answer.ErrorWithData(env.ID, mcpmessage.CodeUnsupportedVersion, "Unsupported protocol version: this gateway resource serves "+Version+" only", data))
 		return
 	}
 	if err := mcpheader.CheckMirrored(r.Header, env.Method, version, msg); err != nil { // mirrored headers are not trusted input (§4)

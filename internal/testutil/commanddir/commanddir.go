@@ -6,6 +6,7 @@ package commanddir
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -34,6 +35,16 @@ func New() (string, error) {
 		return "", fmt.Errorf("the user cache directory %s is inside TMPDIR %s, where isolation refuses a command: set XDG_CACHE_HOME (or HOME) outside it", cache, tmp)
 	}
 	return os.MkdirTemp(parent, "cmd-")
+}
+
+// Build builds the command internal/testutil/<name> into dir, and is its path.
+func Build(dir, name string) (string, error) {
+	bin := filepath.Join(dir, name)
+	out, err := exec.Command("go", "build", "-o", bin, "github.com/byward-dev/byward/internal/testutil/"+name).CombinedOutput() //nolint:gosec // G204: fixed go command; a test names one of our own packages
+	if err != nil {
+		return "", fmt.Errorf("build %s: %w\n%s", name, err, out)
+	}
+	return bin, nil
 }
 
 // Dir is New, removed when t ends.

@@ -211,6 +211,50 @@ func TestTheGoSDKSpeaking20251125UsesAGatewayResource(t *testing.T) {
 	}
 }
 
+// A real server that speaks only 2025-11-25, go-sdk's over stdio, refuses byward's probe with -32022, the
+// code of a 2026-07-28 server, and lists its one version. It is still taken for a 2025-11-25 one (#1204): a
+// client that tries 2026-07-28 first is sent to initialize at a direct resource, and a gateway resource
+// speaks 2025-11-25 to it.
+func TestAGoSDKStdioServerOf20251125AloneIsReachedByA20260728Client(t *testing.T) {
+	bin, err := goSDKStdio()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, resource, tool string
+		gateway              bool
+	}{
+		{"direct", resourceA, "version", false},
+		{"behind a gateway resource", gatewayResource, "a_version", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{stdio: true, gateway: c.gateway, keys: map[string]map[string]any{"a": {"upstream-command": []string{bin, gateway.LegacyVersion}}}})
+			srv := httptest.NewTLSServer(e.public)
+			t.Cleanup(srv.Close)
+			access, _ := e.tokenFor(c.resource)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			transport := &bearerOver{bearer: access, srv: srv}
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "go-sdk", Version: "1"}, nil).Connect(ctx,
+				&mcp.StreamableClientTransport{Endpoint: c.resource, HTTPClient: &http.Client{Transport: transport}}, nil)
+			if err != nil {
+				t.Fatalf("connect: %v", err)
+			}
+			t.Cleanup(func() { _ = session.Close() })
+			if fellBack := slices.Contains(transport.requests(), "POST 400 Bad Request"); fellBack == c.gateway {
+				t.Errorf("requests %q; want a 400 for the client's server/discover at a direct resource only", transport.requests())
+			}
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: c.tool, Arguments: map[string]any{}})
+			if err != nil {
+				t.Fatalf("tools/call: %v", err)
+			}
+			if text, ok := res.Content[0].(*mcp.TextContent); res.IsError || !ok || text.Text != gateway.LegacyVersion {
+				t.Errorf("tools/call result %+v, want the server called as %s", res.Content[0], gateway.LegacyVersion)
+			}
+		})
+	}
+}
+
 // #978, ADR-0036 §3's last build step, through the whole server: a 2025-11-25 client that declared
 // elicitation calls a 2025-11-25 upstream's tool, and the upstream's elicitation/create reaches it on
 // the call's own event stream with its ID namespaced to the upstream. The client's answer, a separate
