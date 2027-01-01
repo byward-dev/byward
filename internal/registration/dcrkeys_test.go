@@ -122,6 +122,26 @@ func TestACIMDClientsWithdrawnKeyIsRefusedAfterAnHour(t *testing.T) {
 	}
 }
 
+// A CIMD client's keys are loaded anew with its document, so a withdrawn key is refused then, not only
+// after an hour.
+func TestACIMDClientsWithdrawnKeyIsRefusedWithANewDocument(t *testing.T) {
+	e := newAuthEnv(t)
+	var served atomic.Pointer[string]
+	jwks, none := publicJWKS(t, e.cert), `{"keys":[]}`
+	served.Store(&jwks)
+	clock := newClock()
+	r, document := e.cimdRegistry(keyServer(t, func() string { return *served.Load() }), clock.Now, "max-age=60", keysURI)
+	if err := e.authAs(t, r, cimdID, e.cert, clock.Now()); err != nil {
+		t.Fatalf("while the key is listed: %v", err)
+	}
+	served.Store(&none)
+	clock.Advance(MinCIMDTTL)
+	err := e.authAs(t, r, cimdID, e.cert, clock.Now())
+	if n := document.calls.Load(); n != 2 || !errors.Is(err, ErrInvalidClient) || errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err %v after %d document fetches, want the withdrawn key refused after 2", err, n)
+	}
+}
+
 // A client's jwks_uri that fails is not fetched again for the same authentication, though a 503 is
 // worth retrying from an IdP (docs/reference/outbound-connections.md; #1253): the host is the
 // client's, whether a registration or a CIMD document names it.
@@ -289,6 +309,29 @@ func TestTheKeySetsOfClientsInUseAreBoundedToo(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A client counts as in use from its next request on, also when its key set was built before (#1308).
+func TestAClientThatComesIntoUseKeepsItsKeySet(t *testing.T) {
+	clock := newClock()
+	c := &dcrKeySets{now: clock.Now}
+	get := func(id string, inUse bool) *idp.KeySet {
+		t.Helper()
+		clock.Advance(time.Millisecond)
+		keys, err := c.get(id, keysURI, inUse)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keys
+	}
+	first := get("client", false)
+	get("client", true)
+	for i := range MaxDCRKeySets {
+		get(fmt.Sprint("stranger ", i), false)
+	}
+	if get("client", true) != first {
+		t.Fatal("strangers pushed out the key set of a client that came into use")
 	}
 }
 
