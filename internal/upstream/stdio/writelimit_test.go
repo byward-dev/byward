@@ -259,6 +259,9 @@ func TestAMessageTheProcessHadAPartOfWhenItExitedIsNotAnsweredAsAnEndedSession(t
 			if w := <-got; w.Code != c.status {
 				t.Fatalf("answered %d %q, want %d", w.Code, w.Body, c.status)
 			}
+			if w := send(`6`, "echo", ""); w.Code != http.StatusNotFound {
+				t.Errorf("the next request got %d %q, want 404: its client then starts a new session", w.Code, w.Body)
+			}
 		})
 	}
 }
