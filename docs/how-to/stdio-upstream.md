@@ -396,6 +396,8 @@ inside its keys, store, secret files or temporary directory. The secret files in
 client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace exporter's client key
 (`OTEL_EXPORTER_OTLP_CLIENT_KEY`, `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`).
 
+From v0.11, links and second names count too ([upgrading](upgrade.md#v011-stdio-isolation-refuses-more-paths-around-bywards-own-files)):
+
 - A key file or store file that is a symbolic link counts where it leads, and so does any other of
   these paths. A Kubernetes Secret volume holds its files as links inside the volume, so it counts as
   the volume.
