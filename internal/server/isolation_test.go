@@ -30,7 +30,12 @@ func testHost(t *testing.T, abi int) isolationHost {
 				return "/usr/bin:/bin", true
 			}
 			return "", false
-		}, goos: "linux"}
+		}, goos: "linux", mounts: mountTable("1 0 8:1 / / rw - ext4 /dev/sda1 rw")}
+}
+
+// mountTable is an isolationHost's mounts for a mountinfo of these lines.
+func mountTable(lines ...string) func() (isolation.Mounts, error) {
+	return func() (isolation.Mounts, error) { return isolation.ParseMounts(strings.Join(lines, "\n") + "\n") }
 }
 
 // resolvingTo is an isolationHost's resolve that takes each path in to for the one given there, as if it

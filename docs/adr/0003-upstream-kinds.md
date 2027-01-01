@@ -245,9 +245,7 @@ in the issue's Evidence section.
 
      _Amended 2026-12-31 (#1315):_ each of these paths counts where its symbolic links lead, and so
      does each key file and store file inside its directory. Paths are compared by name and by
-     identity on disk, going up from each path. That misses byward's own files mounted a second time
-     below an allowed path, and an allowed path that mounts a directory above them which byward sees
-     only through a narrower mount (#1381). A path with a `..` is checked both as the kernel takes it and cleaned, since
+     identity on disk, going up from each path. A path with a `..` is checked both as the kernel takes it and cleaned, since
      byward cleans some of its own when it joins a name to them. Two kinds of path a process may
      read but not change, so only a `:rw` extra path that holds one is refused: each link byward
      follows to one of its own paths, with each directory such a path steps out of again with `..`,
@@ -256,6 +254,15 @@ in the issue's Evidence section.
      directory included). Startup makes the check before it opens the store, which replaces a
      counter file that is a link. A command path runs as written, not cleaned, so the checked
      program is the one that runs.
+
+     _Amended 2027-01-01 (#1381):_ an own path also counts at each other place a mount shows it, or a
+     part of it. byward reads `/proc/self/mountinfo` once at startup, turns each own path into its
+     file system and the path inside it, and finds every visible mount that shows that place. The
+     rules above then apply to each of those names. This covers own files mounted again below an
+     allowed path, and an allowed path that mounts a directory above them which byward sees only
+     through a narrower mount. A table that can't be read or understood is a warning, not a refusal: the
+     comparison by name and identity still holds. Not recognised: a hard link, as no table lists a file's
+     names, and one directory seen as two file systems (an overlay's layers, some network shares).
    - **An extra path that overlaps one of them is refused in every mode**, naming the setting and
      the entry (Q4). The operator chose that path, and dropping it fixes the overlap.
    - **A default path that contains one of them** depends on the mode. Examples: a secret under

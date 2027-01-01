@@ -1,0 +1,88 @@
+//go:build integration
+
+package server
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/byward-dev/byward/internal/testutil/sealingkey"
+)
+
+// #1381 with real mounts: byward in a container whose volumes show its keys twice. The image is the
+// binary alone, so nothing is pulled. The host's kernel needs Landlock, as GitHub's runners and
+// Docker Desktop have.
+func TestIntegrationASecondMountOfBywardsKeysIsRefused(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("docker is not available on this CI runner: %v", err)
+		}
+		t.Skip("needs Docker")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	d := t.TempDir()
+	for _, n := range []string{"image", "vol/keys/part", "vol/models", "secret"} {
+		if err := os.MkdirAll(filepath.Join(d, n), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, content := range map[string]string{
+		"secret/oidc":      "s3cret",
+		"image/Dockerfile": "FROM scratch\nCOPY byward /usr/bin/byward\n",
+	} {
+		if err := os.WriteFile(filepath.Join(d, p), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sealingkey.Write(t, filepath.Join(d, "vol", "keys"), "2027-01-01")
+	build := exec.CommandContext(ctx, "go", "build", "-o", filepath.Join(d, "image", "byward"), "../../cmd/byward") //nolint:gosec // G204: fixed go command
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	image := containerName(t, "byward-mounts-")
+	t.Cleanup(func() { _ = exec.Command("docker", "rmi", "-f", image).Run() })                                                              //nolint:gosec // G204: our own image
+	if out, err := exec.CommandContext(ctx, "docker", "build", "-q", "-t", image, filepath.Join(d, "image")).CombinedOutput(); err != nil { //nolint:gosec // G204: our own image
+		t.Fatalf("docker build: %v\n%s", err, out)
+	}
+
+	const onDefault = "BYWARD_STDIO_ISOLATION is on, but /keys (the sealing keys, BYWARD_KEYS_DIR; "
+	const extra = "BYWARD_STDIO_ISOLATION_PATHS: /data overlaps /keys (the sealing keys, BYWARD_KEYS_DIR; "
+	for _, c := range []struct {
+		name, mount, mode, paths string
+		want                     string // in the output
+		ok                       bool   // the configuration is accepted
+	}{
+		{"below an extra path", "vol/keys:/data/keys", "auto", "/data", extra + "also mounted at /data/keys)", false},
+		{"above byward's own", "vol:/data", "on", "/data", extra + "also at /data/keys, through the mount at /data)", false},
+		{"below a default path, on", "vol/keys:/opt/keys", "on", "", onDefault + "also mounted at /opt/keys)", false},
+		{"below a default path, auto", "vol/keys:/opt/keys", "auto", "", "every isolated upstream process can read /keys (the sealing keys, BYWARD_KEYS_DIR; also mounted at /opt/keys)", true},
+		{"a part as a default path", "vol/keys/part:/opt", "on", "", onDefault + "part of it is also mounted at /opt)", false},
+		{"another directory of the volume", "vol/models:/models", "on", "/models:rw", "configuration OK", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			name := containerName(t, "byward-mounts-")
+			t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() }) //nolint:gosec // G204: our own container
+			args := []string{"run", "--rm", "--name", name, "--network", "none"}
+			for _, m := range []string{"vol/keys:/keys", "secret:/secret", c.mount} {
+				args = append(args, "-v", d+"/"+m)
+			}
+			for _, e := range []string{"PATH=/usr/bin", "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_IDP=oidc", "BYWARD_OIDC_ISSUER=https://idp.example.com",
+				"BYWARD_OIDC_CLIENT_ID=app", "BYWARD_OIDC_CLIENT_SECRET_FILE=/secret/oidc", "BYWARD_GATE_ALLOW_EMPTY=true", "BYWARD_KEYS_DIR=/keys", "BYWARD_STORE_DIR=/state",
+				"BYWARD_STDIO_ISOLATION=" + c.mode, "BYWARD_STDIO_ISOLATION_PATHS=" + c.paths} {
+				args = append(args, "-e", e)
+			}
+			out, err := exec.CommandContext(ctx, "docker", append(args, image, "byward", "check", "--offline", "--", "byward")...).CombinedOutput() //nolint:gosec // G204: our own image
+			if (err == nil) != c.ok || !strings.Contains(string(out), c.want) {
+				t.Errorf("check: %v, want accepted %v with %q in:\n%s", err, c.ok, c.want, out)
+			}
+		})
+	}
+}
