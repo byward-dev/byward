@@ -204,7 +204,7 @@ each row takes, table and indexes together (`pg_total_relation_size`), measured 
 | `refresh_tokens` | 286 | one per refresh, rotated ones included | their idle expiry (14 days by default), kept to detect reuse |
 | `consents` | 876 | one per user, client, redirect and resource | 30 days after the Allow |
 | `clients` | 434; 30,597 for the largest registration byward takes (28 KiB) | one per registered client | 90 days after its last use; at most 10,000 |
-| `revocations` | 159 | one per revoked grant; one per `revoke-user` or `revoke-all` run | 66 minutes for a grant; 29 hours and 6 minutes for a run |
+| `revocations` | 176 | one per revoked grant; one per `revoke-user` or `revoke-all` run | 66 minutes for a grant; 29 hours and 6 minutes for a run |
 | `gateway_events` | 221 | one per list change at a gateway resource: of those an upstream sends, on average at most one a second per caller, upstream and kind (tools, prompts, resources) at each replica; and one per caller told that an upstream answers again | 10 minutes |
 
 A sign-in's grant holds its user's IdP tokens, sealed. Their size depends on your IdP and its

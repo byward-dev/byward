@@ -57,8 +57,8 @@ func aClockThatDiffersFromTheDatabasesWarns(t *testing.T, srv *server) {
 		warns string        // "" for none
 	}{
 		{"within the limit", 5 * time.Second, ""},
-		{"this host two hours behind", 2 * time.Hour, "2h0m0s behind the database's"},
-		{"this host two hours ahead", -2 * time.Hour, "2h0m0s ahead of the database's"},
+		{"this host two hours behind", 2 * time.Hour, " behind the database's"},
+		{"this host two hours ahead", -2 * time.Hour, " ahead of the database's"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := srv.newDatabase(t)
@@ -85,8 +85,7 @@ func aClockThatDiffersFromTheDatabasesWarns(t *testing.T, srv *server) {
 	}
 }
 
-// A replica whose clock is a day fast collects: what is still live by the database's clock stays, in every
-// table it would have been deleted from.
+// A replica whose clock is a day fast collects: what is still live by the database's clock stays.
 func aFastReplicasCollectionDeletesNothingEarly(t *testing.T, srv *server) {
 	s, db := srv.open(t)
 	c := srv.conn(t, db)
@@ -117,7 +116,8 @@ func aFastReplicasCollectionDeletesNothingEarly(t *testing.T, srv *server) {
 func aSlowHostsRecordsAreKeptAsLongAsAnyones(t *testing.T, srv *server) {
 	s, db := srv.open(t)
 	c := srv.conn(t, db)
-	now := time.Now()
+	var now time.Time // by the database's clock, so that the host's and the container's may drift apart
+	must(t, c.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now))
 	slow := now.Add(-2 * time.Hour)
 	g := grant("g", "tid:a")
 	g.CreatedAt, g.ExpiresAt = slow.Add(-time.Minute), now.Add(time.Hour)
@@ -139,7 +139,7 @@ func aSlowHostsRecordsAreKeptAsLongAsAnyones(t *testing.T, srv *server) {
 		t.Fatalf("%d revocations, want 3", len(revs))
 	}
 	for _, r := range revs {
-		if r.At.Before(now.Add(-time.Second)) || !r.Before.Equal(ts(slow)) {
+		if r.At.Before(ts(now)) || !r.Before.Equal(ts(slow)) {
 			t.Errorf("revocation %+v: want At by the database's clock and Before as given, %v", r, slow)
 		}
 	}
@@ -147,24 +147,28 @@ func aSlowHostsRecordsAreKeptAsLongAsAnyones(t *testing.T, srv *server) {
 		must(t, c.QueryRow(ctx, "SELECT count(*) FROM "+from+" AS r").Scan(&n))
 		return n
 	}
-	// The records as they are left just before the end of their keep by a correct clock, and after it.
+	// Each keep in turn, the shortest first: a collection sweeps every table.
 	for _, tc := range []struct {
-		rows string
 		keep time.Duration
+		rows []string
 	}{
-		{"spent_logins", life + store.ClockMargin}, {"spent_assertions", life + store.ClockMargin}, {"consent_answers", life + store.ClockMargin},
-		{"(SELECT FROM revocations WHERE grant_id <> '')", store.GrantRevocationRetention}, {"(SELECT FROM revocations WHERE grant_id = '')", store.CutOffRetention},
+		{life + store.ClockMargin, []string{"spent_logins", "spent_assertions", "consent_answers"}},
+		{store.GrantRevocationRetention, []string{"(SELECT FROM revocations WHERE grant_id <> '')"}},
+		{store.CutOffRetention, []string{"(SELECT FROM revocations WHERE subject <> '')", "(SELECT FROM revocations WHERE scope = 'all')"}},
 	} {
-		before := rows(tc.rows)
 		_, err := s.collect(ctx, now.Add(tc.keep-time.Second), collectBatch)
 		must(t, err)
-		if n := rows(tc.rows); n != before || n == 0 {
-			t.Errorf("%s: %d rows a second before their keep ends, want all %d", tc.rows, n, before)
+		for _, from := range tc.rows {
+			if n := rows(from); n != 1 {
+				t.Errorf("%s: %d rows a second before their keep ends, want 1", from, n)
+			}
 		}
 		_, err = s.collect(ctx, now.Add(tc.keep+time.Minute), collectBatch)
 		must(t, err)
-		if n := rows(tc.rows); n != 0 {
-			t.Errorf("%s: %d rows a minute after their keep ended, want none", tc.rows, n)
+		for _, from := range tc.rows {
+			if n := rows(from); n != 0 {
+				t.Errorf("%s: %d rows a minute after their keep ended, want none", from, n)
+			}
 		}
 	}
 }

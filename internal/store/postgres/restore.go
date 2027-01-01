@@ -79,7 +79,7 @@ func (s *Store) CheckRestore(ctx context.Context) (restored bool, epoch int64, e
 // this replica's mark, or its heartbeat to an older one, and the newest epoch this replica has seen,
 // to pass to StartEpoch. When neither did, it stores the next heartbeat. A heartbeat exactly one back
 // is logged, not reported: a failover to a standby a moment behind looks so on an idle store, and
-// must not sign everyone out. The server
+// must not sign everyone out. Each look also checks this host's clock (clock.go). The server
 // calls it as often as it syncs the deny list, and bounds it apart from StartEpoch, which can take
 // far longer (#1180).
 func (s *Store) FindRestore(ctx context.Context) (seen int64, found bool, err error) {

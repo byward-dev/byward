@@ -200,8 +200,8 @@ that a clock was wrong.
 
 1. **byward compares its clock with the database's and only warns,** above 15 s (`store.ClockLimit`), half of the leeway of
    token checks. The queries of Open and of the look for a restore read `clock_timestamp()` too, so it costs no round trip
-   and covers the operator commands. Only what lies outside the query's own duration counts. The warning is repeated
-   at most once an hour.
+   and covers the operator commands. Only what lies outside the query's own duration counts. While the
+   difference lasts, the warning is repeated once an hour.
 2. **Records outlive what they cover by 5 minutes more** (`store.ClockMargin`), in every store: spent sign-ins, spent
    assertions, consent answers and revocations.
 3. **PostgreSQL: what is deleted goes by the earlier of the collecting replica's clock and the database's,** in every

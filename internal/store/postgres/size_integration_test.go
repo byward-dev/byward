@@ -59,7 +59,7 @@ func sizeOfEachRow(t *testing.T, srv *server) {
 				Redirect: "http://127.0.0.1:33418/callback", Resource: mcp}, Scopes: []string{"mcp", "offline_access"},
 				ApprovedAt: t0, ExpiresAt: t0.Add(30 * 24 * time.Hour), RecordsLifetime: true, Lifetime: 30 * 24 * time.Hour})
 		}},
-		{"revocations", "revocations", 159, func(s *Store, i int) error {
+		{"revocations", "revocations", 176, func(s *Store, i int) error {
 			if _, _, err := s.CreateGrant(ctx, g(i, nil), 0); err != nil {
 				return err
 			}

@@ -1,7 +1,8 @@
 // Package storetest is the conformance suite every store adapter must pass (ADR-0007 §1). An
 // adapter's test calls Run with a constructor for a fresh, empty store. What needs the adapter's
 // own help, its row counts and its migration fixtures, CollectDropsExpiredSpent and CheckFixture
-// check.
+// check. The suite's times are fixed, so a store with a clock of its own is opened with that clock out of
+// the way, as PostgreSQL's tests do.
 package storetest
 
 import (

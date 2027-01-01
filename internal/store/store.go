@@ -187,7 +187,7 @@ type Grants interface {
 	// Grant returns the grant, or ErrNotFound. It does not check ExpiresAt.
 	Grant(ctx context.Context, id string) (Grant, error)
 	// RevokeGrant deletes the grant with its code and refresh tokens, and records
-	// Revocation{GrantID: id, Before: at, At: at}. An unknown grant is ErrNotFound and records
+	// Revocation{GrantID: id, Before: at, At: at}; see Revocation.At for a store with a clock of its own. An unknown grant is ErrNotFound and records
 	// nothing.
 	RevokeGrant(ctx context.Context, id string, at time.Time) error
 	// RedeemGrant marks a grant Redeemed and sets its ExpiresAt, when its authorization code is
@@ -245,8 +245,8 @@ type Codes interface {
 type Logins interface {
 	// SpendLogin records the login with this hash as spent until expiresAt, in one atomic step: the
 	// first call is nil, a later one before expiresAt ErrConsumed. A record past its expiry counts
-	// as absent; a store with a clock of its own gives it at least the time from now to expiresAt by that
-	// clock. An expiresAt not after now is ErrInvalid.
+	// as absent. A store with a clock of its own gives each such record, assertions and answers
+	// included, at least the time from now to expiresAt by that clock. An expiresAt not after now is ErrInvalid.
 	SpendLogin(ctx context.Context, hash [sha256.Size]byte, now, expiresAt time.Time) error
 }
 
@@ -256,13 +256,13 @@ type Logins interface {
 type ClientAssertions interface {
 	// SpendAssertion records the assertion with this hash as spent until expiresAt, in one atomic
 	// step: the first call is nil, a later one before expiresAt ErrConsumed. A record past its expiry
-	// counts as absent. An expiresAt not after now is ErrInvalid.
+	// counts as absent, as SpendLogin says. An expiresAt not after now is ErrInvalid.
 	SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now, expiresAt time.Time) error
 }
 
 // ConsentAnswers records the answer to each consent page (a flow), so a flow is answered once across
 // every replica: the first answer wins, and the same answer again repeats it (#903). Rows last as
-// long as the flow, so its lifetime bounds them.
+// long as the flow and ClockMargin, which bounds them.
 type ConsentAnswers interface {
 	// PriorAnswer returns the answer recorded for the flow with this hash: ok is false when none is,
 	// or the record has expired by now. It is a fast path only, read before a check that may turn
@@ -270,7 +270,7 @@ type ConsentAnswers interface {
 	PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now time.Time) (allow, ok bool, err error)
 	// AnswerFlow records allow as the answer to the flow with this hash until expiresAt, unless an
 	// answer is already recorded, in one atomic step. It returns the recorded answer, which is allow
-	// when this call recorded it (first). A record past its expiry counts as absent. An expiresAt
+	// when this call recorded it (first). A record past its expiry counts as absent, as SpendLogin says. An expiresAt
 	// not after now is ErrInvalid.
 	AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (answer, first bool, err error)
 }

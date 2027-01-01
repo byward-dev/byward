@@ -166,11 +166,12 @@ byward never refuses to start or to serve for it, and `/readyz` stays ready: the
 
 | Wrong clock | What happens |
 |---|---|
-| A replica's, fast | It refuses tokens and sign-ins early. It deletes nothing early: expired rows go by the earlier of its clock and the database's |
-| A replica's, slow | It accepts tokens, and a rotated refresh token, for that much too long. More than 5 minutes slow, it can also accept a used sign-in or client assertion again that another replica had recorded, once that record is deleted |
+| A replica's, fast | It refuses tokens and sign-ins early, and a refresh retried after a lost answer can sign the user out. The other replicas refuse the tokens it issues until their own clocks reach the issue time. A `revoke-user` or `revoke-all` can miss a token it issued just before, up to the difference. More than 5 minutes fast, its tokens can outlast their revocation. It deletes nothing early: expired rows go by the earlier of its clock and the database's |
+| A replica's, slow | It accepts tokens, and a rotated refresh token, for that much too long. More than 5 minutes slow, it can also accept a revoked access token again, or a used sign-in or client assertion that another replica had recorded, once that record is deleted |
 | The host's of `revoke-user` or `revoke-all`, slow | Sign-ins made in the last moments before the command can survive it, up to the difference. The revocation is kept as long as any other |
+| The same host's, fast | Everyone the command covers is refused a new sign-in until the other clocks reach its time; after `revoke-all`, that is everyone |
 | The database's, slow | Expired rows are deleted that much later, so the store grows meanwhile. Nothing is lost |
-| The database's, fast | The replicas warn. Nothing is deleted early |
+| The database's, fast | The replicas warn. Nothing is deleted early. A proxy that restarts soon after a `revoke-user` or `revoke-all` can audit it again |
 
 ## Backup and restore
 
