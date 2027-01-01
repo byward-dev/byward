@@ -74,6 +74,12 @@ func TestARevocationTheStoreFailedIsRetriedUntilItIsSaved(t *testing.T) {
 	if !e.grantGone(t, grantID) || e.otherReplica(t).valid(t, renewed["access_token"].(string)) {
 		t.Fatal("the grant still works after the retry that saved its revocation")
 	}
+	revs, err := e.st.Revocations(t.Context())
+	// The retry's time, not the decision's: the store drops the record GrantRevocationRetention after
+	// it, and the tokens issued meanwhile need it until they expire.
+	if err != nil || !slices.ContainsFunc(revs, func(r store.Revocation) bool { return r.GrantID == grantID && r.At.Equal(e.now) }) {
+		t.Fatalf("saved revocations %+v, %v; want the grant's at the retry's time, %v", revs, err, e.now)
+	}
 	want["outcome"] = "success"
 	recs := e.auditEvents(t, "grant_revoked")
 	if len(recs) != 2 {

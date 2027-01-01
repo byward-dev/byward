@@ -20,8 +20,9 @@ import (
 const RetryRevocationsEvery = 5 * time.Second
 
 // maxUnsavedRevocations bounds the revocations this replica holds for a retry, one per grant. An entry
-// needs a live grant whose revocation failed, and no grant can be stored while writes fail, so one user
-// can fill at most MaxGrantsPerSubject + MaxPendingGrantsPerSubject of them. Past the bound a failed
+// needs a grant whose revocation failed. While every write fails no grant can be stored, so one user can
+// add at most MaxGrantsPerSubject + MaxPendingGrantsPerSubject. When only revocations fail, a user can
+// sign in again and add more, as fast as the sign-in rate limits allow. Past the bound a failed
 // revocation is logged and audited as any other and ends the grant's access tokens on this replica,
 // but is not retried: it waits for the next request that finds the grant to be revoked (#1319).
 const maxUnsavedRevocations = 10000

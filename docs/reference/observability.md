@@ -123,7 +123,7 @@ Not emitted: a key rotation as such. Keys are read at startup, and each one load
 | `authorization code reused; grant revoked` | an authorization code was presented a second time |
 | `authorization code redeemed with the wrong binding; grant revoked` | a code was redeemed with another client, redirect URI or PKCE verifier |
 | `refresh token reused; grant revoked` | a rotated refresh token was presented after its grace period |
-| `refresh token rotated too often; grant revoked` | a refresh found 50,000 rotated refresh tokens of the grant that had not idled out ([ADR-0006, amendment 2027-01-01](../adr/0006-token-model.md#amendment-2027-01-01-failed-revocations-are-retried-and-rotations-per-grant-are-capped-1319)). Clients that refresh as their tokens expire don't get near it; look at what this `client_id` does |
+| `refresh token rotated too often; grant revoked` | a refresh found 50,000 rotated refresh tokens of the grant that had not idled out ([ADR-0006, amendment 2027-01-01](../adr/0006-token-model.md#amendment-2027-01-01-failed-revocations-are-retried-and-rotations-per-grant-are-capped-1319)). At the default settings that takes a refresh about every 24 seconds for the whole 14 days of the idle lifetime. Clients that refresh as their tokens expire don't get near it; look at what this `client_id` does |
 | `the client revoked a token (RFC 7009)` | the client called `/revoke` |
 | `client metadata no longer valid` | a refresh, a code redemption or a `/revoke` request came from a CIMD client whose metadata document is now refused |
 | `client on the operator's denylist; grant revoked` | a refresh or a code redemption came from an app on `BYWARD_CLIENT_DENYLIST`, by its CIMD client ID or a redirect host, or a `/revoke` request from a denied CIMD client ID ([one app](../how-to/revoke-access.md#one-app)) |
@@ -140,7 +140,13 @@ Not emitted: a key rotation as such. Keys are read at startup, and each one load
 
 byward decides most revocations itself, after a token reuse for example. When the store fails one, the record has the
 outcome `failure` and the same `reason`. This replica refuses the grant's access tokens at once and tries
-the store again every 5 s; other replicas accept the grant until that works.
+the store again every 5 s. Until that works:
+
+- other replicas accept the grant;
+- this replica still refreshes it, if the store can save that, though it refuses the new access token too;
+- a consent the user chose to remember for this client still skips the consent page.
+
+What follows in the log and the audit stream:
 
 - **Once a retry works,** a second record has the outcome `success` and the same `reason`, `client_id` and `grant_id`. It has
   no `request_id` or `remote_ip`; the first record has them.
