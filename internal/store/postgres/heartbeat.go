@@ -25,7 +25,8 @@ const heartbeatPrefix = "heartbeat:"
 const heartbeatRetention = 7 * 24 * time.Hour
 
 // heartbeat is this replica's row, and what this replica knows of it. The values are times in
-// microseconds. They only grow, for as long as the process runs, and no other process writes the row:
+// microseconds by the database's clock, as Collect judges them by it: a replica whose own clock is days off
+// keeps its row (#1317). They only grow, for as long as the process runs, and no other process writes the row:
 // a value above the last one known is this replica's own, from a commit whose outcome it never learned.
 type heartbeat struct {
 	key string
@@ -63,7 +64,7 @@ func (h *heartbeat) judge(stored int64, now time.Time) verdict {
 	case stored == h.prev:
 		h.last, h.prev = stored, -1
 		return oneLost
-	case stored == 0 && now.Sub(time.UnixMicro(h.last)) >= heartbeatRetention/2: // half: replicas' clocks differ
+	case stored == 0 && now.Sub(time.UnixMicro(h.last)) >= heartbeatRetention/2: // half: the database's clock may have been set, or a failover brought another
 		h.last, h.prev = 0, 0
 		return collected
 	}

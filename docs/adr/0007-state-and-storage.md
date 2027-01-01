@@ -183,10 +183,40 @@ replica as §6 of the #227 amendment had them.
    idle store loses that much, and must not sign everyone out. That includes no row after a single heartbeat, in the first 5 s after a
    start. A sequence behind the replica's own writes stays a restore in each case. It corrects §5 of the amendment of
    2026-11-13: a failover that lost committed writes is not always seen in the sequence, since PostgreSQL logs it up
-   to 32 values ahead. The row of a replica gone for 7 days is collected.
+   to 32 values ahead. The row of a replica gone for 7 days is collected, by times from the database's clock (#1317).
    Operator commands store none.
 4. **No schema change.** v0.10 ignores the next-counter file and the heartbeats, so either version runs on the other's
    store, with the detection of the version that runs. A backup restored while v0.10 runs leaves a next-counter
    file that is too high: it must be deleted, or the next upgrade takes it for a restore.
 5. **`new-epoch` stays PostgreSQL's.** For a restore SQLite cannot find, `revoke-all` does the same and also ends
    access tokens; its refusal says so.
+
+## Amendment 2027-01-01 (#1317): wrong clocks
+
+**Problem.** Every time in the store came from the clock of the host that wrote or collected it. A replica with a fast
+clock deleted the records of spent sign-ins and assertions, and revocations, while other replicas still accepted
+what they cover. A revocation written by a host with a slow clock could be deleted at the next collection. Nothing said
+that a clock was wrong.
+
+1. **byward compares its clock with the database's and only warns,** above 15 s (`store.ClockLimit`), half of the leeway of
+   token checks. The queries of Open and of the look for a restore read `clock_timestamp()` too, so it costs no round trip
+   and covers the operator commands. Only what lies outside the query's own duration counts. While the
+   difference lasts, the warning is repeated once an hour.
+2. **Records outlive what they cover by 5 minutes more** (`store.ClockMargin`), in every store: spent sign-ins, spent
+   assertions, consent answers and revocations.
+3. **PostgreSQL: what is deleted goes by the earlier of the collecting replica's clock and the database's,** in every
+   table. The database's clock behind means rows go later, which is the safe side.
+4. **PostgreSQL: what is kept counts from the later of the writer's clock and the database's.** That is a revocation's
+   `at`, and a spent record's expiry, which keeps the time it had left on the writer's clock. A revocation's cut-off
+   (`before`) stays the writer's: moving it would revoke sign-ins the command did not mean.
+5. **PostgreSQL: a heartbeat carries the database's time,** so a replica days behind no longer loses it and
+   starts epoch after epoch. The price: when a restore loses a replica's heartbeat and the restored database's clock is
+   3.5 days or more ahead of it, that replica takes the row for a collected one and only warns
+   (`store_heartbeat_expired`). Judging by the earlier of the two clocks was rejected: a replica days
+   behind whose row really was collected would then start an epoch and sign everyone out.
+6. **A used sign-in is recorded until its cookie's own expiry,** in every store, or for the sign-in's lifetime from its use
+   when that is later. A replica with a fast clock seals a cookie that opens for longer, and the record used to end before it.
+
+**Considered.** Refusing to start, or failing `/readyz`: rejected, the database's clock may be the wrong one, and then every
+replica would stop at once. Only the margin: rejected, it does nothing against a clock that is hours off. A metric: not
+yet, the log line is enough to alert on. Comparing clocks with SQLite: there is no second clock.

@@ -139,6 +139,36 @@ func TestTheRevokeAllCutOffDeniesEverySubjectAndAnEmptyRevocationNobody(t *testi
 	}
 }
 
+// A revocation's At can lie ahead of this replica's clock: the store takes the database's when that is later
+// (#1317). It denies at once all the same, and no more than its cut-off covers.
+func TestARevocationDatedInTheFutureDeniesAtOnce(t *testing.T) {
+	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
+	cut, at := now.Add(-time.Minute), now.Add(2*time.Hour)
+	for _, tc := range []struct {
+		name            string
+		rev             store.Revocation
+		iat             time.Time
+		want, othersToo bool // denied for the revoked grant and subject; for another grant of another subject
+	}{
+		{"revoke-user, issued before the cut-off", store.Revocation{Subject: "tid:alice", Before: cut, At: at}, cut.Add(-time.Second), true, false},
+		{"revoke-user, issued after it", store.Revocation{Subject: "tid:alice", Before: cut, At: at}, cut.Add(time.Second), false, false},
+		{"revoke-all, issued before the cut-off", store.Revocation{All: true, Before: cut, At: at}, cut.Add(-time.Second), true, true},
+		{"revoke-all, issued after it", store.Revocation{All: true, Before: cut, At: at}, cut.Add(time.Second), false, false},
+		{"a grant's", store.Revocation{GrantID: "g", Before: cut, At: at}, cut.Add(-time.Second), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := New(&source{revs: []store.Revocation{tc.rev}}, func() time.Time { return now })
+			mustSync(t, l)
+			if got := denied(t, l, "g", "tid:alice", tc.iat); got != tc.want {
+				t.Errorf("denied = %v, want %v", got, tc.want)
+			}
+			if got := denied(t, l, "other", "tid:bob", tc.iat); got != tc.othersToo {
+				t.Errorf("another subject's token: denied = %v, want %v", got, tc.othersToo)
+			}
+		})
+	}
+}
+
 func TestListIsFreshThroughMaxStalenessAndStaleAfterUntilResynced(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := New(&source{}, nil)

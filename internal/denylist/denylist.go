@@ -65,7 +65,7 @@ func New(src store.Revocations, now func() time.Time) *List {
 
 // OnOperatorRevocation sets notice, replacing any earlier one; a sync calls it once for each
 // operator revocation it finds first: a subject or every-subject cut-off (GrantID empty) made after
-// the list was created, by the revoking host's clock, and within the retention window. It is called
+// the list was created, by its At (store.Revocation), and within the retention window. It is called
 // after the list denies what the revocation covers, on the sync's goroutine, never while the list
 // is locked: it must not block for long or panic. A grant revocation is not one: it is audited
 // where it is made.

@@ -196,7 +196,7 @@ byward revoke-user <tenant ID>:<service principal object ID>
 It warns that no grant was deleted, as an app-only caller never has one: check the key against `user_key` in an `app_token_accepted` record.
 
 Tokens issued before that moment are refused for good. byward keeps the revocation for 29 hours and
-1 minute, and accepts no app-only token 29 hours or more after its issue, so none outlives it. That bound is
+6 minutes, and accepts no app-only token 29 hours or more after its issue, so none outlives it. That bound is
 byward's own: Microsoft states no maximum lifetime for an app-only token or a managed identity's. For
 comparison, its [longest-lived access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/configurable-token-lifetimes)
 of any kind last up to 28 hours, and a token lifetime policy allows at most a day.

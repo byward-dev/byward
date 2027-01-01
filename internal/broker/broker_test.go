@@ -1728,11 +1728,22 @@ func TestAuthorizeRefusesARequestItCannotKeepInTheLoginCookie(t *testing.T) {
 // deletes them with the grant (storetest RevokeGrantDeletesItsRowsAndRecordsARevocation,
 // RevokeSubjectCutsOffEarlierGrants).
 func TestRevocationsOutliveTheTokensAndLoginsTheyCover(t *testing.T) {
-	if lifetime := MaxAccessLifetime + token.Leeway; store.GrantRevocationRetention <= lifetime {
-		t.Errorf("store.GrantRevocationRetention %v is not longer than the access token lifetime %v", store.GrantRevocationRetention, lifetime)
+	if store.ClockMargin != 5*time.Minute { // the docs give it, and the retentions made with it, in minutes
+		t.Errorf("store.ClockMargin is %v, want 5m", store.ClockMargin)
+	}
+	if lifetime := MaxAccessLifetime + token.Leeway; store.GrantRevocationRetention < lifetime+store.ClockMargin {
+		t.Errorf("store.GrantRevocationRetention %v does not outlast the access token lifetime %v by the clock margin", store.GrantRevocationRetention, lifetime)
 	}
 	if store.CutOffRetention <= LoginLifetime {
 		t.Errorf("store.CutOffRetention %v is not longer than the login lifetime %v", store.CutOffRetention, LoginLifetime)
+	}
+}
+
+// Two replicas that are each just within the clock warning's limit of the database still accept each other's
+// tokens (#1317).
+func TestReplicasWithinTheClockLimitAreWithinTheLeewayOfEachOther(t *testing.T) {
+	if between := 2 * store.ClockLimit; between > token.Leeway || between > idp.Leeway {
+		t.Errorf("two replicas can be %v apart without a warning, over the leeway %v or %v", between, token.Leeway, idp.Leeway)
 	}
 }
 
@@ -1794,6 +1805,35 @@ func TestACallbackReplayedWithAKeptLoginCookieGetsTheExpiredPageAndNeverReachesT
 	}
 	if len(e.idpOps) != before {
 		t.Fatalf("the replay reached the IdP: %v", e.idpOps[before:])
+	}
+}
+
+// The same when a replica whose clock is a minute fast sealed the login, and so its cookie opens for longer than
+// LoginLifetime after it was used: the replay is refused on any replica, for as long as the cookie opens (#1317).
+func TestALoginSealedByAFastReplicaIsUsedOnceForAsLongAsItsCookieOpens(t *testing.T) {
+	const fast, atTheIdP = time.Minute, 20 * time.Second
+	var box *token.Box
+	e := newEnv(t, func(c *Config) { box = c.LoginBox })
+	start := e.now.Add(700 * time.Millisecond) // the cookie's expiry is in whole seconds
+	e.now = start.Add(fast)
+	c, cb := e.startLogin(t, nil)
+	e.now = start.Add(atTheIdP)
+	if res := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c}); res.StatusCode != http.StatusFound {
+		t.Fatalf("first callback: %d", res.StatusCode)
+	}
+	before := len(e.idpOps)
+	lastMoment := start.Add(fast + LoginLifetime).Truncate(time.Second).Add(-time.Nanosecond)
+	for _, at := range []time.Time{start.Add(atTheIdP + LoginLifetime), lastMoment} {
+		e.now = at
+		if err := e.st.Collect(t.Context(), e.now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := box.Open(c.Value); err != nil {
+			t.Fatalf("%v after the start the cookie no longer opens: %v", at.Sub(start), err)
+		}
+		if res := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c}); res.StatusCode != http.StatusBadRequest || len(e.idpOps) != before {
+			t.Errorf("replay %v after the start: %d, IdP calls %v; want 400 and none", at.Sub(start), res.StatusCode, e.idpOps[before:])
+		}
 	}
 }
 

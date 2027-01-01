@@ -346,6 +346,7 @@ to anyone who reaches the port, stdio upstream processes on the same host includ
       60-second identity assertion against its own clock, so every replica, the IdP and the
       upstream must agree on the time. A replica whose clock is behind also accepts a just-rotated
       refresh token for that much longer than `BYWARD_REFRESH_GRACE`, unless that is `0s`.
+      With PostgreSQL, alert on the log's `"reason":"store_clock_difference"` ([clocks](postgres.md#clocks)).
 - [ ] Tracing is off unless you set `OTEL_TRACES_EXPORTER`. When on, send it only to a collector you
       run.
 

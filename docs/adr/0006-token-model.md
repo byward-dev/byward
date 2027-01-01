@@ -175,6 +175,7 @@ day left (ADR-0008 §3).
    (`store.GrantRevocationRetention`). A token minted before a restart that lowered the lifetime keeps
    its own `exp`, and its revocation must outlive it.
    _Amended 2026-12-30 (#1295):_ this holds for a grant's revocation; a cut-off is kept for 29 h 1 min.
+   _Amended 2027-01-01 (#1317):_ both are kept 5 minutes longer (ADR-0007).
 3. **A grant keeps the end it was given.** A new absolute lifetime applies to new grants, and a new
    idle lifetime from a grant's next rotation, never past the grant's end. The IdP tokens sealed for a
    grant and an MCP session's binding last the absolute lifetime as configured when they are sealed.

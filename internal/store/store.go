@@ -57,8 +57,8 @@ const UnusedClientLifetime = 24 * time.Hour
 const (
 	// GrantRevocationRetention is a grant's: only byward's own access tokens carry a grant. It must
 	// exceed their longest lifetime plus the clock leeway the validator allows on `exp` (30 s): an
-	// hour and a minute leaves 30 s of margin for clock skew between replicas.
-	GrantRevocationRetention = time.Hour + time.Minute
+	// hour and a minute leaves 30 s beside ClockMargin.
+	GrantRevocationRetention = time.Hour + time.Minute + ClockMargin
 
 	// AppTokenMaxAge is how long after its issue an app-only token is still accepted, whatever its
 	// exp (apptoken): the IdP sets that token's lifetime, and Microsoft states no maximum for an
@@ -67,9 +67,21 @@ const (
 	AppTokenMaxAge = 29 * time.Hour
 
 	// CutOffRetention is a subject's or every subject's (revoke-user, revoke-all), which cover app-only
-	// tokens as well as byward's own. The minute above AppTokenMaxAge is the margin for clock skew
-	// between replicas.
-	CutOffRetention = AppTokenMaxAge + time.Minute
+	// tokens as well as byward's own.
+	CutOffRetention = AppTokenMaxAge + time.Minute + ClockMargin
+)
+
+// Clocks of several hosts (#1317).
+const (
+	// ClockMargin is how much longer than needed Collect keeps what stops a replay or carries a
+	// revocation: a replica whose clock is behind by less than this still finds the record for as long as it
+	// accepts what the record refuses.
+	ClockMargin = 5 * time.Minute
+
+	// ClockLimit is the difference between a host's clock and the database's above which byward
+	// warns: half of the leeway token checks allow between two clocks (token.Leeway, idp.Leeway), so two
+	// replicas within it of the database are within the leeway of each other.
+	ClockLimit = 15 * time.Second
 )
 
 // Store is everything the broker keeps, and the gateway's events (ADR-0036 §10).
@@ -100,11 +112,12 @@ type Collector interface {
 	// grant revocations with At <= now - GrantRevocationRetention, cut-offs with At <= now -
 	// CutOffRetention, clients with ExpiresAt <= now or never used and CreatedAt <= now -
 	// UnusedClientLifetime, consents with ExpiresAt <= now, spent logins, spent client assertions and
-	// consent answers with expiresAt <= now, events with At <= now - EventRetention, and, in a store
+	// consent answers with expiresAt <= now - ClockMargin, events with At <= now - EventRetention, and, in a store
 	// with a Relay, its rounds with Expires <= now. An expired spent login, assertion or answer
 	// already counts as absent, so the shared suite cannot see it collected: each adapter tests that
 	// with its own row count. A store shared by several replicas may return nil having deleted nothing
-	// while another replica collects; the rows go at a later call.
+	// while another replica collects; the rows go at a later call. A store with a clock of its own takes the
+	// earlier of now and that clock.
 	Collect(ctx context.Context, now time.Time) error
 }
 
@@ -174,7 +187,7 @@ type Grants interface {
 	// Grant returns the grant, or ErrNotFound. It does not check ExpiresAt.
 	Grant(ctx context.Context, id string) (Grant, error)
 	// RevokeGrant deletes the grant with its code and refresh tokens, and records
-	// Revocation{GrantID: id, Before: at, At: at}. An unknown grant is ErrNotFound and records
+	// Revocation{GrantID: id, Before: at, At: at}; see Revocation.At for a store with a clock of its own. An unknown grant is ErrNotFound and records
 	// nothing.
 	RevokeGrant(ctx context.Context, id string, at time.Time) error
 	// RedeemGrant marks a grant Redeemed and sets its ExpiresAt, when its authorization code is
@@ -232,7 +245,8 @@ type Codes interface {
 type Logins interface {
 	// SpendLogin records the login with this hash as spent until expiresAt, in one atomic step: the
 	// first call is nil, a later one before expiresAt ErrConsumed. A record past its expiry counts
-	// as absent. An expiresAt not after now is ErrInvalid.
+	// as absent. A store with a clock of its own gives each such record, assertions and answers
+	// included, at least the time from now to expiresAt by that clock. An expiresAt not after now is ErrInvalid.
 	SpendLogin(ctx context.Context, hash [sha256.Size]byte, now, expiresAt time.Time) error
 }
 
@@ -242,13 +256,13 @@ type Logins interface {
 type ClientAssertions interface {
 	// SpendAssertion records the assertion with this hash as spent until expiresAt, in one atomic
 	// step: the first call is nil, a later one before expiresAt ErrConsumed. A record past its expiry
-	// counts as absent. An expiresAt not after now is ErrInvalid.
+	// counts as absent, as SpendLogin says. An expiresAt not after now is ErrInvalid.
 	SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now, expiresAt time.Time) error
 }
 
 // ConsentAnswers records the answer to each consent page (a flow), so a flow is answered once across
 // every replica: the first answer wins, and the same answer again repeats it (#903). Rows last as
-// long as the flow, so its lifetime bounds them.
+// long as the flow and ClockMargin, which bounds them.
 type ConsentAnswers interface {
 	// PriorAnswer returns the answer recorded for the flow with this hash: ok is false when none is,
 	// or the record has expired by now. It is a fast path only, read before a check that may turn
@@ -256,7 +270,7 @@ type ConsentAnswers interface {
 	PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now time.Time) (allow, ok bool, err error)
 	// AnswerFlow records allow as the answer to the flow with this hash until expiresAt, unless an
 	// answer is already recorded, in one atomic step. It returns the recorded answer, which is allow
-	// when this call recorded it (first). A record past its expiry counts as absent. An expiresAt
+	// when this call recorded it (first). A record past its expiry counts as absent, as SpendLogin says. An expiresAt
 	// not after now is ErrInvalid.
 	AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (answer, first bool, err error)
 }
@@ -327,7 +341,9 @@ type Revocation struct {
 	Subject string // a subject cut-off (revoke-user)
 	All     bool   // a cut-off for every subject (revoke-all); set only by Grants.RevokeAll
 	Before  time.Time
-	At      time.Time
+	// At is when it was made, from which its retention counts: by the clock of the host that made it or, in a
+	// store with a clock of its own, by that one when it is later (#1317).
+	At time.Time
 }
 
 // Revocations feeds the in-memory deny list. Revocations are written by Grants.RevokeGrant,

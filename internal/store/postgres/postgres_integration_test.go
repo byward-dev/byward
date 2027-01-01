@@ -82,6 +82,12 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"OnlyTheHeartbeatShowsWhatAFailoverLost", onlyTheHeartbeatShowsWhatAFailoverLost},
 		{"OnlyAReplicasLooksStoreItsHeartbeat", onlyAReplicasLooksStoreItsHeartbeat},
 		{"CollectDropsOnlyOldHeartbeats", collectDropsOnlyOldHeartbeats},
+		{"AClockThatDiffersFromTheDatabasesWarns", aClockThatDiffersFromTheDatabasesWarns},
+		{"AFastClockDeletesNothingEarly", aFastClockDeletesNothingEarly},
+		{"ASlowHostsRecordsAreKeptAsLongAsAnyones", aSlowHostsRecordsAreKeptAsLongAsAnyones},
+		{"AFastReplicasSpentRecordsKeepItsExpiry", aFastReplicasSpentRecordsKeepItsExpiry},
+		{"AReplicaEightDaysBehindKeepsItsHeartbeat", aReplicaEightDaysBehindKeepsItsHeartbeat},
+		{"ANewEpochsHeartbeatCarriesTheDatabasesClock", aNewEpochsHeartbeatCarriesTheDatabasesClock},
 		{"AReplicasFirstCheckFindsARestore", aReplicasFirstCheckFindsARestore},
 		{"ARestoreWhoseNewEpochFailsIsFoundAgain", aRestoreWhoseNewEpochFailsIsFoundAgain},
 		{"ARestoreAfterAnAdoptedEpochStartsTheNext", aRestoreAfterAnAdoptedEpochStartsTheNext},
@@ -130,13 +136,13 @@ func TestIntegrationPostgres(t *testing.T) {
 			srv := startPostgres(t, img.Image)
 			t.Run("Conformance", func(t *testing.T) {
 				storetest.Run(t, func(t *testing.T) store.Store {
-					s, _ := srv.open(t)
+					s, _ := openOnCallersTime(t, srv)
 					return s
 				})
 			})
 			t.Run("RelayConformance", func(t *testing.T) {
 				storetest.RunRelay(t, func(t *testing.T) storetest.RelayStore {
-					s, _ := srv.open(t)
+					s, _ := openOnCallersTime(t, srv)
 					return s
 				})
 			})
@@ -692,7 +698,7 @@ func storeWrites(t *testing.T, c *pgx.Conn) (n int64) {
 // value from it, and so does a collection, once however many passes it runs (#1180); a refused
 // write commits nothing and takes none.
 func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
-	s, db := srv.open(t)
+	s, db := openOnCallersTime(t, srv)
 	c := srv.conn(t, db)
 	writes := func() int64 { return storeWrites(t, c) }
 	start := writes()
@@ -719,7 +725,7 @@ func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
 
 func collectDropsExpiredSpentRecords(t *testing.T, srv *server) {
 	storetest.CollectDropsExpiredSpent(t, func(t *testing.T) (store.Store, func(storetest.Spent) int) {
-		s, db := srv.open(t)
+		s, db := openOnCallersTime(t, srv)
 		c := srv.conn(t, db)
 		return s, func(kind storetest.Spent) int { return count(t, c, string(kind)) }
 	})
@@ -747,7 +753,7 @@ func everyTableIsCollectedOrBounded(t *testing.T, srv *server) {
 // While another replica collects (it holds the collect lock), Collect returns after one pass having
 // deleted nothing, yet takes its store_writes value; once it is done, Collect deletes.
 func collectSkipsWhileAnotherReplicaCollects(t *testing.T, srv *server) {
-	s, db := srv.open(t)
+	s, db := openOnCallersTime(t, srv)
 	must(t, s.SpendLogin(ctx, sha256.Sum256([]byte("l")), t0, t0.Add(time.Minute)))
 	holder, c := srv.conn(t, db), srv.conn(t, db)
 	tx, err := holder.Begin(ctx)
@@ -780,7 +786,7 @@ func collectSkipsWhileAnotherReplicaCollects(t *testing.T, srv *server) {
 // its bound, here held on the last table, keeps the rows its earlier passes deleted, so a backlog
 // still shrinks, and keeps its store_writes value; the next one finishes.
 func aCollectionCutShortKeepsWhatItDeleted(t *testing.T, srv *server) {
-	s, db := srv.open(t)
+	s, db := openOnCallersTime(t, srv)
 	spend(t, s, "l", 5)
 	holder, c := srv.conn(t, db), srv.conn(t, db)
 	tx, err := holder.Begin(ctx)
@@ -985,11 +991,11 @@ func lookFinds(t *testing.T, s *Store, want int64) {
 	}
 }
 
-// openLogged opens a store on database db with its log in the returned buffer.
-func openLogged(t *testing.T, srv *server, db string) (*Store, *logsink.Buffer) {
+// openLogged opens a store on database db with its log in the returned buffer; params as openOn's.
+func openLogged(t *testing.T, srv *server, db string, params ...string) (*Store, *logsink.Buffer) {
 	t.Helper()
 	logs := new(logsink.Buffer)
-	s, err := Open(bounded(t), Options{DSN: srv.dsn(db), Log: slog.New(slog.NewJSONHandler(logs, nil))})
+	s, err := Open(bounded(t), Options{DSN: strings.Join(append([]string{srv.dsn(db)}, params...), "&"), Log: slog.New(slog.NewJSONHandler(logs, nil))})
 	must(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	return s, logs
@@ -1177,14 +1183,21 @@ func aHeartbeatThatLandsLateIsNoRestore(t *testing.T, srv *server) {
 }
 
 // A replica that has not looked for days and finds its row gone cannot tell a restore from Collect, so
-// it warns once, naming the command, and signs nobody out.
+// it warns once, naming the command, and signs nobody out. The days are the database's, as the
+// heartbeat's times are, however far off this replica's clock is.
 func aReplicaSuspendedForDaysWarnsThatItCannotTell(t *testing.T, srv *server) {
-	s, logs := openLogged(t, srv, srv.newDatabase(t))
-	s.heart.last, s.heart.prev = time.Now().Add(-heartbeatRetention).UnixMicro(), 1
-	look(t, s)
-	look(t, s)
-	if out := logs.String(); strings.Count(out, `"reason":"store_heartbeat_expired"`) != 1 || !strings.Contains(out, "byward store new-epoch --yes") {
-		t.Errorf("want one warning naming new-epoch:\n%s", out)
+	for name, ahead := range map[string]time.Duration{"clocks that agree": 0, "the database's clock 8 days ahead": 8 * 24 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			db := srv.newDatabase(t)
+			dbClock(t, srv, db)(clockAhead(ahead))
+			s, logs := openLogged(t, srv, db, ownClock)
+			s.heart.last, s.heart.prev = time.Now().Add(ahead-heartbeatRetention).UnixMicro(), 1
+			look(t, s)
+			look(t, s)
+			if out := logs.String(); strings.Count(out, `"reason":"store_heartbeat_expired"`) != 1 || !strings.Contains(out, "byward store new-epoch --yes") {
+				t.Errorf("want one warning naming new-epoch:\n%s", out)
+			}
+		})
 	}
 }
 
@@ -1352,7 +1365,7 @@ func collectDropsOnlyOldHeartbeats(t *testing.T, srv *server) {
 	c := srv.conn(t, db)
 	now := time.Now()
 	_, err := c.Exec(ctx, "INSERT INTO meta (key, value) VALUES ('heartbeat:old', $1), ('heartbeat:young', $2)",
-		now.Add(-heartbeatRetention).UnixMicro(), now.Add(-heartbeatRetention+time.Minute).UnixMicro())
+		now.Add(-heartbeatRetention-time.Minute).UnixMicro(), now.Add(-heartbeatRetention+time.Minute).UnixMicro())
 	must(t, err)
 	must(t, s.Collect(ctx, now))
 	rows, err := c.Query(ctx, "SELECT key FROM meta ORDER BY key")
@@ -1388,7 +1401,7 @@ func aReplicasFirstCheckFindsARestore(t *testing.T, srv *server) {
 // A collection skips an expired row that a write holds, instead of waiting on it (#1180): the next
 // collection gets it.
 func aCollectionSkipsARowAWriteHolds(t *testing.T, srv *server) {
-	s, db := srv.open(t)
+	s, db := openOnCallersTime(t, srv)
 	held := sha256.Sum256([]byte("held"))
 	must(t, s.SpendLogin(ctx, held, t0, t0.Add(time.Minute)))
 	must(t, s.SpendLogin(ctx, sha256.Sum256([]byte("free")), t0, t0.Add(time.Minute)))

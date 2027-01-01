@@ -154,6 +154,26 @@ replica it reached.
   most 8 MiB) and then its outcome (at most 16 MiB). Past that none is returned, and the store's
   cleanup deletes them.
 
+## Clocks
+
+**Synchronize the clocks of every replica, of the hosts that run operator commands and of the database (NTP).** Since
+v0.11.0, byward compares its own clock with the database's when it opens the store, operator commands included, and
+every 5 s while it runs. Above 15 s it warns (`"reason":"store_clock_difference"`), at most once an hour while
+that lasts, and says so when the clocks agree again (`"reason":"store_clock_agrees"`). Token checks allow 30 s
+between two clocks; two replicas within 15 s of the database stay inside that.
+
+byward never refuses to start or to serve for it, and `/readyz` stays ready: the database's clock may be the wrong one.
+`byward doctor` doesn't check it, since it never opens the store.
+
+| Wrong clock | What happens |
+|---|---|
+| A replica's, fast | It refuses tokens and sign-ins early, and a refresh retried after a lost answer can sign the user out. The other replicas refuse the tokens it issues until their own clocks reach the issue time. A `revoke-user` or `revoke-all` can miss a sign-in made there just before, up to the difference: it keeps working, refreshes included. Correct the clock, wait as long as it was fast, then repeat the command; repeated sooner, it misses that sign-in again. More than 5 minutes fast, its tokens can outlast their revocation. It deletes nothing early: expired rows go by the earlier of its clock and the database's |
+| A replica's, slow | It accepts tokens, and a rotated refresh token, for that much too long. More than 5 minutes slow, it can also accept a revoked access token again, or a used sign-in or client assertion that another replica had recorded, once that record is deleted |
+| The host's of `revoke-user` or `revoke-all`, slow | Sign-ins made in the last moments before the command can survive it, up to the difference: repeat it once the clocks agree. The revocation is kept as long as any other |
+| The same host's, fast | Everyone the command covers is refused a new sign-in until the other clocks reach its time; after `revoke-all`, that is everyone |
+| The database's, slow | Expired rows are deleted that much later, so the store grows meanwhile. Nothing is lost |
+| The database's, fast | The replicas warn. Nothing is deleted early. After a restore onto a database whose clock is 3.5 days or more ahead, a replica can log only `store_heartbeat_expired` and not find the restore: run `byward store new-epoch --yes` after every restore. A proxy that restarts soon after a `revoke-user` or `revoke-all` can audit it again |
+
 ## Backup and restore
 
 Back up with `pg_dump`, or with your database service's backups and point-in-time recovery.
@@ -182,9 +202,6 @@ epoch whatever the replicas found, and it is the only way to cover these cases:
   replica has run for longer: the new replica has stored one heartbeat, and only warns in the same way;
 - a replica that hasn't looked for over three days, such as on a suspended machine: it warns
   (`"reason":"store_heartbeat_expired"`) when its heartbeat is gone.
-
-**Keep the replicas' clocks synchronized (NTP).** A replica whose clock is 7 days or more behind another's loses its
-heartbeat each time the other removes old ones, every 5 minutes. It takes that for a restore, and everyone signs in again.
 
 **After a failover to an asynchronous standby, repeat the revocations of the last seconds.** It can lose the last
 committed transactions, a `revoke-user` or `revoke-all` among them, and byward can't always tell:

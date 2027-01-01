@@ -228,7 +228,6 @@ No setting to change (#1318). byward now finds more restores of its store, and n
 - **A failover that loses 5 seconds or more of writes can now count as a restore:** everyone signs in again. After one that
   loses less, byward may only warn, or not notice. Repeat the revocations of the last seconds
   ([failover](postgres.md#backup-and-restore)).
-- **Keep the replicas' clocks synchronized.** One that is 7 days or more behind signs everyone out again and again.
 
 ## v0.11: alerts and log searches to check
 
@@ -237,6 +236,9 @@ Nothing stops, but look at these:
 - **New warnings about the store,** by their `reason` (#1318): `store_write_interrupted`, `store_counter_unwritable`,
   `store_heartbeat_lost` and `store_heartbeat_expired`. What to do is in [state](state.md#restore-detection) for SQLite and in
   [PostgreSQL](postgres.md#backup-and-restore).
+- **A new warning about clocks,** with PostgreSQL: `store_clock_difference`, when a host's clock and the database's differ
+  by more than 15 s, at most once an hour. Synchronize them ([clocks](postgres.md#clocks), #1317).
+  Until the last v0.10 replica is upgraded, it still deletes expired rows by its own clock alone.
 - **`session_rejected` and `upstream_request_refused`** have an app-only caller's `user_key` as `<tid>:<oid>`, as
   every other record does. It was `client:<tid>:<oid>`. Change a query or alert that matches the `client:` prefix.
   Records written before the upgrade keep the old form (#1338).

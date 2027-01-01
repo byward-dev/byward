@@ -501,15 +501,16 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			delete(s.consents, k)
 		}
 	}
+	keep := now.Add(-store.ClockMargin)
 	for _, spent := range []map[[sha256.Size]byte]time.Time{s.logins, s.asserts} {
 		for h, until := range spent {
-			if !now.Before(until) {
+			if !keep.Before(until) {
 				delete(spent, h)
 			}
 		}
 	}
 	for h, a := range s.answers {
-		if !now.Before(a.expires) {
+		if !keep.Before(a.expires) {
 			delete(s.answers, h)
 		}
 	}

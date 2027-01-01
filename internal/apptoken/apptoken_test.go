@@ -201,8 +201,8 @@ func TestAnAppTokensIdentityNamesTheMomentItIsRefusedFrom(t *testing.T) {
 // A cut-off is kept longer than any app-only token it covers is accepted, with room for the clock skew
 // between replicas; the bound leaves room above the 28 h Microsoft gives for its longest-lived access tokens.
 func TestACutOffOutlivesTheTokensItCovers(t *testing.T) {
-	if margin := store.CutOffRetention - store.AppTokenMaxAge; margin < idp.Leeway {
-		t.Errorf("a cut-off is kept %v past the age bound, want at least %v", margin, idp.Leeway)
+	if margin := store.CutOffRetention - store.AppTokenMaxAge; margin < idp.Leeway+store.ClockMargin {
+		t.Errorf("a cut-off is kept %v past the age bound, want at least %v", margin, idp.Leeway+store.ClockMargin)
 	}
 	if store.AppTokenMaxAge <= 28*time.Hour {
 		t.Errorf("the age bound %v refuses tokens within the lifetimes Microsoft documents (28 h)", store.AppTokenMaxAge)
