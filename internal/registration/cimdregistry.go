@@ -105,7 +105,7 @@ type cimdEntry struct {
 	client           *cimdClient
 	fetched, expires time.Time
 	attempted, used  time.Time // the last fetch attempt and the last lookup
-	signedIn         bool      // the client redeemed a code or refreshed (recordUse)
+	signedIn         bool      // the client redeemed a code or an ID-JAG, or refreshed (recordUse)
 }
 
 // attempt is a fetch of a URL with no valid copy. A definite failure's error is repeated, not

@@ -227,6 +227,22 @@ func TestASetThatTurnsADayOldDuringTheWaitIsNoLongerUsed(t *testing.T) {
 	})
 }
 
+// A caller that need not wait during an outage gets no key from a set exactly a day old either.
+func TestASetADayOldIsNotUsedWithoutAWait(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		start := time.Now()
+		u.down = true
+		time.Sleep(MaxJWKSAge - 30*time.Minute)
+		if got := keyState(ks, "a"); got != "ok" {
+			t.Fatalf("half an hour before: %s, want ok", got)
+		}
+		time.Sleep(time.Until(start.Add(MaxJWKSAge)))
+		if got := keyState(ks, "a"); got != "unavailable" {
+			t.Fatalf("at a day: %s, want unavailable", got)
+		}
+	})
+}
+
 // The waits ADR-0011 gives: for the IdP's keys, and for a client's, whose fetches are not retried.
 func TestTheLongestWaitForAReloadIsTheDocumentedOne(t *testing.T) {
 	if d := NewFetcher(nil).budget(); d > 18*time.Second {

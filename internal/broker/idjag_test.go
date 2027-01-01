@@ -110,34 +110,24 @@ func TestAnIDJAGIsRedeemedForOneAccessToken(t *testing.T) {
 	wantFields(t, "token_issued", recs[0], map[string]any{"grant_origin": "id-jag", "client_id": clientID, "user_key": "user-1", "grant_id": g.ID})
 }
 
-// usedClients is a registry whose clients count their uses (useRecorder).
-type usedClients struct {
-	registration.Registry
-	uses int
-}
-
+// usedClient counts its uses (useRecorder).
 type usedClient struct {
 	registration.Client
-	r *usedClients
+	uses *int
 }
 
-func (u *usedClients) Client(ctx context.Context, id string) (registration.Client, error) {
-	c, err := u.Registry.Client(ctx, id)
-	return usedClient{c, u}, err
-}
-
-func (c usedClient) RecordUse(context.Context, time.Time) error { c.r.uses++; return nil }
+func (c usedClient) RecordUse(context.Context, time.Time) error { *c.uses++; return nil }
 
 // A client that redeems ID-JAGs is one in use, as one that redeems a code is: each redemption tells its
 // registry so, and a refused one does not (#1406).
 func TestAnIDJAGRedemptionRecordsTheClientsUse(t *testing.T) {
-	clients := &usedClients{}
-	e := newEnv(t, withIDJAGs(newIDJAGs()), func(c *Config) { clients.Registry, c.Clients = c.Clients, clients })
-	if status, body := e.tokenAnswer(t, redeemIDJAGForm(url.Values{"assertion": {"another"}})); status != http.StatusBadRequest || clients.uses != 0 {
-		t.Fatalf("a refused ID-JAG: %d %v, %d uses, want none", status, body, clients.uses)
+	uses := 0
+	e := newEnv(t, withIDJAGs(newIDJAGs()), wrapClients(func(c registration.Client) registration.Client { return usedClient{c, &uses} }))
+	if status, body := e.tokenAnswer(t, redeemIDJAGForm(url.Values{"assertion": {"another"}})); status != http.StatusBadRequest || uses != 0 {
+		t.Fatalf("a refused ID-JAG: %d %v, %d uses, want none", status, body["error"], uses)
 	}
-	if status, body := e.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusOK || clients.uses != 1 {
-		t.Fatalf("%d %v, %d uses, want one", status, body, clients.uses)
+	if status, body := e.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusOK || uses != 1 {
+		t.Fatalf("%d %v, %d uses, want one", status, body["error"], uses)
 	}
 }
 

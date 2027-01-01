@@ -63,8 +63,7 @@ func TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire(t *testing.T) {
 	}
 }
 
-// A registered client that replaces its key under the same key ID, which KeySet refetches
-// for only after an hour, authenticates with the new key once its kept key set is loaded again, at DCRKeysTTL (#1230): it is
+// A registered client that replaces its key under the same key ID authenticates with the new key once its kept key set is loaded again, at DCRKeysTTL (#1230): it is
 // locked out for at most a minute, not for as long as a longer-lived cache would keep the old key.
 func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 	if DCRKeysTTL != time.Minute {
@@ -225,7 +224,7 @@ func (u *unavailable) RoundTrip(r *http.Request) (*http.Response, error) {
 func keysAt(name any) string { return fmt.Sprintf("https://keys.example/%v", name) }
 
 // The cache holds at most MaxKeySets: a full one drops the one used least recently. A key set is kept
-// per jwks_uri as it is spelled.
+// per jwks_uri.
 func TestTheClientsKeySetsAreBounded(t *testing.T) {
 	if MaxKeySets != 1000 {
 		t.Fatalf("MaxKeySets %d, want the 1,000 docs/reference/outbound-connections.md gives (#1253)", MaxKeySets)
@@ -241,8 +240,8 @@ func TestTheClientsKeySetsAreBounded(t *testing.T) {
 		return s
 	}
 	first := get(keysAt(0))
-	if first != get(keysAt(0)) || first == get(keysAt(1)) || first == get("https://keys.example./0") {
-		t.Fatal("want one key set per jwks_uri, and another for another spelling of its host")
+	if first != get(keysAt(0)) || first == get(keysAt(1)) {
+		t.Fatal("want one key set per jwks_uri")
 	}
 	c = NewKeySets(&http.Client{Transport: &unavailable{}}, clock.Now)
 	start := clock.Now()
@@ -412,24 +411,36 @@ func (e *authEnv) sharedKeys(t *testing.T, keys *http.Client, now func() time.Ti
 	return dcr, cimd, registerWithJWKSURI(t, dcr)
 }
 
-// A stranger who names a client's jwks_uri first, its host spelled so that the key host refuses it, does not
-// decide where the client's keys are fetched from (#1406).
+// A stranger who names a client's jwks_uri first, spelled so that the key host refuses it, does not decide
+// where the client's keys are fetched from (#1406).
 func TestAStrangersSpellingOfAJWKSURIDoesNotLockTheClientOut(t *testing.T) {
 	e := newAuthEnv(t)
-	clock := newClock()
-	next := keyServer(t, func() string { return publicJWKS(t, e.cert) }).Transport
-	r := e.dcrRegistry(&http.Client{Transport: roundtrip.Func(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host != "keys.example" {
-			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
-		}
-		return next.RoundTrip(r)
-	})}, clock.Now)
-	stranger, client := registerWithKeysAt(t, r, "https://keys.example./jwks"), registerWithJWKSURI(t, r)
-	if err := e.authAs(t, r, stranger, e.cert, clock.Now()); !errors.Is(err, ErrKeysRefused) {
-		t.Fatalf("the spelling the key host refuses: %v, want ErrKeysRefused", err)
-	}
-	if err := e.authAs(t, r, client, e.cert, clock.Now()); err != nil {
-		t.Fatalf("the client after it: %v", err)
+	for name, spelling := range map[string]string{
+		"a dot after the host":   "https://keys.example./jwks",
+		"the host in upper case": "https://KEYS.example/jwks",
+		"the path in upper case": "https://keys.example/JWKS",
+		"a query string":         "https://keys.example/jwks?x",
+		"a slash after the path": "https://keys.example/jwks/",
+		"the port":               "https://keys.example:443/jwks",
+		"an escape in the path":  "https://keys.example/%6Awks",
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := newClock()
+			next := keyServer(t, func() string { return publicJWKS(t, e.cert) }).Transport
+			r := e.dcrRegistry(&http.Client{Transport: roundtrip.Func(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() != keysURI {
+					return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+				}
+				return next.RoundTrip(r)
+			})}, clock.Now)
+			stranger, client := registerWithKeysAt(t, r, spelling), registerWithJWKSURI(t, r)
+			if err := e.authAs(t, r, stranger, e.cert, clock.Now()); !errors.Is(err, ErrKeysRefused) {
+				t.Fatalf("the spelling the key host refuses: %v, want ErrKeysRefused", err)
+			}
+			if err := e.authAs(t, r, client, e.cert, clock.Now()); err != nil {
+				t.Fatalf("the client after it: %v", err)
+			}
+		})
 	}
 }
 
