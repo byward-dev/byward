@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,25 @@ func TestTheValidatorIsChosenByFormatAndNeverFallsBack(t *testing.T) {
 				t.Fatalf("identity from %s, want %s", id.Subject, tc.want[0])
 			}
 		})
+	}
+}
+
+// The format is read before any limit on the token's length, so a token of many segments must cost no
+// memory for each (#1344). Split in full, one of 60 KiB took about 1 MB.
+func TestATokenOfManySegmentsCostsNoMemoryForEach(t *testing.T) {
+	var got []string
+	v := Dispatch(testPrefix, calls{"sealed", &got, nil}, calls{"app", &got, nil})
+	tok := strings.Repeat(".", 60<<10)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range 100 {
+		if _, err := v.Validate(context.Background(), tok); err != ErrInvalid {
+			t.Fatalf("err %v, want %v", err, ErrInvalid)
+		}
+	}
+	runtime.ReadMemStats(&after)
+	if n := (after.TotalAlloc - before.TotalAlloc) / 100; n > 60<<10 || len(got) > 0 {
+		t.Errorf("%d bytes allocated for one token, want less than its own length; validators called: %v", n, got)
 	}
 }
 

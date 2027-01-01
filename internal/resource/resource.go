@@ -142,9 +142,10 @@ func (d dispatch) Validate(ctx context.Context, tok string) (Identity, error) {
 	return Identity{}, ErrInvalid
 }
 
-// isJWT is the compact JWS shape: three non-empty base64url segments.
+// isJWT is the compact JWS shape: three non-empty base64url segments. A fourth ends the split: anyone can
+// send a token of many (#1344).
 func isJWT(tok string) bool {
-	parts := strings.Split(tok, ".")
+	parts := strings.SplitN(tok, ".", 4)
 	if len(parts) != 3 {
 		return false
 	}

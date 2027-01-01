@@ -1,9 +1,11 @@
 package apptoken
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +55,7 @@ type fixture struct {
 	outcomes []string
 }
 
-func newFixture(t *testing.T, ver verifier, deny denyList) *fixture {
+func newFixture(t *testing.T, ver Verifier, deny denyList) *fixture {
 	t.Helper()
 	g, err := gate.NewApp(gate.AppRules{Roles: []string{"MCP.Invoke"}, ClientIDs: []string{caller}, Tenants: []string{tenant}})
 	if err != nil {
@@ -94,6 +96,7 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 		return verifier{app: a}
 	}
 	for name, tc := range map[string]struct {
+		raw     string // "jwt" when empty
 		ver     verifier
 		deny    denyList
 		want    error
@@ -104,6 +107,7 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 		"a delegated token":                {ver: verifier{err: idp.ErrNotAppOnly}, want: resource.ErrInvalid, outcome: Delegated},
 		"the keys unavailable":             {ver: verifier{err: fmt.Errorf("x: %w", idp.ErrKeysUnavailable)}, want: resource.ErrInvalid, outcome: KeysUnavailable},
 		"a bad signature":                  {ver: verifier{err: errors.New("idp: JWT signature")}, want: resource.ErrInvalid, outcome: Invalid},
+		"too long, though valid":           {raw: strings.Repeat("x", 16385), ver: verifier{app: app}, want: resource.ErrInvalid, outcome: "too_long"},
 		"at the age bound":                 {ver: with(longLived(store.AppTokenMaxAge)), want: resource.ErrInvalid, outcome: TooOld, named: true},
 		"too old before revoked":           {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{cutoffs: map[string]time.Time{app.Key(): t0}}, want: resource.ErrInvalid, outcome: TooOld, named: true},
 		"too old before a stale deny list": {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{err: errors.New("stale")}, want: resource.ErrInvalid, outcome: TooOld, named: true},
@@ -116,7 +120,7 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, tc.ver, tc.deny)
-			_, err := f.v.Validate(context.Background(), "jwt")
+			_, err := f.v.Validate(context.Background(), cmp.Or(tc.raw, "jwt"))
 			var rej *resource.Rejection
 			if !errors.As(err, &rej) || !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want a rejection with %v", err, tc.want)
@@ -136,6 +140,18 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 				t.Fatalf("outcomes = %v, want [%s]", f.outcomes, tc.outcome)
 			}
 		})
+	}
+}
+
+// A token is read up to 16 KiB; one byte more and the verifier never sees it (#1344).
+func TestATokenOver16KiBIsRefusedUnread(t *testing.T) {
+	for n, want := range map[int]string{16384: "[accepted]", 16385: "[too_long]"} {
+		ver := &switchable{app: goodApp()}
+		f := newFixture(t, ver, denyList{})
+		_, err := f.v.Validate(context.Background(), strings.Repeat("x", n))
+		if read := ver.asked > 0; fmt.Sprint(f.outcomes) != want || read != (want == "[accepted]") || errors.Is(err, resource.ErrInvalid) == read {
+			t.Errorf("a token of %d bytes: outcomes %v, verifier asked %d times, err %v; want %s", n, f.outcomes, ver.asked, err, want)
+		}
 	}
 }
 
@@ -320,9 +336,15 @@ func TestAFullTrackingSetIsSweptAtMostOnceASecond(t *testing.T) {
 	}
 }
 
-type switchable struct{ app idp.App }
+type switchable struct {
+	app   idp.App
+	asked int // VerifyApp calls
+}
 
-func (s *switchable) VerifyApp(context.Context, string) (idp.App, error) { return s.app, nil }
+func (s *switchable) VerifyApp(context.Context, string) (idp.App, error) {
+	s.asked++
+	return s.app, nil
+}
 
 func TestAValidatorWithoutAVerifierGateOrDenyListRefusesToBuild(t *testing.T) {
 	g, _ := gate.NewApp(gate.AppRules{Roles: []string{"r"}})

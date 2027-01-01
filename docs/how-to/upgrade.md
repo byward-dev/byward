@@ -131,6 +131,13 @@ issued keep working.
 Also check that the issuer is yours alone when it sends no `tenant`: byward can't detect that
 ([ID-JAGs](id-jag.md#what-you-need)).
 
+## v0.11: an app-only token over 16 KiB is refused
+
+Only with `BYWARD_APP_TOKENS=entra`, and only for a caller with very many app roles on byward's app registration: about
+90 of the longest value Entra allows, or several hundred short ones. Its requests get 401, and the log has
+`app_token_rejected` with the reason `too_long` (#1344). Remove the roles the caller doesn't need: byward needs one of
+`BYWARD_APP_ROLES`. There is no setting for the limit.
+
 ## v0.11: sign-in errors that only the browser reports
 
 An error in the IdP's sign-in callback comes through the browser, which can forge it. byward now marks it as

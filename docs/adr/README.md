@@ -29,7 +29,7 @@ ADR itself, with its issue. The last column lists both.
 | [0019](0019-packaging.md) | Packaging: a signed container image and Linux binaries for servers | F19 | 2026-11-13 (#183, TLS) |
 | [0020](0020-configuration.md) | Configuration: flags and env, secrets from files, one registry | F18 | 2026-11-17 (#458, §6); ADR-0031 (§4, §6); ADR-0032 (§4); ADR-0035 (§3); ADR-0036 (§2, §3) |
 | [0021](0021-observability.md) | Observability: redacted logs, an audit stream, one request ID, telemetry off by default | F20 | 2026-11-06; ADR-0036 (§15) |
-| [0022](0022-machine-to-machine.md) | Machine-to-machine: accept Entra app-only tokens, opt-in (v0.2, amended) | F15 | ADR-0034 (§10); ADR-0035; 2026-11-06 (release); 2026-11-07 (#64) |
+| [0022](0022-machine-to-machine.md) | Machine-to-machine: accept Entra app-only tokens, opt-in (v0.2, amended) | F15 | ADR-0034 (§10); ADR-0035; 2026-11-06 (release); 2026-11-07 (#64); 2026-12-30 (#1295, #1344) |
 | [0023](0023-project-governance.md) | Project governance: 0.y.z with a stability contract, Apache-2.0 §5, disclosed AI help | F22 | — |
 | [0024](0024-testing-strategy.md) | Testing strategy: a Docker-free check, a client simulator, conformance three ways | F21 | ADR-0027; 2026-11-06 (real clients); 2026-11-07 (#164); 2026-11-14 (§7) |
 | [0025](0025-upstream-refusal.md) | Upstream refusals are answered as JSON-RPC responses | F1 | — |

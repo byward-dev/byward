@@ -1,6 +1,6 @@
 # ADR-0022: Machine-to-machine — accept Entra app-only tokens, opt-in, in v0.1
 
-- Status: Accepted; amended 2026-11-06 (release), 2026-11-07 (#64), 2026-12-30 (#1295); amended by ADR-0034 (§10); amended by ADR-0035
+- Status: Accepted; amended 2026-11-06 (release), 2026-11-07 (#64), 2026-12-30 (#1295, #1344); amended by ADR-0034 (§10); amended by ADR-0035
 - Date: 2026-11-06
 - Issue: #16 (F15)
 
@@ -144,3 +144,15 @@ refused already, so it cannot stretch the bound. In a gateway resource, what byw
 request, such as its open stream or a background retry, ends at the bound too. A direct resource's open stream does
 not: neither the bound nor the token's expiry ends it (#1301), except a 2025-11-25 client's `GET` stream, which ends at
 either (#1331).
+
+## Amendment 2026-12-30 (a longest app-only token, #1344)
+
+An app-only token was parsed whole before its signature was checked, with no rate limit before it, so the only
+bound on that work was the 64 KiB for all headers.
+
+**Decision.** byward refuses an app-only token over 16 KiB (`apptoken.MaxLen`) without parsing it: 401
+`invalid_token`, recorded and counted as `too_long`. That is a proxy token's limit too. Microsoft documents no
+longest token. What it documents allows one no header could carry: by default up to 700 app roles for one application
+([limits](https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-app-roles-in-apps)), each up to 120
+characters ([appRole](https://learn.microsoft.com/en-us/graph/api/resources/approle?view=graph-rest-1.0)), over
+100 KB in all. 16 KiB holds some 90 roles of that length, or several hundred short ones, on one caller.
