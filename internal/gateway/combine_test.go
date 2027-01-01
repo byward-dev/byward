@@ -731,8 +731,8 @@ func TestARecoveryWriteThatFailsLeavesNoOtherCallerOut(t *testing.T) {
 	}
 }
 
-// A recovery has every failed list fetched anew from before the first write on: a call made during that write
-// reaches the upstream, whichever caller's the write is.
+// A recovery has every failed list fetched anew from before the first write on, whichever caller's that
+// write is. Checked in the cache: a call's own answer has the other callers' lists fetched anew too.
 func TestARecoveryExpiresEveryFailedListBeforeItsFirstWrite(t *testing.T) {
 	events := memstore.New()
 	g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
@@ -747,8 +747,8 @@ func TestARecoveryExpiresEveryFailedListBeforeItsFirstWrite(t *testing.T) {
 			return
 		}
 		for _, who := range callers {
-			if res := callResult(g, who, "b_y", time.Time{}); callText(res) != "b:y:" {
-				t.Errorf("%s's call during the first write: %v, want b's answer", who, res)
+			if l := g.lists.get(listKey{"user\x00" + who, "b", Tools}); !l.at.IsZero() {
+				t.Errorf("%s's failed list is still used during the first write, want it fetched anew", who)
 			}
 		}
 	})
