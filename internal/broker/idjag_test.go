@@ -215,6 +215,25 @@ func TestAnIDJAGRedemptionIsRefusedWithItsCode(t *testing.T) {
 	}
 }
 
+// An ID-JAG the adapter refuses is audited with the OAuth error code, and its log line says why, with the
+// same request ID, as docs/how-to/id-jag.md tells the operator. The client is not told why.
+func TestAnIDJAGTheAdapterRefusesIsLoggedWithWhy(t *testing.T) {
+	e := newEnv(t, withIDJAGs(newIDJAGs()))
+	status, body := e.tokenAnswer(t, redeemIDJAGForm(url.Values{"assertion": {"an ID token"}}))
+	if desc, _ := body["error_description"].(string); status != http.StatusBadRequest || strings.Contains(desc, "not the ID-JAG") {
+		t.Fatalf("%d %v, want 400 without the adapter's reason", status, body)
+	}
+	rejected := e.oneAuditEvent(t, "token_rejected", map[string]any{"reason": "invalid_grant", "request_id": "*"})
+	recs := e.logRecords(t, "an ID-JAG was refused")
+	if len(recs) != 1 {
+		t.Fatalf("want 1 log line on the refusal, got %d: %v", len(recs), recs)
+	}
+	wantFields(t, "the log line", recs[0], map[string]any{"client_id": clientID, "request_id": rejected["request_id"]})
+	if why, _ := recs[0]["error"].(string); !strings.Contains(why, "not the ID-JAG") {
+		t.Errorf("error = %q, want the adapter's reason", why)
+	}
+}
+
 // wrapClients changes every client the env's registry returns with wrap.
 func wrapClients(wrap func(registration.Client) registration.Client) func(*Config) {
 	return func(c *Config) { c.Clients = clientsChangedBy{inner: c.Clients, change: wrap} }

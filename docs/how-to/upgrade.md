@@ -119,6 +119,18 @@ A new warning, `byward cannot tell whether its own files are mounted a second ti
 `/proc/self/mountinfo`, as in a chroot. It starts all the same. The rules are in the
 [stdio how-to](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward).
 
+## v0.11: an ID-JAG with a `tenant` claim is refused
+
+Only with `BYWARD_ID_JAG` on. Check whether your IdP puts a `tenant` claim in its ID-JAGs: byward now refuses those
+with `invalid_grant`, and logs `an ID-JAG was refused` with the reason (#1353). Sign-ins and access tokens already
+issued keep working.
+
+- If the issuer serves only your organization, remove the claim at the IdP.
+- If it serves others too, use an issuer of your own, or turn `BYWARD_ID_JAG` off and let users sign in.
+
+Also check that the issuer is yours alone when it sends no `tenant`: byward can't detect that
+([ID-JAGs](id-jag.md#what-you-need)).
+
 ## v0.11: sign-in errors that only the browser reports
 
 An error in the IdP's sign-in callback comes through the browser, which can forge it. byward now marks it as

@@ -13,6 +13,13 @@ ID-JAG; byward still runs its own checks and the access gate at every redemption
   than Entra), with `BYWARD_OIDC_SUBJECT_CLAIM` left at `sub`. byward refuses to start with
   `BYWARD_ID_JAG` on and Entra, or with another subject claim: the ID-JAG's `sub` must name the
   user exactly as a sign-in does (ADR-0034 §8).
+- **An ID-JAG issuer that belongs to your organization only.** byward trusts every ID-JAG the issuer
+  signs for it. If the issuer also serves other organizations, their users can get in too, unless the
+  [access gate](access-gate.md) stops them, and two of them with the same `sub` are one user to byward.
+  byward refuses an ID-JAG with a `tenant` claim, which the ID-JAG draft requires of such an issuer.
+  **It cannot detect a shared issuer that sends no `tenant`**: check this at the IdP. With Descope the
+  issuer is the project, for all its tenants: use a project whose tenants are all yours. The `google`
+  preset can't meet this: every Google organization shares one issuer.
 - **The IdP's `sub` for a user must be the same for every client**, a public subject identifier,
   not a pairwise one. With pairwise `sub`s, the agent's client at the IdP and byward's own app see
   different `sub`s for one user: the ID-JAG's user is then a different user to byward, with no
@@ -68,21 +75,30 @@ it. Doctor also warns for each resource that refuses ID-JAGs (below).
 
 - The ID-JAG: `typ` `oauth-id-jag+jwt`, the signature by the ID-JAG issuer's keys, `iss` that
   issuer, `aud` byward's issuer only, `exp` at most an hour ahead, no `iat` in the future, `jti`,
-  `sub` and `client_id` present, no `cnf` (byward cannot verify a sender binding), `scope` a string.
+  `sub` and `client_id` present, no `cnf` (byward cannot verify a sender binding), no `tenant` (it cannot
+  tell an issuer's organizations apart), `scope` a string.
 - The client: it authenticates with its own secret or key, and its ID is the ID-JAG's `client_id`.
 - Each ID-JAG is redeemed once, by its issuer and `jti`, until it expires.
-- The access gate and the client denylist, as at a sign-in.
+- The access gate and the client denylist, as at a sign-in. The denylist never applies to a
+  static client.
 
 It issues one access token for one resource, and no refresh token: the agent asks the IdP for a
 new ID-JAG when the token expires. The `token_issued` audit record has `grant_origin: id-jag`.
 
 | What went wrong | `/token` answers |
 |---|---|
-| The client is unknown, denylisted, or presents no credential or a wrong one | `invalid_client` |
+| The client is unknown, its ID is on the denylist, or it presents no credential or a wrong one | `invalid_client` |
+| A CIMD client's redirect host is on the denylist, or the client is not registered for the jwt-bearer grant | `access_denied` |
 | A check on the ID-JAG fails, or it was redeemed before | `invalid_grant` |
 | The access gate refuses the user, or the resource needs a sign-in (below) | `access_denied` |
 | The ID-JAG names two resources | `invalid_grant` |
 | The ID-JAG issuer's keys cannot be fetched | 503 with `Retry-After` |
+
+An `invalid_grant` is audited as `token_rejected`, with that code as its `reason`, at most 10 a minute per source
+([rate-limited records](../reference/observability.md#audit-stream)). When a check on the ID-JAG
+itself fails (the first item of the list above), the log line `an ID-JAG was refused` says which, with the same `request_id`.
+For an ID-JAG of another client, two resources, a resource byward does not serve or a second use, the
+`error_description` of `/token`'s answer says so.
 
 ## Resources that refuse ID-JAGs
 

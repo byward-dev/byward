@@ -1,6 +1,6 @@
 # ADR-0034: Enterprise-Managed Authorization — the broker redeems ID-JAGs, built when a mainstream client ships it
 
-- Status: Accepted; built in v0.8, opt-in (`BYWARD_ID_JAG`, #804: #920, #923). Amended 2026-12-13: §3, §5, §6, §8, §11 and Consequences (dated notes).
+- Status: Accepted; built in v0.8, opt-in (`BYWARD_ID_JAG`, #804: #920, #923). Amended 2026-12-13: §3, §5, §6, §8, §11 and Consequences; 2026-12-30: D3 and §2 (dated notes).
 - Date: 2026-12-04
 - Issue: #796
 
@@ -30,7 +30,7 @@ to byward as the resource authorization server are listed below, with the decisi
 |---|---|---|---|
 | D1 | Client authentication: "This specification SHOULD only be supported for confidential clients" (§9.1). | The resource AS "SHOULD require client authentication. It MUST reject a request that has neither client authentication nor a sender-constrained ID-JAG … with invalid_client" (§4.4). | §4 |
 | D2 | Issuer trust and keys are left to RFC 7521 §5.2. | The resource AS MUST reject an untrusted `iss` with `invalid_grant`, SHOULD take keys from the `jwks_uri` in the issuer's metadata, and accepts only the algorithms it allows for that issuer (§4.4.1). New IdP metadata `id_jag_signing_alg_values_supported` (§7.1). | §2 |
-| D3 | No tenant rule. | A multi-tenant issuer's ID-JAG MUST carry `tenant`, trusted with `iss` for the recipient tenant, or be refused (§4.4.1). | §2 |
+| D3 | The IdP MUST include `tenant` "if the issuer is multi-tenant and the tenant context is relevant for the Resource Authorization Server" (§6.1). No rule for the resource AS. _(Corrected 2026-12-30, #1353: this said "No tenant rule".)_ | A multi-tenant issuer's ID-JAG MUST carry `tenant`, trusted with `iss` for the recipient tenant, or be refused (§4.4.1). | §2 |
 | D4 | `resource` processed per RFC 8707; the AS may grant a subset (§4.4.1). | Each `resource` MUST be governed by this AS, else `invalid_grant`; the token MUST be restricted to them; `access_denied` if none is acceptable; absent `resource` may default or be required (§4.4.1). Compared by simple string comparison (RFC 3986 §6.2.1, §4.3). | §3 |
 | D5 | Errors are not profiled. | `invalid_grant` when the ID-JAG fails validation ("a re-issued ID-JAG may resolve the error"); `access_denied` when it is valid but the user or client is not authorized ("a re-issued ID-JAG will not resolve the error") (§4.4.3). | §5 |
 | D6 | The response MUST include the granted `resource`, `scope` and `authorization_details` (§4.4.1). | Only the granted `scope` and `authorization_details` (§4.4.1). | §6 |
@@ -91,6 +91,15 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
    - EMA is refused at startup for the Entra adapter, which has no ID-JAG issuer [1], and so for multi-tenant
      `organizations` too. The OIDC adapter has one issuer, so the -06 tenant rule (D3) does not arise. A `tenant`
      claim is not used for trust.
+
+   _Amended 2026-12-30 (#1353):_ an ID-JAG with a `tenant` claim is refused with `invalid_grant`; a `null` one counts
+   as absent, as `cnf` does. One configured
+   issuer can still be multi-tenant, so D3 does arise: such an issuer MUST send `tenant` [4, §6.1], its `sub` is
+   unique only within the tenant [4, §3.1], and byward trusts no tenant [4, §4.4.1]. `aud_tenant` is ignored: it
+   names a tenant of the resource authorization server, and byward has none. An issuer that several organizations
+   share but that sends no `tenant` can't be detected. Descope documents one: its issuer is the project, a project
+   can have several tenants, and its example ID-JAG has no `tenant` [9][10]. The guide therefore requires an issuer
+   that belongs to one organization.
 
 3. **Claims** (RFC 7521 §5.2, RFC 7523 §3, [4, §3.1, §4.4.1]):
    - `aud` is byward's issuer exactly, as a string or a one-element array (D2).
@@ -210,7 +219,8 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
   _Amended 2026-12-13 (#804, as built):_ an accepted redemption is the `token_issued` record with
   `grant_origin: "id-jag"`, and a gate denial is the gate's own audit record, as at sign-in. A refused
   ID-JAG is logged at Info with the client ID and the reason, never the ID-JAG itself; there is no audit
-  record or metric for it yet.
+  record or metric for it yet. _(Corrected 2026-12-30, #1353: it is also audited as `token_rejected`, with the OAuth
+  error code as the reason, and counted with the other audit events.)_
 - **A fourth assertion:** "assertion" alone already means three things (CONTEXT.md, flagged ambiguities). The
   ID-JAG becomes a fourth, and CONTEXT.md gains an **ID-JAG** entry when this is built.
 - The MCP spec still cites -04. A later spec revision citing -06 or an RFC needs a re-read of the table above.
@@ -226,10 +236,14 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
   expects [4, §4.4.4], and leaves a stolen ID-JAG a single redemption.
 - **Accept public clients:** rejected without sender-constraining [4, §4.4, §9.1].
 - **A separately configured ID-JAG issuer URL:** rejected. The issuer is derived from the IdP config (invariant 3).
+- **A setting for the tenant to trust at a multi-tenant issuer** (2026-12-30, #1353): not now. In the docs
+  read for the IdPs that the MCP docs' table [1] lists as issuing ID-JAGs, none shows a `tenant` claim. Not every
+  one of them shows an example or a claim list (Athenz has neither), so this doesn't prove that none sends it.
+  ThunderID's unreleased docs only reserve the name [11]. It can be added later without breaking the refusal (§2).
 
 ## Sources
 
-All read 2026-12-04.
+All read 2026-12-04, except 9 to 11, read 2026-12-30, and the table in 1, read again that day.
 
 1. MCP docs, Enterprise-Managed Authorization, <https://modelcontextprotocol.io/extensions/auth/enterprise-managed-authorization>
    (source: `modelcontextprotocol/modelcontextprotocol`, `docs/extensions/auth/enterprise-managed-authorization.mdx`,
@@ -247,3 +261,7 @@ All read 2026-12-04.
 7. MCP docs, Extensions overview, <https://modelcontextprotocol.io/extensions/overview>.
 8. MCP 2026-07-28, Security Best Practices, Confused Deputy Problem,
    <https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices>.
+9. Descope, How XAA and ID-JAG Work, <https://docs.descope.com/agentic-identity-hub/enterprise-managed-authorization/how-xaa-works>.
+10. Descope, Tenants, <https://docs.descope.com/management/tenant-management>.
+11. ThunderID, Issue Identity Assertions ("next", unreleased),
+    <https://thunderid.dev/docs/next/guides/protocols/oauth-oidc/identity-assertion-grant/issue-identity-assertions/>.

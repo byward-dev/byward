@@ -69,6 +69,8 @@ func TestAnIDJAGOfTheIssuerGivesItsUser(t *testing.T) {
 		"exp an hour ahead":         {claims: with(good, "exp", now().Add(time.Hour+idp.Leeway).Unix()), exp: now().Add(time.Hour + idp.Leeway)},
 		"no iat":                    {claims: with(good, "iat", nil), exp: exp},
 		"iat within the leeway":     {claims: with(good, "iat", now().Add(idp.Leeway).Unix()), exp: exp},
+		"an aud_tenant, ignored":    {claims: with(good, "aud_tenant", "tenant-1"), exp: exp},
+		"a null tenant, as absent":  {claims: with(good, "tenant", json.RawMessage("null")), exp: exp},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id, j, err := e.p.VerifyIDJAG(context.Background(), e.fake.MintWithHeader("RS256", TypIDJAG, tc.claims), broker)
@@ -103,8 +105,8 @@ func TestAnIDJAGKeyFetchUsesConfiguredClient(t *testing.T) {
 // Every ID-JAG the adapter cannot vouch for is refused as Fatal: another typ (an ID token, a plain
 // JWT, the typ in another case), another issuer, another key's signature, HMAC, no subject, an
 // audience other than the broker only, a time claim out of bounds, no jti or client_id, a binding
-// (cnf) or authorization_details it cannot honour, a scope that is not a string, and a resource
-// claim that is not URLs (ADR-0034 §3, §4).
+// (cnf) or authorization_details it cannot honour, a tenant it cannot check, a scope that is not a
+// string, and a resource claim that is not URLs (ADR-0034 §2-§4).
 func TestAnIDJAGTheAdapterCannotVouchForIsRefused(t *testing.T) {
 	e := newEnv(t, Config{})
 	u := e.fake.User()
@@ -135,6 +137,9 @@ func TestAnIDJAGTheAdapterCannotVouchForIsRefused(t *testing.T) {
 		"no client_id":            mint("client_id", nil),
 		"cnf":                     mint("cnf", map[string]any{"jkt": "thumbprint"}),
 		"authorization_details":   mint("authorization_details", []map[string]any{{"type": "x"}}),
+		"a tenant":                mint("tenant", "tenant-1"),
+		"an empty tenant":         mint("tenant", ""),
+		"a tenant not a string":   mint("tenant", 7),
 		"an empty resource":       mint("resource", ""),
 		"an empty resource list":  mint("resource", []string{}),
 		"a resource not a string": mint("resource", []any{broker, 7}),
@@ -147,6 +152,17 @@ func TestAnIDJAGTheAdapterCannotVouchForIsRefused(t *testing.T) {
 				t.Fatalf("err = %v, want a Fatal refusal", err)
 			}
 		})
+	}
+}
+
+// The refusal of a tenant claim, which the broker logs, tells the operator what the issuer must be
+// and never the claim's value (ADR-0034 §2).
+func TestAnIDJAGRefusedForItsTenantSaysWhatTheIssuerMustBe(t *testing.T) {
+	e := newEnv(t, Config{})
+	claims := with(idjagClaims(e.fake.Issuer(), e.fake.User()), "tenant", "tenant-1")
+	_, _, err := e.p.VerifyIDJAG(context.Background(), e.fake.MintWithHeader("RS256", TypIDJAG, claims), broker)
+	if err == nil || !strings.Contains(err.Error(), "the issuer must belong to one organization") || strings.Contains(err.Error(), "tenant-1") {
+		t.Fatalf("err = %v, want one that names the issuer's rule and not the tenant", err)
 	}
 }
 
