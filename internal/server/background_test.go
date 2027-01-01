@@ -237,6 +237,7 @@ func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 				background: func(ctx context.Context) {
 					close(started)
 					<-ctx.Done()
+					time.Sleep(50 * time.Millisecond) // still stopping: a last try that didn't wait would come first
 					events = append(events, "background stopped")
 				},
 				lastRevocations: func(ctx context.Context) {
