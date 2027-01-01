@@ -204,6 +204,8 @@ var ReplicaLocal = map[string]replica.Local{
 		Across: "a state naming another replica's ID is relayed there through the store (relay.go)"},
 	"Gateway.relayed": {Holds: "the goroutines resuming calls whose answers came through the store relay",
 		Across: "each resumes a call parked on this replica; its outcome goes back through the store"},
+	"Gateway.combined": {Holds: "the list changes upstreams sent here that wait for that upstream's next round, at most combineFor, those told here that wait for the store, and how many were dropped because the store failed at shutdown (§10 as amended)",
+		Across: "each replica combines what its own listeners hear; each change reaches the others through the store"},
 	"Gateway.states": {Holds: "each upstream's era (a stdio upstream's for each caller, #1323), the callers' sessions with a 2025-11-25 upstream (§3), and the callers' listens to a 2026-07-28 one (§10)",
 		Across: "a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own; " +
 			"a legacy client's are sealed into its session at initialize, and any replica adopts them, numbering its requests under a random prefix drawn at each adoption (§10); a stdio upstream's never are (§14); " +
@@ -212,15 +214,16 @@ var ReplicaLocal = map[string]replica.Local{
 
 // Gateway is the handler of a gateway resource.
 type Gateway struct {
-	c       Config
-	lists   *listCache
-	hidden  map[string]*logging.Limiter // by upstream name, as long
-	long    map[string]*logging.Limiter
-	retries *retries
-	states  map[string]*upstreamState // by upstream name
-	parks   *parkTable
-	replica string // this replica's random ID, which a requestState names (§3 as amended)
-	relayed *relayed
+	c        Config
+	lists    *listCache
+	hidden   map[string]*logging.Limiter // by upstream name, as long
+	long     map[string]*logging.Limiter
+	retries  *retries
+	states   map[string]*upstreamState // by upstream name
+	parks    *parkTable
+	replica  string // this replica's random ID, which a requestState names (§3 as amended)
+	relayed  *relayed
+	combined *combined
 }
 
 // New is the handler of a gateway resource configured by c.
@@ -263,7 +266,7 @@ func New(c Config) *Gateway {
 		states[u.Name] = u.st
 	}
 	g := &Gateway{c: c, lists: newListCache(c.Now), retries: newRetries(), states: states,
-		parks: &parkTable{m: map[string]*parked{}}, replica: randomID(), relayed: &relayed{}}
+		parks: &parkTable{m: map[string]*parked{}}, replica: randomID(), relayed: &relayed{}, combined: newCombined()}
 	g.hidden, g.long = newWarnedNames(c), newWarnedNames(c)
 	if c.Relay != nil {
 		if c.Parks.Relay == nil {
@@ -285,7 +288,7 @@ func New(c Config) *Gateway {
 		})
 	}
 	for _, u := range c.Upstreams {
-		u.st.heard = func(caller string, k *Kind) { g.announce(caller, u.Name, k) }
+		u.st.heard = func(caller string, k *Kind) { g.combine(caller, u.Name, k) }
 	}
 	return g
 }

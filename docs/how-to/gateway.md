@@ -128,9 +128,13 @@ with it.
 - **List changes on every replica.** A change one replica hears, from a 2025-11-25 upstream or from
   a 2026-07-28 upstream (above), or from a left-out upstream that answers again, reaches the
   caller's 2025-11-25 sessions and 2026-07-28 listens on every replica within a few seconds, through
-  the store. Without authentication there is no store, so a change reaches only the replica that
-  heard it. A stdio upstream's change is not heard: a client's list of it is fetched anew when it
-  expires.
+  the store. An upstream that sends many changes has them combined: the first is told at once, and
+  those that follow are told together at least 1 second later, once per caller and kind. Streams on
+  the replica that heard a change don't wait for the store. The other replicas hear of it once it is
+  written, one write at a time per upstream, so with many callers connected and a slow store the
+  last caller's other replicas wait for the writes before it. Without authentication there is no
+  store, so a change reaches only the replica that heard it. A stdio upstream's change is not heard:
+  a client's list of it is fetched anew when it expires.
 - **Its own streams capped:** at most 256 open at once per gateway resource and process, a session's
   `GET` stream or a `subscriptions/listen`, beside each upstream's own caps
   ([rate limits](../reference/rate-limits.md#mcp-in-flight-caps)).
@@ -465,6 +469,9 @@ resource, not one per team.
     ([security posture](../security-posture.md#known-gaps));
   - a 2026-07-28 upstream makes while byward has no listen open there
     ([security posture](../security-posture.md#known-gaps));
+  - the store doesn't take, when the client's stream is at another replica than the one that heard the
+    change. byward doesn't write it again. Of several that wait together and fail in a row, it logs the first, then
+    how many more. Failures further apart each get a line;
   - a stdio upstream makes, or a 2025-11-25 upstream that offers no `GET` stream.
 - **Resource templates list as empty.** An upstream's templates are not shown, and reading a URI made
   from one gets "Resource not found", unless the caller's resources list holds that URI

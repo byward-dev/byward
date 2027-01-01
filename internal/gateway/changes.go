@@ -27,6 +27,12 @@ func kindNamed(name string) *Kind {
 // streams of the caller's sessions, or of every session of the resource, are told.
 func (g *Gateway) changed(caller, upstream string, k *Kind) {
 	g.lists.expire(caller, upstream, k)
+	g.toStreams(caller, upstream, k)
+}
+
+// toStreams tells this replica's streams of a change to upstream's list of k: caller's, or every one
+// of the resource when caller is "".
+func (g *Gateway) toStreams(caller, upstream string, k *Kind) {
 	if g.c.Changes != nil {
 		g.c.Changes.Publish(ListChange{Resource: g.c.Resource, Caller: caller, Upstream: upstream, Kind: k.field})
 	}
@@ -41,20 +47,31 @@ func (g *Gateway) announce(caller, upstream string, k *Kind) {
 }
 
 // tell is announce for a caller whose list on this replica is new already: its streams here, and every
-// other replica, are told.
-func (g *Gateway) tell(caller, upstream string, k *Kind) {
-	if g.c.Changes != nil {
-		g.c.Changes.Publish(ListChange{Resource: g.c.Resource, Caller: caller, Upstream: upstream, Kind: k.field})
+// other replica, are told. It reports whether the store took the change.
+func (g *Gateway) tell(caller, upstream string, k *Kind) bool {
+	g.toStreams(caller, upstream, k)
+	err := g.publish(caller, upstream, k)
+	if err != nil {
+		g.unpublished(upstream, k, err)
 	}
+	return err == nil
+}
+
+// publish publishes the change to the store, when there is one.
+func (g *Gateway) publish(caller, upstream string, k *Kind) error {
 	if g.c.Events == nil {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
 	e := store.Event{Resource: g.c.Resource, Caller: caller, Upstream: upstream, Kind: k.field, Replica: g.c.Replica, At: g.c.Now()}
-	if _, err := g.c.Events.PublishEvent(ctx, e); err != nil {
-		g.c.Log.Warn("a list change was not published to the other replicas", "upstream", upstream, "method", k.list, "error", err)
-	}
+	_, err := g.c.Events.PublishEvent(ctx, e)
+	return err
+}
+
+// unpublished logs that a change to upstream's list of k did not reach the store, for err.
+func (g *Gateway) unpublished(upstream string, k *Kind, err error) {
+	g.c.Log.Warn("a list change was not published to the other replicas", "upstream", upstream, "method", k.list, "error", err)
 }
 
 // Follow applies, on this replica, the list changes the other replicas publish to events (ADR-0036
