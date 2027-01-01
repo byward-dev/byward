@@ -213,8 +213,8 @@ func (r *DCRRegistry) Client(ctx context.Context, id string) (Client, error) {
 	if err != nil { // may be logged by callers; never shown to the client
 		return nil, fmt.Errorf("%w: stored registration: %v", ErrUnknownClient, forLog(err, d.RedirectURIs))
 	}
-	// Once a reload is due and fails, the keys are not used (Freshness.Failed is zero): the client may have
-	// withdrawn them.
+	// Once a reload is due and fails, the keys are not used until one succeeds (Freshness.Failed is zero): the
+	// client may have withdrawn them.
 	keysAt := func(uri string) idp.KeySource {
 		return clientKeySet{sets: r.cfg.Keys, uri: uri, rule: idp.Freshness{Reload: DCRKeysTTL}, inUse: func() bool { return !rec.UsedAt.IsZero() }}
 	}

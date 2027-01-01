@@ -464,6 +464,44 @@ func TestKeyAtGoesByTheLookupsRule(t *testing.T) {
 	}
 }
 
+// A reload that is not sent brings no key back that a failed one ended, until a reload succeeds (#1406): else
+// whoever uses a limit up would undo a client's withdrawal of its key set.
+func TestAReloadThatIsNotSentBringsNoKeyBack(t *testing.T) {
+	f := fakeidp.New(t, fakeidp.Generic)
+	js := newJWKSServer(t, f)
+	limited, fetcher := limitedFetcher()
+	c := testClock()
+	ks := NewKeySet(fetcher, js.srv.URL, c.Now)
+	kid := jwksKid(t, f)
+	strict, lenient := Freshness{Reload: time.Minute}, Freshness{Reload: time.Minute, Failed: MaxJWKSAge}
+	for i, step := range []struct {
+		after           time.Duration
+		fails, held     bool
+		strict, lenient bool // the key is used
+	}{
+		{0, false, false, true, true},
+		{time.Minute, true, false, false, true},
+		{time.Minute, true, true, false, true},
+		{time.Minute, true, true, false, true},
+		{time.Minute, false, false, true, true},
+		{time.Hour - time.Nanosecond, true, true, true, true}, // no failure since the last load
+		{time.Nanosecond, true, true, false, false},
+	} {
+		c.Advance(step.after)
+		js.fail.Store(step.fails)
+		limited.refusing.Store(step.held)
+		for _, l := range []struct {
+			name string
+			rule Freshness
+			used bool
+		}{{"no Failed", strict, step.strict}, {"a day", lenient, step.lenient}} {
+			if _, err := ks.KeyAt(context.Background(), kid, l.rule); (err == nil) != l.used || (err != nil && !errors.Is(err, ErrKeysUnavailable)) {
+				t.Errorf("step %d, %s: %v, want the key used: %v, else unavailable", i, l.name, err, l.used)
+			}
+		}
+	}
+}
+
 type panickingTransport struct{}
 
 func (panickingTransport) RoundTrip(*http.Request) (*http.Response, error) { panic("boom") }

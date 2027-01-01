@@ -148,7 +148,7 @@ token named a key byward didn't know, or until a restart. Now (`KeySet`, `intern
    and up to an hour more.
 8. **The same rule holds for a client's `jwks_uri`** (ADR-0008 §2, §4), where a set is also loaded again
    once it is as old as the client's document may be cached or, for a DCR client, after a minute; a DCR
-   client's keys are not used when that fails. One set serves
+   client's keys are not used when that fails, until a request succeeds, also when a limit holds the next ones back. One set serves
    every client that names the `jwks_uri`, each by its own rule (#1406). Only a failed reload of the IdP's keys is
    logged: a client could fill the log with its own.
 

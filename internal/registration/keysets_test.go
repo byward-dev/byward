@@ -377,6 +377,31 @@ func TestAFirstSignInKeepsTheClientsKeySet(t *testing.T) {
 	}
 }
 
+// A CIMD client someone signed in with stays in use when its document names another jwks_uri, so strangers
+// do not push that key set out either (#1406).
+func TestASignedInCIMDClientsNewKeySetIsInUse(t *testing.T) {
+	e := newAuthEnv(t)
+	clock := newClock()
+	const moved = "https://keys.example/moved"
+	r, _ := e.cimdRegistry(keyServer(t, func() string { return publicJWKS(t, e.cert) }), clock.Now, "max-age=60", keysURI, moved)
+	auth := func() {
+		t.Helper()
+		if err := e.authAs(t, r, cimdID, e.cert, clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auth()
+	if r.cfg.Keys.sets[keysURI].inUse {
+		t.Error("the key set is in use before any sign-in")
+	}
+	r.recordUse(cimdID)
+	clock.Advance(time.Minute)
+	auth() // its document, fetched again, names the other jwks_uri
+	if !r.cfg.Keys.sets[moved].inUse {
+		t.Error("the signed-in client's new key set is not in use")
+	}
+}
+
 // sharedKeys is a registered client and the CIMD client cimdID, whose document is cached as cache says,
 // with one jwks_uri, and the registries they are in.
 func (e *authEnv) sharedKeys(t *testing.T, keys *http.Client, now func() time.Time, cache string) (dcr *DCRRegistry, cimd *CIMDRegistry, registered string) {
@@ -475,30 +500,33 @@ func TestStrangersDelayAClientsNewKeyByAMinuteAtMost(t *testing.T) {
 
 // Clients that share a key set keep their own rule for it, whichever asks first (#1406): while the key
 // host fails, a registered client's keys are refused once a minute old, and a CIMD client's, its document
-// fetched again or not, once a day old; while a limit holds the request back, both once an hour old. So
-// no mix of the two keeps a withdrawn key in use for longer.
+// fetched again or not, once a day old; while a limit holds the request back, both once an hour old. A
+// request held back after one that failed does not bring the registered client's back. So no mix of the two
+// keeps a withdrawn key in use for longer.
 func TestClientsThatShareAKeySetKeepTheirOwnRule(t *testing.T) {
 	e := newAuthEnv(t)
 	const day = 24 * time.Hour
 	for name, tc := range map[string]struct {
 		cache            string
-		held             bool // the requests are held back; else they fail
+		failing          time.Duration // how long the requests fail; then they are held back
 		registered, cimd time.Duration
 	}{
-		"the key host fails": {"max-age=86400", false, time.Minute, day},
-		"the key host fails, the document is fetched again": {"max-age=60", false, time.Minute, day},
-		"the requests are held back":                        {"max-age=86400", true, time.Hour, time.Hour},
-		"held back, the document is fetched again":          {"max-age=60", true, time.Hour, time.Hour},
+		"the key host fails": {"max-age=86400", 2 * day, time.Minute, day},
+		"the key host fails, the document is fetched again": {"max-age=60", 2 * day, time.Minute, day},
+		"the requests are held back":                        {"max-age=86400", 0, time.Hour, time.Hour},
+		"held back, the document is fetched again":          {"max-age=60", 0, time.Hour, time.Hour},
+		"one fails, the next are held back":                 {"max-age=60", 2 * time.Minute, time.Minute, time.Hour},
 	} {
 		for _, cimdFirst := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, CIMD first %v", name, cimdFirst), func(t *testing.T) {
 				clock := newClock()
+				start := clock.Now()
 				var broken atomic.Bool
 				server := keyServer(t, func() string { return publicJWKS(t, e.cert) })
 				next := server.Transport
 				keys := &http.Client{Transport: roundtrip.Func(func(r *http.Request) (*http.Response, error) {
 					switch {
-					case broken.Load() && tc.held:
+					case broken.Load() && clock.Now().Sub(start) >= tc.failing:
 						return nil, idp.ErrNotSent
 					case broken.Load():
 						return (&unavailable{}).RoundTrip(r)
@@ -516,7 +544,6 @@ func TestClientsThatShareAKeySetKeepTheirOwnRule(t *testing.T) {
 				if cimdFirst {
 					clients[0], clients[1] = clients[1], clients[0]
 				}
-				start := clock.Now()
 				for _, age := range []time.Duration{0, time.Minute - time.Second, time.Minute, 2 * time.Minute, time.Hour - time.Second, time.Hour, time.Hour + time.Minute, day - time.Second, day, day + time.Hour} {
 					clock.Set(start.Add(age))
 					for _, c := range clients {

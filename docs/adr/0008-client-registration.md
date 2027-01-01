@@ -66,7 +66,7 @@ domain; nobody offers operator-trusted hosts.
    limited per site, a registrable domain or an IP address: 60 a minute for documents not held, 600 for
    refetches of held ones, whose copy serves on when refused, and the same again for the `jwks_uri` keys
    of all clients, each counted apart. Keys whose reload a limit holds back are used until they are an
-   hour old, not a day: anyone can use a limit up, and must not keep a withdrawn key in use by it. All clients that name one `jwks_uri` share its key set (#1406),
+   hour old, not a day: anyone can use a limit up, and must not keep a withdrawn key in use by it. A registered client's keys that a failed request ended stay unused until a request succeeds. All clients that name one `jwks_uri` share its key set (#1406),
    so many registrations with someone else's URL cost that site one request a minute. At most 2 are in flight from a site and 16 in all, for documents and
    for keys each. A full document cache drops the clients nobody signed in
    with first. A 403 for a document is a temporary failure, like a 5xx: a site answers it to a sender

@@ -267,9 +267,10 @@ Nothing stops, but look at these:
   serve 404 or 410 at its document's URL (#1308).
 - **`byward_cimd_fetches_total`** counts a 403 as `unavailable` instead of `refused`, and `rate_limited` also counts
   lookups past a site's limit (#1308).
-- **A CIMD client whose key host is down** keeps authenticating with the keys byward holds, for up to a day after they were
+- **A CIMD client whose `jwks_uri` can't be read,** a 404 included, keeps authenticating with the keys byward holds, for up to a day after they were
   last loaded, also when its document is fetched again in that time. In v0.10 that fetch dropped the keys, and the client
-  got 503. So during such an outage a key the client has withdrawn can be accepted for up to a day (#1406).
+  was refused. So a key can be accepted for up to a day after its client took the key set down. To withdraw keys, serve
+  a key set without them, `{"keys":[]}` for all: byward then refuses them within an hour (#1406).
 - **With several replicas, while v0.10 and v0.11 run together,** a v0.10 replica that gets a call's outcome from a v0.11
   one gives its client the right answer, but records byward's own refusal as a success. No result is lost, and it ends
   when the last v0.10 replica stops (#1307).
