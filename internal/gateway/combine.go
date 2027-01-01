@@ -22,7 +22,7 @@ type combined struct {
 	loops   sync.WaitGroup  // the goroutines that take them, which Close waits for: each may still publish to the store
 	closing context.Context // ended by stop, once Close began: what waits is told at once
 	stop    context.CancelFunc
-	gaveUp  bool           // a write that began after Close did has failed: no change an upstream sent is written any more
+	gaveUp  bool           // a write that began after Close did has failed: no change is written any more, an upstream's recovery (tell) included
 	dropped map[string]int // by upstream, how many changes were not written and have no log line of their own, once gaveUp; Close logs them
 }
 
@@ -84,7 +84,7 @@ func (c *combined) giveUp(upstream string, more int) {
 	}
 }
 
-// dropIfGivenUp counts a change upstream sent as dropped when no change is written any more, and reports
+// dropIfGivenUp counts a change of upstream's as dropped when no change is written any more, and reports
 // whether it did. combined.mu is held.
 func (c *combined) dropIfGivenUp(upstream string) bool {
 	if c.gaveUp {
@@ -101,13 +101,8 @@ func (g *Gateway) combine(caller, upstream string, k *Kind) {
 	c := g.combined
 	c.mu.Lock()
 	if c.closing.Err() != nil { // no new rounds (as upstreamState.later, once shut): told here, in the upstream's listener, which Close waits for
-		dropped := c.dropIfGivenUp(upstream)
 		c.mu.Unlock()
-		if dropped {
-			g.toStreams(caller, upstream, k)
-		} else if !g.tell(caller, upstream, k) {
-			c.giveUp(upstream, 0)
-		}
+		g.tell(caller, upstream, k)
 		return
 	}
 	defer c.mu.Unlock()

@@ -590,6 +590,50 @@ func TestCloseGivesUpTheListChangesASilentStoreDoesNotTake(t *testing.T) {
 	})
 }
 
+// An upstream's recovery is told to each caller whose list of it had failed. While the store is silent, Close
+// waits for the write under way and for one more, not for one per caller, as for the changes an upstream sends:
+// every caller's streams here are told, and how many were not written is logged (#1420).
+func TestCloseGivesUpTheRecoveriesASilentStoreDoesNotTake(t *testing.T) {
+	for name, answers := range map[string]func(g *Gateway){
+		"seen by a retry":               func(*Gateway) { time.Sleep(time.Second) },
+		"seen by another caller's list": func(g *Gateway) { postAs(g, "user", "erin", "tools/list", "", time.Time{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				events, logs := &scriptedEvents{Events: memstore.New(), answers: []answerTo{{time.Hour, false}}}, &logsink.Buffer{}
+				b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway, fails: 1 << 30}
+				g, end := recoveryGateway(t, b, events)
+				defer end()
+				g.c.Log = logging.New(logs, "json")
+				subs := map[string]<-chan ListChange{}
+				for _, who := range []string{"alice", "bob", "carol", "dave"} {
+					ch, cancel := g.c.Changes.Subscribe("g", "user\x00"+who)
+					defer cancel()
+					subs[who] = ch
+					postAs(g, "user", who, "tools/list", "", time.Time{})
+				}
+				b.failNext(0)
+				answers(g)
+				synctest.Wait() // the first caller's write is under way
+				end()
+				began := time.Now()
+				if err := g.Close(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if took := time.Since(began); took != 2*publishTimeout || len(events.tried) != 2 {
+					t.Errorf("Close took %v over %d writes, want %v over 2", took, len(events.tried), 2*publishTimeout)
+				}
+				for who, ch := range subs {
+					if got := received(ch); len(got) != 1 {
+						t.Errorf("%s's stream heard %v, want b's recovery once", who, got)
+					}
+				}
+				checkUnpublished(t, logs, 2, "b 2")
+			})
+		})
+	}
+}
+
 // Changes heard while Close begins are each written by the time it returns: none starts a goroutine
 // that Close does not wait for.
 func TestListChangesHeardAsCloseBeginsAreWritten(t *testing.T) {
@@ -640,6 +684,83 @@ func TestAPanicInOneListChangesWriteKeepsTheOthers(t *testing.T) {
 		synctest.Wait()
 		if got := eventKinds(t, events, "a"); !slices.Equal(got, []string{"tools", "prompts", "resources"}) {
 			t.Errorf("events %q after the panic, want resources too", got)
+		}
+	})
+}
+
+// A write that panics is a failed one: once Close began, it ends the others, which are counted.
+func TestAWriteThatPanicsWhileClosingEndsTheOthers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, _, logs := scriptedGateway(t, answerTo{0, true})
+		events, writes := memstore.New(), 0
+		events.AfterCall("PublishEvent", func(context.Context) {
+			writes++
+			panic("publish")
+		})
+		g.c.Events = events
+		for _, who := range []string{"dave", "alice", "bob", "carol"} { // dave's is a round of its own, which the others wait for
+			g.states["a"].heard("user\x00"+who, Tools)
+			synctest.Wait()
+		}
+		if err := g.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if writes != 2 {
+			t.Errorf("%d writes, want dave's and one more", writes)
+		}
+		checkUnpublished(t, logs, 1, "a 3") // dave's has the line
+	})
+}
+
+// A round that hands its change on after another write gave up, while closing, writes nothing more.
+func TestARoundsChangeIsNotWrittenOnceCloseGaveUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, events, _ := scriptedGateway(t, answerTo{0, false})
+		g.stopCombining()
+		g.states["b"].heard("user\x00alice", Tools) // a listener's, whose write fails
+		g.write("a", callerList{"user\x00bob", Tools})
+		g.combined.loops.Wait()
+		if len(events.tried) != 1 {
+			t.Errorf("%d writes, want alice's only", len(events.tried))
+		}
+	})
+}
+
+// Without a store, no change counts as one that did not reach it.
+func TestListChangesWithoutAStoreLogNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, _, logs := scriptedGateway(t, answerTo{0, true})
+		g.c.Events = nil
+		g.states["a"].heard("user\x00alice", Tools)
+		synctest.Wait()
+		g.stopCombining()
+		g.states["a"].heard("user\x00alice", Tools)
+		if got := logs.String(); got != "" {
+			t.Errorf("logged %s, want nothing", got)
+		}
+	})
+}
+
+// Close ends an upstream's sessions while a silent store still has a write, not after it.
+func TestASilentStoreHoldsUpNoSessionsEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		events := &scriptedEvents{Events: memstore.New(), answers: []answerTo{{time.Hour, false}}}
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Resource, c.Changes, c.Events = "g", NewHub(), events
+		})
+		postAs(g, "user", "alice", "tools/call", `"name":"l_x"`, time.Time{})
+		synctest.Wait()
+		l.Notices <- notice("tools")
+		synctest.Wait()
+		closed := make(chan error, 1)
+		go func() { closed <- g.Close(context.Background()) }()
+		synctest.Wait()
+		if _, deletes, _ := l.Record(); len(deletes) != 1 {
+			t.Errorf("DELETEs %q while the store is silent, want the session's", deletes)
+		}
+		if err := <-closed; err != nil {
+			t.Fatal(err)
 		}
 	})
 }

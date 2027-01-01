@@ -47,14 +47,23 @@ func (g *Gateway) announce(caller, upstream string, k *Kind) {
 }
 
 // tell is announce for a caller whose list on this replica is new already: its streams here, and every
-// other replica, are told. It reports whether the store took the change.
-func (g *Gateway) tell(caller, upstream string, k *Kind) bool {
+// other replica, are told. Once Close began, the first write that fails is the last one (giveUp): Close
+// waits for what tells changes one after another, which would otherwise hold it up for publishTimeout each.
+func (g *Gateway) tell(caller, upstream string, k *Kind) {
 	g.toStreams(caller, upstream, k)
-	err := g.publish(caller, upstream, k)
-	if err != nil {
-		g.unpublished(upstream, k, err)
+	c := g.combined
+	c.mu.Lock()
+	closing, dropped := c.closing.Err() != nil, c.dropIfGivenUp(upstream)
+	c.mu.Unlock()
+	if dropped {
+		return
 	}
-	return err == nil
+	if err := g.publish(caller, upstream, k); err != nil {
+		g.unpublished(upstream, k, err)
+		if closing {
+			c.giveUp(upstream, 0)
+		}
+	}
 }
 
 // publish publishes the change to the store, when there is one.
