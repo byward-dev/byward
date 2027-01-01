@@ -23,6 +23,8 @@ order of magnitude, and measure on your own hardware before you set tight limits
 
 **A starting point:** for an HTTP upstream, give each replica one core per 2,000 MCP requests a
 second at peak and a memory limit of 128 MiB, which leaves a wide margin over what was measured.
+128 MiB is not enough for a [gateway resource](gateway.md) whose tools give answers of several MiB: see
+[large answers](#large-answers-through-a-gateway-resource).
 Then check the [in-flight cap](#the-in-flight-cap) against your upstream's latency. With a stdio
 upstream, add the MCP server's own memory times the number of processes, and its own
 CPU.
@@ -95,6 +97,30 @@ answer:
   bucket and cached tokens hold a little. The tables that track client addresses are bounded:
   100,000 addresses for each OAuth endpoint's rate limit and 10,000 sources for the audit stream's
   limit.
+
+### Large answers through a gateway resource
+
+A gateway resource holds a call's whole answer, up to 16 MiB, before it passes it on, and needs about six
+times the answer's size for a moment. Nothing limits the sum over several calls yet
+([known gap](../security-posture.md#known-gaps), [#1418](https://github.com/byward-dev/byward/issues/1418)).
+Measured with v0.10.0 and one HTTP upstream, in a container limited to 512 MiB without swap, with answers
+of 15 MiB. These figures come from a run of their own (arm64, sign-in off), not from the commands below:
+
+| Calls at once | Peak memory, 6 runs each |
+|---|---|
+| 1 | 104–112 MiB |
+| 4 | 312–398 MiB |
+| 8 | out of memory: byward was killed in every run |
+
+- **Clients that read their answers don't prevent it.** 4 calls peaked at 336 MiB with clients that read,
+  and at 398 MiB with clients that didn't; 8 calls got byward killed either way.
+- **When byward is killed, every user and resource of that replica is cut off**, not only the caller.
+- **What to do:** have the tools return less at a time, for example in pages, or give the replica more
+  memory. For answers of 15 MiB, plan for about 100 MiB for each call you expect at once. This is a guide,
+  not a limit: a user can ask for more at once.
+- **A stdio upstream in a gateway resource** has the same problem: 4 calls peaked at
+  351–389 MiB, and 8 got byward killed (measured with `stdio-isolation` off).
+- **A direct resource with an HTTP upstream isn't affected.** It passes an answer on as it arrives.
 
 ## A stdio upstream
 
