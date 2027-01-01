@@ -63,6 +63,11 @@ func TestAPathsSecondNamesAreWhereOtherMountsShowIt(t *testing.T) {
 			"141 139 254:1 /vol/keys /data/keys rw - ext4 /dev/vda1 rw",
 			"142 141 0:81 / /data/keys rw - tmpfs tmpfs rw",
 		}, nil},
+		{"a second mount hidden by another directory of its volume", "/keys", []string{
+			"140 139 254:1 /vol/keys /keys rw - ext4 /dev/vda1 rw",
+			"141 139 254:1 /vol/keys /data rw - ext4 /dev/vda1 rw",
+			"142 141 254:1 /vol/other /data rw - ext4 /dev/vda1 rw",
+		}, nil},
 		{"a second mount hidden by one above it", "/keys", []string{
 			"140 139 254:1 /vol/keys /keys rw - ext4 /dev/vda1 rw",
 			"141 139 254:1 /vol/keys /data/keys rw - ext4 /dev/vda1 rw",

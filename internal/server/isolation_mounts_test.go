@@ -221,3 +221,24 @@ func TestASecondMountOfTMPDIRUnderADefaultPathSaysToRemoveTheMount(t *testing.T)
 		t.Errorf("findings %+v, err %v; want one on TMPDIR with the fix to remove the mount", findings, err)
 	}
 }
+
+// Only a second mount of the directory the entry is in shows the entry: not one of the directory
+// stepped out of, nor one of something beside it.
+func TestAMountThatDoesNotShowTheEntryAnOwnPathStepsOutOfIsPlanned(t *testing.T) {
+	for _, mount := range []string{"/vol/work/step data/x", "/vol/work/other data"} {
+		d, cfg, h := mountedKeys(t, "on", "/vol/work work", mount)
+		cfg.StoreDir = d + "/work/step/../../state"
+		if err := planned(cfg, h, filepath.Join(d, "data"), true); err != nil {
+			t.Errorf("%s: %v, want it planned", mount, err)
+		}
+	}
+}
+
+func TestASecondMountOfALinkedOwnPathIsNamedWithTheLink(t *testing.T) {
+	d, cfg, h := mountedKeys(t, "on", "/vol/keys data/keys")
+	cfg.KeysDir = link(t, filepath.Join(d, "keys"), filepath.Join(d, "l"))
+	want := d + "/keys, where " + d + "/l leads (the sealing keys, BYWARD_KEYS_DIR; also mounted at " + d + "/data/keys)"
+	if err := planned(cfg, h, filepath.Join(d, "data"), false); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("%v, want a refusal containing %q", err, want)
+	}
+}
