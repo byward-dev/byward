@@ -735,13 +735,16 @@ func TestSessionsEndAtShutdownWhileAGoneCallsRefusalIsPut(t *testing.T) {
 func TestAnAnswerTakenAsItsReplicaClosesResumesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-		g, at := replicas(t, fakeclock.New(time.Now()), l, memory.New(), realTime)
+		g, at, ev := replicasEvents(t, fakeclock.New(time.Now()), l, memory.New(), realTime)
 		defer closeSoon(g, at)
 		state := park(t, g, "tid:oid")
 		g.relayed.close(context.Background()) // Close's step; its pick-up may still hold answers it took
 		wantHint(t, "an answer taken as its replica closes", answerOf(t, answeredAt(at, context.Background(), state)), wantIfAnswered)
 		if got := l.Answered(); len(got) != 0 {
 			t.Errorf("the upstream got the answers %v, want none", got)
+		}
+		if told := ev.recorded(&ev.stateRefused); !slices.Equal(told, []string{"tool expired"}) {
+			t.Errorf("StateRefused was told %q, want the call's state expired", told)
 		}
 	})
 }

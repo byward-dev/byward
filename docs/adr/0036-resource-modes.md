@@ -420,7 +420,7 @@ decides something):
    - _Amended 2027-01-01 (#1307, whose answer a relayed outcome is):_ the outcome says it in a member of its
      own, `from`: `upstream`, or byward's own `expired`, `unavailable` or `unavailable_ran`. Before, the
      waiting replica told byward's refusal by its text, so an upstream that ended a call in the same words had it
-     recorded as one that reached no upstream (§15). byward alone writes the member: an upstream's answer is
+     recorded as one that failed or reached no upstream (§15). byward alone writes the member: an upstream's answer is
      rebuilt from its result or error, and the client never gets it. _Rejected:_ a structure around the answer: a
      v0.10 replica can't read one, so every relayed call that finished during a rolling upgrade would lose its
      result. It ignores a member it doesn't know. An outcome without `from` is v0.10's, still told by its text
