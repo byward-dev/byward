@@ -53,7 +53,11 @@ var lifecycleMatrix = []struct {
 			"TestADeadUpstreamIsLeftOutOfTheListAndItsCallsGetAProxyAnswer",
 			"TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy",
 		},
-		"upstream answers HTTP 400 or 404 with an error": {"TestACallALegacyUpstreamFailsIsUnavailableAndSentOnce, TestA404ReopensTheSessionOnceNeverInALoop", "later: #1366", "later: #1366"},
+		"upstream answers HTTP 400 or 404 with an error": {
+			"TestACallALegacyUpstreamFailsIsUnavailableAndSentOnce, TestA404ReopensTheSessionOnceNeverInALoop",
+			"TestAnUpstreamsErrorWithItsHTTPStatusReachesTheClient, TestAnyOtherHTTPErrorIsTheUpstreamBeingUnavailable",
+			"TestAnUpstreamsErrorWithItsHTTPStatusReachesTheClient",
+		},
 		"token expired or revoked": {
 			"TestACallAtItsUpstreamOutlivesItsCallersToken",
 			"TestACallAtItsUpstreamOutlivesItsCallersToken",
