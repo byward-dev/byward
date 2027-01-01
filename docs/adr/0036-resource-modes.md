@@ -719,9 +719,10 @@ decides something):
         that list when it expires; the next one waits 1 second, so most of what waits outlasts a short
         outage. At shutdown what waits is told and written without those waits, and a change heard once
         shutdown has begun is told and written by itself. That holds until a write fails that began after
-        shutdown did: from then on changes are told to the replica's own streams only, and how many were
-        not written is logged. So a store that doesn't answer isn't waited for once per change. An
-        upstream's recovery (§5) is told at once: it needs a client's failed list first, so an upstream
+        shutdown did: from then on the changes upstreams sent are told to the replica's own streams only,
+        and how many were not written is logged. So a store that doesn't answer isn't waited for once for
+        each of them. An upstream's recovery (§5) is told and written at once, also during shutdown, once
+        for each caller whose list had failed: it needs a client's failed list first, so an upstream
         cannot bring one about by sending.
         _Rejected:_ one write for every caller of an upstream and kind, which would tell callers of
         lists that are not theirs (invariant 13); rounds per caller, where an upstream with many

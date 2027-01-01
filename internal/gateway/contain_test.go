@@ -571,7 +571,7 @@ var outside = map[string]struct {
 	"listening":     {[]string{"cancel"}, "after a panic, the GET ends"},
 	"openUpstreams": {[]string{"g.c.Log.WarnContext", "o.u.st.closeLater"}, "a log line, and later, which contains"},
 	"streamed":      {[]string{"sw.end", "c.serve"}, "conn.serve contains the handler; its end closes the stream"},
-	"write":         {[]string{"c.take", "g.moreUnpublished", "g.moreUnpublished", "c.closing.Err", "g.unpublished", "c.giveUp", "pause"}, "what waits is taken, log lines, and the wait after a failed write"},
+	"write":         {[]string{"c.take", "g.moreUnpublished", "c.closing.Err", "g.moreUnpublished", "g.unpublished", "c.giveUp", "pause"}, "what waits is taken, or dropped once Close gave up, log lines, and the wait after a failed write"},
 }
 
 // Every goroutine the gateway starts, by go, a WaitGroup's Go or time.AfterFunc, does its work in

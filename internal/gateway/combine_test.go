@@ -1,11 +1,9 @@
 package gateway
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -259,14 +257,17 @@ type answerTo struct {
 // Its fields are read once the publishing goroutine is idle (synctest.Wait).
 type scriptedEvents struct {
 	store.Events
+	mu      sync.Mutex // two upstreams' writes may be under way at once
 	answers []answerTo
 	tried   []time.Time // when each write began
 	taken   []string    // the callers whose write was taken
 }
 
 func (s *scriptedEvents) PublishEvent(ctx context.Context, e store.Event) (int64, error) {
+	s.mu.Lock()
 	a := s.answers[min(len(s.tried), len(s.answers)-1)]
 	s.tried = append(s.tried, time.Now())
+	s.mu.Unlock()
 	select {
 	case <-time.After(a.after):
 	case <-ctx.Done():
@@ -275,6 +276,8 @@ func (s *scriptedEvents) PublishEvent(ctx context.Context, e store.Event) (int64
 	if !a.taken {
 		return 0, errors.New("down")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.taken = append(s.taken, strings.TrimPrefix(e.Caller, "user\x00"))
 	return int64(len(s.tried)), nil
 }
@@ -400,36 +403,18 @@ func TestAnOutageDoesNotGrowTheQueueOfWrites(t *testing.T) {
 	})
 }
 
-// burstUpstream is a 2026-07-28 upstream whose listen answers with burst in one write once release is
-// closed, as a reverse proxy does that was copying a chunk when its request was cancelled.
-type burstUpstream struct {
-	release chan struct{}
-	burst   string
-}
-
-func (f *burstUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
-	w.Header().Set("Content-Type", "application/json")
-	switch {
-	case bytes.Contains(body, []byte(`"server/discover"`)):
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28"]}}`))
-		return
-	case !bytes.Contains(body, []byte(`"subscriptions/listen"`)):
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","tools":[]}}`))
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.WriteHeader(http.StatusOK)
-	<-f.release
-	_, _ = w.Write([]byte(f.burst))
-}
-
 // Close waits for one write a silent store does not answer, not for one per change that a listener still
 // holds when Close begins, and logs how many it gave up.
 func TestCloseGivesUpTheListChangesAListenerStillHolds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		events, logs := &scriptedEvents{Events: memstore.New(), answers: []answerTo{{time.Hour, false}}}, &logsink.Buffer{}
-		f := &burstUpstream{release: make(chan struct{}), burst: strings.Repeat("data: "+notice("tools")+"\n\n", 4)}
+		release := make(chan struct{})
+		f := modern(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { // the listen: 4 changes in one write, as a reverse proxy does that was copying a chunk when its request was cancelled
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			<-release
+			_, _ = w.Write([]byte(strings.Repeat("data: "+notice("tools")+"\n\n", 4)))
+		}))
 		g := New(Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: f}}, Resource: "g", Changes: NewHub(),
 			Events: events, Replica: "r1", Log: logging.New(logs, "json"), ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxListItems: 100})
 		holdAs(t, g, "alice", time.Hour)
@@ -438,7 +423,7 @@ func TestCloseGivesUpTheListChangesAListenerStillHolds(t *testing.T) {
 		closed := make(chan error, 1)
 		go func() { closed <- g.Close(context.Background()) }()
 		synctest.Wait() // the listen is cancelled, and Close waits for its listener
-		close(f.release)
+		close(release)
 		if err := <-closed; err != nil {
 			t.Fatal(err)
 		}
@@ -468,8 +453,36 @@ func TestChangesHeardAfterCloseGaveUpReachTheStreamsOnly(t *testing.T) {
 	})
 }
 
+// A write of one upstream's that fails once Close began also drops what waits behind another's write under
+// way: that write still ends by itself, and Close returns then and logs how many it gave up.
+func TestCloseGivesUpEveryUpstreamsListChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const slow = 4 * time.Second
+		g, events, logs := scriptedGateway(t, answerTo{slow, true}, answerTo{0, false}, answerTo{0, true})
+		began := time.Now()
+		for _, who := range []string{"dave", "alice", "bob"} { // dave's write is under way, and the others' wait behind it
+			g.states["b"].heard("user\x00"+who, Tools)
+			synctest.Wait()
+		}
+		time.Sleep(combineFor + combineFor/2)
+		closed := make(chan error, 1)
+		go func() { closed <- g.Close(context.Background()) }()
+		synctest.Wait()
+		g.states["a"].heard("user\x00carol", Tools) // as a listener Close waits for does; the store refuses it
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(began); took != slow || !slices.Equal(events.taken, []string{"dave"}) || len(events.tried) != 2 {
+			t.Errorf("Close returned after %v, the store took %q of %d writes; want %v, dave's of 2", took, events.taken, len(events.tried), slow)
+		}
+		if log := logs.String(); !strings.Contains(log, `"upstream":"b","suppressed":2`) {
+			t.Errorf("logs %s, want 2 more of b's not published", log)
+		}
+	})
+}
+
 // A write that failed before Close began does not end the others: Close tries them, as the store may answer
-// again. While it still refuses, Close tries one of them only, and counts the rest.
+// again. While it still refuses, Close tries one of them only, and counts it with the rest.
 func TestCloseTriesTheStoreAgainAfterAnEarlierFailure(t *testing.T) {
 	waiting := []string{"bob", "carol", "erin", "frank"}
 	for name, c := range map[string]struct {

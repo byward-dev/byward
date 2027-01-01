@@ -22,8 +22,8 @@ type combined struct {
 	loops   sync.WaitGroup  // the goroutines that take them, which Close waits for: each may still publish to the store
 	closing context.Context // ended by stop, once Close began: what waits is told at once
 	stop    context.CancelFunc
-	gaveUp  bool           // a write that began once Close had failed: no change is written any more
-	dropped map[string]int // how many changes were not written since then, by upstream, which Close logs
+	gaveUp  bool           // a write that began after Close did has failed: no change an upstream sent is written any more
+	dropped map[string]int // by upstream, how many changes were not written and have no log line of their own, once gaveUp; Close logs them
 }
 
 // waiting are changes by upstream name, in the order they came. An entry, also an empty one, stays while
@@ -133,8 +133,8 @@ func (g *Gateway) combine(caller, upstream string, k *Kind) {
 // tried again, as the other replicas fetch the list anew within CacheFor regardless; the next one waits
 // combineFor. One that began once Close had, and fails, ends every upstream's (giveUp), so Close does not
 // wait for a store that does not answer once per change. Of writes that fail in a row, the first is logged,
-// then how many more; a row ends when nothing waits, so failures further apart are each logged, at most one
-// every combineFor for each upstream.
+// then how many more. A row ends with a write that succeeds or when nothing waits, so failures further apart
+// are each logged: until Close began, at most one every combineFor for each upstream.
 func (g *Gateway) write(upstream string, l callerList) {
 	c := g.combined
 	c.mu.Lock()
@@ -188,8 +188,7 @@ func (g *Gateway) stopCombining() {
 	g.combined.loops.Wait()
 }
 
-// logDropped logs how many changes of each upstream's were not written because the store failed while
-// Close ran. Close calls it once nothing tells a change any more.
+// logDropped logs the changes counted in dropped. Close calls it once nothing tells a change any more.
 func (g *Gateway) logDropped() {
 	g.combined.mu.Lock()
 	defer g.combined.mu.Unlock()
