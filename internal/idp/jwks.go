@@ -192,9 +192,10 @@ func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) 
 // awaitReload reports whether a caller whose key is cached waits for the reload its set is due for.
 // It does when no reload has failed since the set became due, or none was tried for JWKSReloadAge, so
 // that the first token after a quiet time is not checked against the old set. After a failure it does
-// not, so an outage of the JWKS costs busy callers one wait, not one per try. Caller holds k.mu.
+// not, so an outage of the JWKS costs busy callers one wait, not one per try. After a reload that was not
+// sent it does again: that is no outage, and found then refuses the key. Caller holds k.mu.
 func (k *KeySet) awaitReload(now time.Time) bool {
-	return k.lastErr == nil || k.tried.Before(k.due) || now.Sub(k.tried) >= JWKSReloadAge
+	return k.lastErr == nil || errors.Is(k.lastErr, ErrNotSent) || k.tried.Before(k.due) || now.Sub(k.tried) >= JWKSReloadAge
 }
 
 // found is Key's answer for key, the lookup of kid. Caller holds k.mu.

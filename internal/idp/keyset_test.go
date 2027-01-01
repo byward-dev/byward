@@ -334,15 +334,20 @@ func (l *limitedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+// limitedFetcher is noBackoff with a limitedTransport, which is returned too.
+func limitedFetcher() (*limitedTransport, *Fetcher) {
+	l, f := &limitedTransport{}, noBackoff()
+	f.Client = &http.Client{Transport: l}
+	return l, f
+}
+
 // A fetch that a limit of the client held back is no fetch: the lookup is unavailable, and the next
 // one tries again at once instead of a MinJWKSRefresh later (#1308).
 func TestKeySetRetriesAtOnceAfterARequestThatWasNotSent(t *testing.T) {
 	f := fakeidp.New(t, fakeidp.Generic)
 	js := newJWKSServer(t, f)
-	limited := &limitedTransport{}
+	limited, fetcher := limitedFetcher()
 	limited.refusing.Store(true)
-	fetcher := noBackoff()
-	fetcher.Client = &http.Client{Transport: limited}
 	ks := NewKeySet(fetcher, js.srv.URL, testClock().Now)
 	if _, err := ks.Key(context.Background(), "k"); !errors.Is(err, ErrKeysUnavailable) || !errors.Is(err, ErrNotSent) {
 		t.Fatalf("err = %v, want unavailable, not sent", err)
@@ -358,9 +363,7 @@ func TestKeySetRetriesAtOnceAfterARequestThatWasNotSent(t *testing.T) {
 func TestKeySetPastAnHourIsUnavailableWhileItsReloadIsNotSent(t *testing.T) {
 	f := fakeidp.New(t, fakeidp.Generic)
 	js := newJWKSServer(t, f)
-	limited := &limitedTransport{}
-	fetcher := noBackoff()
-	fetcher.Client = &http.Client{Transport: limited}
+	limited, fetcher := limitedFetcher()
 	c := testClock()
 	ks := NewKeySet(fetcher, js.srv.URL, c.Now)
 	kid := jwksKid(t, f)
@@ -387,6 +390,36 @@ func TestKeySetPastAnHourIsUnavailableWhileItsReloadIsNotSent(t *testing.T) {
 	}
 }
 
+// A reload that failed leaves the keys in use for a day, but once a later one is not sent they are not,
+// however lately the other failed (#1308).
+func TestKeySetPastAnHourIsUnavailableOnceAReloadAfterAFailedOneIsNotSent(t *testing.T) {
+	f := fakeidp.New(t, fakeidp.Generic)
+	js := newJWKSServer(t, f)
+	limited, fetcher := limitedFetcher()
+	c := testClock()
+	ks := NewKeySet(fetcher, js.srv.URL, c.Now)
+	kid := jwksKid(t, f)
+	if _, err := ks.Key(context.Background(), kid); err != nil {
+		t.Fatal(err)
+	}
+	c.Advance(time.Hour)
+	js.fail.Store(true)
+	if _, err := ks.Key(context.Background(), kid); err != nil {
+		t.Fatalf("after a reload that failed: %v, want the held key", err)
+	}
+	limited.refusing.Store(true)
+	c.Advance(time.Minute)
+	_, _ = ks.Key(context.Background(), kid) // starts the reload that is held back, without waiting for it
+	for deadline := time.Now().Add(10 * time.Second); ks.LastRequest().Equal(c.Now()); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the held-back reload never ended")
+		}
+	}
+	if _, err := ks.Key(context.Background(), kid); !errors.Is(err, ErrKeysUnavailable) {
+		t.Fatalf("once a reload was held back: %v, want unavailable", err)
+	}
+}
+
 // A renewed key set answers with the old set's keys only while its own request is held back, and for an
 // hour after they were loaded (#1308).
 func TestARenewedKeySetUsesTheOldKeysOnlyWhileItsRequestIsNotSent(t *testing.T) {
@@ -403,9 +436,7 @@ func TestARenewedKeySetUsesTheOldKeysOnlyWhileItsRequestIsNotSent(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			f := fakeidp.New(t, fakeidp.Generic)
 			js := newJWKSServer(t, f)
-			limited := &limitedTransport{}
-			fetcher := noBackoff()
-			fetcher.Client = &http.Client{Transport: limited}
+			limited, fetcher := limitedFetcher()
 			c := testClock()
 			old := NewKeySet(fetcher, js.srv.URL, c.Now)
 			kid := jwksKid(t, f)

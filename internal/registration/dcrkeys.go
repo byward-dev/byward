@@ -61,7 +61,8 @@ func (s *dcrKeySet) expired(now time.Time) bool {
 }
 
 // dropsBefore is cimdEntry.dropsBefore for key sets: an assertion nobody can verify names a client too,
-// so one that never redeemed a code goes first, however recently it was named (#1308).
+// so one that never redeemed a code goes first, however recently it was named (#1308). Having verified
+// an assertion would not do: anyone can register clients and sign for them, while a code takes a user's sign-in.
 func (s *dcrKeySet) dropsBefore(o *dcrKeySet) bool {
 	if s.inUse != o.inUse {
 		return !s.inUse
@@ -90,8 +91,9 @@ func (s dcrKeySource) Key(ctx context.Context, kid string) (*jose.JSONWebKey, er
 }
 
 // get returns the client's key set for uri, building it on a miss or once it has expired. A
-// full cache first drops the expired sets, then the one used least recently among those of clients not in
-// use, or among all when there is none (CIMDRegistry.evictOne is the CIMD cache's rule).
+// full cache first drops the expired sets of clients not in use, then the one used least recently among theirs,
+// or among all when there is none (CIMDRegistry.evictOne is the CIMD cache's rule). An expired set of a client in
+// use stays: its next request then counts as a held set's (idp.KeySet.Renewed), not as a stranger's.
 // A set dropped that way is not built again within DCRKeysTTL of its last request: until then the client's
 // keys are unavailable.
 func (c *dcrKeySets) get(id, uri string, inUse bool) (*idp.KeySet, error) {
@@ -119,7 +121,7 @@ func (c *dcrKeySets) get(id, uri string, inUse bool) (*idp.KeySet, error) {
 	delete(c.sets, key)
 	if len(c.sets) >= MaxDCRKeySets {
 		for k, s := range c.sets {
-			if s.expired(now) {
+			if s.expired(now) && !s.inUse {
 				delete(c.sets, k)
 			}
 		}

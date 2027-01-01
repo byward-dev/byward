@@ -118,8 +118,7 @@ func TestAClientHostThatBlocksBywardDoesNotEndAUsersGrant(t *testing.T) {
 	t.Cleanup(web.Close)
 
 	b := newTestBrowser(t, web.URL, public)
-	page, body, _ := b.consent(url.Values{"client_id": {doc.ClientID}, "redirect_uri": {doc.Redirect}, "state": {"s"}, "scope": {"mcp offline_access"}})
-	back := b.viaIdP(fake, b.allow(page, body))
+	back := b.signIn(fake, url.Values{"client_id": {doc.ClientID}, "redirect_uri": {doc.Redirect}, "state": {"s"}, "scope": {"mcp offline_access"}})
 	ret, _ := url.Parse(back.Header.Get("Location"))
 	post := func(form url.Values) (int, string) {
 		t.Helper()
@@ -162,7 +161,7 @@ func TestAClientHostThatBlocksBywardDoesNotEndAUsersGrant(t *testing.T) {
 	}
 }
 
-// anyDocument answers every URL with a valid client document.
+// anyDocument answers every URL with a valid client document, as registration's selfDoc does.
 type anyDocument struct{}
 
 func (anyDocument) Get(_ context.Context, url string, _ int64) (*ssrfguard.Response, error) {
@@ -190,8 +189,8 @@ func TestASignInKeepsTheClientsDocumentInAFullCache(t *testing.T) {
 	t.Cleanup(web.Close)
 
 	b := newTestBrowser(t, web.URL, public)
-	page, body, _ := b.consent(url.Values{"client_id": {clientID}, "redirect_uri": {callback}, "state": {"s"}, "scope": {"mcp"}})
-	ret, _ := url.Parse(b.viaIdP(fake, b.allow(page, body)).Header.Get("Location"))
+	back := b.signIn(fake, url.Values{"client_id": {clientID}, "redirect_uri": {callback}, "state": {"s"}, "scope": {"mcp"}})
+	ret, _ := url.Parse(back.Header.Get("Location"))
 	res := b.send(http.MethodPost, "/token", url.Values{"grant_type": {"authorization_code"}, "code": {ret.Query().Get("code")}, "client_id": {clientID}, "redirect_uri": {callback}, "code_verifier": {testVerifier}}, nil)
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK {

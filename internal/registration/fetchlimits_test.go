@@ -64,23 +64,19 @@ func useUp(t *testing.T, l *FetchLimits, site, budget string, n int) {
 // jwks_uri the document no longer names are not used.
 func TestKeysHeldBackByALimitAreUsedForAnHourAtMost(t *testing.T) {
 	e := newAuthEnv(t)
-	const uri = "https://keys.example/jwks"
 	cimd := func(cache string, uris ...string) func(*testing.T, *http.Client, func() time.Time) (Registry, string) {
 		return func(_ *testing.T, keys *http.Client, now func() time.Time) (Registry, string) {
-			f := &fakeFetch{replies: map[string][]reply{}}
-			for _, u := range uris {
-				f.replies[cimdID] = append(f.replies[cimdID], reply{cache: cache, body: doc(map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": u})})
-			}
-			return NewCIMDRegistry(CIMDConfig{Fetch: f, KeysClient: keys, JTI: e.jti, Now: now}), cimdID
+			r, _ := e.cimdRegistry(keys, now, cache, uris...)
+			return r, cimdID
 		}
 	}
 	for name, tc := range map[string]struct {
 		client func(*testing.T, *http.Client, func() time.Time) (Registry, string)
 		kept   bool
 	}{
-		"CIMD, one document":                   {cimd("max-age=86400", uri), true},
-		"CIMD, document fetched again":         {cimd("max-age=60", uri), true},
-		"CIMD, new document, another jwks_uri": {cimd("max-age=60", uri, uri+"/new"), false},
+		"CIMD, one document":                   {cimd("max-age=86400", keysURI), true},
+		"CIMD, document fetched again":         {cimd("max-age=60", keysURI), true},
+		"CIMD, new document, another jwks_uri": {cimd("max-age=60", keysURI, keysURI+"/new"), false},
 		"registered": {func(t *testing.T, keys *http.Client, now func() time.Time) (Registry, string) {
 			r := e.dcrRegistry(keys, now)
 			return r, registerWithJWKSURI(t, r)
@@ -117,8 +113,7 @@ func TestNewKeySetsDoNotHoldBackTheReloadOfAHeldOne(t *testing.T) {
 	jwks, none := publicJWKS(t, e.cert), `{"keys":[]}`
 	served.Store(&jwks)
 	limits := NewFetchLimits(newClock().Now)
-	f := &fakeFetch{replies: map[string][]reply{cimdID: {{cache: "max-age=86400", body: doc(map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": "https://keys.example/jwks"})}}}}
-	r := NewCIMDRegistry(CIMDConfig{Fetch: f, KeysClient: limits.Client(keyServer(t, func() string { return *served.Load() })), JTI: e.jti, Now: clock.Now})
+	r, _ := e.cimdRegistry(limits.Client(keyServer(t, func() string { return *served.Load() })), clock.Now, "max-age=86400", keysURI)
 	if err := e.authAs(t, r, cimdID, e.cert, clock.Now()); err != nil {
 		t.Fatal(err)
 	}
