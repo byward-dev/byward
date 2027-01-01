@@ -608,6 +608,13 @@ func TestCloseGivesUpTheRecoveriesASilentStoreDoesNotTake(t *testing.T) {
 				b.failNext(0)
 				seen(g)
 				synctest.Wait() // the first caller's write is under way
+				heard := map[string]int{}
+				for who, ch := range subs {
+					heard[who] = len(received(ch))
+				}
+				if n := heard["alice"] + heard["bob"] + heard["carol"] + heard["dave"]; n != 1 {
+					t.Errorf("%d changes heard during the first write, want the one it writes", n)
+				}
 				end()
 				began := time.Now()
 				if err := g.Close(context.Background()); err != nil {
@@ -617,8 +624,8 @@ func TestCloseGivesUpTheRecoveriesASilentStoreDoesNotTake(t *testing.T) {
 					t.Errorf("Close took %v over %d writes, want %v over 2", took, len(events.tried), 2*publishTimeout)
 				}
 				for who, ch := range subs {
-					if got := received(ch); len(got) != 1 {
-						t.Errorf("%s's stream heard %v, want b's recovery once", who, got)
+					if n := heard[who] + len(received(ch)); n != 1 {
+						t.Errorf("%s's stream heard %d changes, want b's recovery once", who, n)
 					}
 				}
 				checkUnpublished(t, logs, 2, "b 2")
@@ -678,6 +685,45 @@ func TestAPanicInOneListChangesWriteKeepsTheOthers(t *testing.T) {
 		if got := eventKinds(t, events, "a"); !slices.Equal(got, []string{"tools", "prompts", "resources"}) {
 			t.Errorf("events %q after the panic, want resources too", got)
 		}
+	})
+}
+
+// Two kinds' recoveries can both have a write under way when the first of them fails: the second failure keeps
+// the count of what was dropped in between.
+func TestASecondFailedWriteWhileClosingKeepsTheCount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, events, logs := scriptedGateway(t, answerTo{time.Second, false}, answerTo{2 * time.Second, false})
+		g.stopCombining()
+		first, second := make(chan struct{}), make(chan struct{})
+		go func() { defer close(first); g.tell("user\x00alice", "b", Tools) }()
+		synctest.Wait()
+		go func() { defer close(second); g.tell("user\x00alice", "b", Prompts) }()
+		<-first
+		g.tell("user\x00bob", "b", Tools)
+		<-second
+		if err := g.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(events.tried) != 2 {
+			t.Errorf("%d writes, want alice's two", len(events.tried))
+		}
+		checkUnpublished(t, logs, 2, "b 1")
+	})
+}
+
+// A store that answers takes every change told while closing, not only the first.
+func TestAStoreThatAnswersTakesEveryChangeToldWhileClosing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, events, logs := scriptedGateway(t, answerTo{0, true})
+		g.stopCombining()
+		callers := []string{"alice", "bob", "carol"}
+		for _, who := range callers {
+			g.tell("user\x00"+who, "b", Tools)
+		}
+		if !slices.Equal(events.taken, callers) {
+			t.Errorf("the store took %q, want %q", events.taken, callers)
+		}
+		checkUnpublished(t, logs, 0)
 	})
 }
 
