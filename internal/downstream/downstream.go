@@ -1,5 +1,5 @@
 // Package downstream gets the tokens an upstream needs to call a downstream API on the user's
-// behalf (ADR-0017, ADR-0033): one exchange per user, audience and scopes, kept in a bounded in-memory cache until
+// behalf (ADR-0017, ADR-0033): one exchange per sign-in, audience and scopes, kept in a bounded in-memory cache until
 // shortly before the token or the IdP token it came from expires. Tokens are never stored or
 // logged.
 package downstream
@@ -48,11 +48,12 @@ type Token struct {
 	ExpiresAt   time.Time
 }
 
-// User is whom a token is for: the user key (BYWARD_OIDC_SUBJECT_CLAIM, or Entra's tid:oid), and the
-// user's IdP token the exchange presents (On-Behalf-Of's assertion, token exchange's subject_token)
+// User is whom a token is for: the user key (BYWARD_OIDC_SUBJECT_CLAIM, or Entra's tid:oid), the grant
+// of the sign-in the request came with, and that grant's IdP token the exchange presents (On-Behalf-Of's assertion, token exchange's subject_token)
 // with its expiry.
 type User struct {
 	Key               string
+	GrantID           string
 	IdPToken          string
 	IdPTokenExpiresAt time.Time // zero when the IdP gave none: then only the token's own expiry counts
 }
@@ -69,7 +70,7 @@ type Request struct {
 type Exchange func(ctx context.Context, userKey, idpToken string, req Request) (Token, error)
 
 // Cache hands out downstream tokens for one request. It is safe for concurrent use;
-// concurrent requests for the same user share one exchange, and errors are never cached.
+// concurrent requests of the same sign-in share one exchange, and errors are never cached.
 type Cache struct {
 	exchange Exchange
 	req      Request // its scopes sorted
@@ -112,7 +113,10 @@ func New(exchange Exchange, req Request, maxEntries int, now func() time.Time) *
 func (c *Cache) Token(ctx context.Context, u User) (Token, bool, error) {
 	// The audience and scopes are this cache's alone (one Request per Cache); they keep the key whole
 	// all the same (ADR-0033 §5).
-	key := u.Key + "\x00" + c.req.Audience + "\x00" + strings.Join(c.req.Scopes, " ")
+	//
+	// The grant is in the key because the IdP decides by the sign-in: a token it gave after one with MFA, say,
+	// isn't for the same user's sign-in without (ADR-0017 §4, #1310).
+	key := u.Key + "\x00" + u.GrantID + "\x00" + c.req.Audience + "\x00" + strings.Join(c.req.Scopes, " ")
 	c.mu.Lock()
 	if el, ok := c.entries[key]; ok {
 		e := el.Value.(*entry)

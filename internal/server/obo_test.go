@@ -376,6 +376,27 @@ func TestEachUserGetsTheirOwnDownstreamToken(t *testing.T) {
 	}
 }
 
+// #1310: a downstream token is for the sign-in it was obtained in. When Entra refuses one for the same
+// user's other sign-in, that one isn't served the first one's cached token.
+func TestASignInIsNotServedTheDownstreamTokenOfTheUsersOtherSignIn(t *testing.T) {
+	e := newOBOEnv(t, graphUserRead)
+	e.fake.Set(fakeidp.WithUser(fakeidp.User{OID: fakeidp.NewGUID()}))
+	first, second := e.signIn(t)["access_token"].(string), e.signIn(t)["access_token"].(string)
+	if status, body := e.mcp(t, first, oboToolsCall, nil); status != http.StatusOK || strings.Contains(body, `"isError":true`) {
+		t.Fatalf("the first sign-in's request: %d %s", status, body)
+	}
+	e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.InteractionRequired))
+	if _, body := e.mcp(t, second, oboToolsCall, nil); !strings.Contains(body, "access policy requires a step") {
+		t.Errorf("the second sign-in's request was answered %s, want the access policy's refusal", body)
+	}
+	if _, body := e.mcp(t, first, oboToolsCall, nil); strings.Contains(body, `"isError":true`) {
+		t.Errorf("the first sign-in's request no longer gets its cached token: %s", body)
+	}
+	if got := len(e.upstreamHeaders()); got != 2 {
+		t.Errorf("the upstream got %d requests, want the first sign-in's 2", got)
+	}
+}
+
 // An app-only caller (ADR-0022) has no user to act on behalf of: it is relayed without a downstream
 // token, and nothing is exchanged.
 func TestAnAppOnlyCallerIsRelayedWithoutADownstreamToken(t *testing.T) {

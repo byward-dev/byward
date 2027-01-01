@@ -127,7 +127,7 @@ func (d *downstreamTokens) serve(w http.ResponseWriter, r *http.Request, id reso
 		d.refuse(w, r, id, downstream.Failed, err)
 		return
 	}
-	tok, cached, err := d.cache.Token(ctx, downstream.User{Key: id.Subject, IdPToken: idpToken, IdPTokenExpiresAt: expires})
+	tok, cached, err := d.cache.Token(ctx, downstream.User{Key: id.Subject, GrantID: id.GrantID, IdPToken: idpToken, IdPTokenExpiresAt: expires})
 	if err != nil && shutdown.AnswerIfEnded(w, r) {
 		return // the request ended while waiting (the client went away, or shutdown): nothing was refused
 	}
@@ -243,7 +243,7 @@ func (d *downstreamTokens) forProcess(ctx context.Context, p stdio.Identity) tok
 		d.o.Metrics.Downstream(d.metric(), downstream.SignInExpired)
 		return tokensocket.DownstreamToken{Error: downstream.SignInExpired}
 	}
-	tok, cached, err := d.cache.Token(ctx, downstream.User{Key: id.Subject, IdPToken: idpToken, IdPTokenExpiresAt: expires})
+	tok, cached, err := d.cache.Token(ctx, downstream.User{Key: id.Subject, GrantID: id.GrantID, IdPToken: idpToken, IdPTokenExpiresAt: expires})
 	if err != nil {
 		outcome := d.outcomeOf(err)
 		d.record(ctx, nil, id, outcome, err)

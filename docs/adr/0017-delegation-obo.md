@@ -1,6 +1,6 @@
 # ADR-0017: Delegation — proxy-side Entra On-Behalf-Of in v0.1
 
-- Status: Accepted; amended 2026-11-06 (release), 2026-11-07, 2026-11-08 (#195, #141), 2026-12-30 (#1227); amended by ADR-0029, ADR-0033
+- Status: Accepted; amended 2026-11-06 (release), 2026-11-07, 2026-11-08 (#195, #141), 2026-12-30 (#1227), 2027-01-01 (#1310); amended by ADR-0029, ADR-0033
 - Date: 2026-11-06
 - Issue: #15 (F14)
 
@@ -40,6 +40,7 @@ tested.
 4. **Cache** keyed by `tid`, `oid` and downstream scopes; in-memory LRU, bounded; TTL = the token's
    `exp` − 60 s, never beyond the stored assertion's `exp`. Downstream tokens are not refreshed — OBO
    runs again. They are never stored or logged.
+   _Amended 2027-01-01 (#1310):_ the key also has the grant, so each sign-in has tokens of its own (see below).
 5. **Errors:** AADSTS65001 returns HTTP 503 with a JSON body (`downstream_consent_required`) and an
    operator alert containing the admin-consent URL (tenant GUID, our client ID, the configured scopes,
    our registered `/callback/entra`); the callback recognises an `admin_consent=True` response and shows
@@ -79,7 +80,7 @@ Decisions 1 and 5 as "v0.2".
   tokens live a random 60–90 minutes; CAE sessions longer, where the cap does not bind.) An IdP
   token that ends within those 60 s (or leaves under 30 s after them) is not a cap: the code or refresh token is already spent, so
   the token is issued uncapped (with a warning) and On-Behalf-Of refuses instead.
-- **One exchange per user at a time:** concurrent requests share it, and it runs to completion
+- **One exchange per user at a time** (_amended by #1310:_ per sign-in)**:** concurrent requests share it, and it runs to completion
   (at most 30 s) even when the request that started it gives up, so the others still get the token.
 - **§5 answers follow ADR-0025, not a plain 503.** ADR-0025 later showed that every non-2xx status
   breaks some client (VS Code puts the server into an error state). AADSTS65001 and
@@ -102,7 +103,7 @@ Decisions 1 and 5 as "v0.2".
     unauthenticated flush would let anyone force exchanges for every user.
     _Amended 2026-12-30 (#1227):_ the cost of that, for each request of a user whose exchange is refused, is an
     error log line, an audit record and up to one exchange at the IdP: concurrent requests share one, so a user has
-    one at a time per upstream and replica. MCP requests are not rate-limited, so a user who keeps calling keeps causing them. Accepted: a pause after a refusal
+    one at a time per sign-in, upstream and replica. MCP requests are not rate-limited, so a user who keeps calling keeps causing them. Accepted: a pause after a refusal
     would delay the first request after the administrator consents.
   - The `tenant` it returns is never used.
   - The `/callback/entra` rate limit covers it.
@@ -173,3 +174,21 @@ for it.
   downstream API, and ask again before `expires_at`. A server that only reads a static environment
   variable cannot get a token that expires within the hour without a restart.
 - `BYWARD_OBO_HEADER` has no effect for a stdio upstream; setting it there is refused.
+
+## Amendment 2027-01-01 (#1310: a token for one sign-in)
+
+The cache key of §4 was the user, the audience and the scopes, so a downstream token obtained in one sign-in also
+served the same user's others: one from a managed device with MFA, say, and one without. The IdP never got to decide about
+the second. Microsoft evaluates a Conditional Access policy on the downstream API at the exchange, and refuses it when
+"the user has not signed in with multifactor authentication"
+([developer guide](https://learn.microsoft.com/en-us/entra/identity-platform/v2-conditional-access-dev-guide)).
+
+- **The key has the grant too.** Each sign-in gets its own exchange and is refused on its own. Microsoft's own library does
+  much the same: MSAL.NET caches On-Behalf-Of tokens per session, by default the hash of the user's token
+  ([token cache](https://learn.microsoft.com/en-us/entra/msal/dotnet/how-to/token-cache-serialization)).
+- **The grant, not the IdP token's hash:** a refresh renews the IdP token within the same sign-in, and the downstream token
+  obtained before it stays in use until its own limit (§4). A condition that changes within a sign-in therefore takes
+  effect at the next exchange.
+- **Cost:** one exchange per sign-in instead of per user, for a user with several clients. The cache's bound now counts
+  sign-ins, 10,000 per upstream; the least recently used goes first, and costs only a new exchange.
+- **Not verified against a real Conditional Access policy:** the test tenant has no licence for one.

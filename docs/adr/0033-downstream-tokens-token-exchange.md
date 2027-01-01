@@ -80,7 +80,7 @@ The Okta custom authorization server does not, in either metadata document.
 
      Each refusal names the fix. A discovery document without the grant is a warning and a `doctor` finding, not a refusal: the Okta custom authorization server does not advertise the grant it supports.
 5. **The downstream path is shared.** The cache, the token socket, the capped access tokens, the outcome codes, the metric and the audit event all serve both exchanges (ADR-0017, ADR-0029).
-   - The cache key becomes user key + audience + scopes.
+   - The cache key becomes user key + audience + scopes. _Amended 2027-01-01 (#1310):_ and the grant (ADR-0017).
    - The metric operation label stays `on_behalf_of`.
 6. **Errors map onto the existing outcomes:**
    - transport errors, 5xx and 429 → `unavailable`;
