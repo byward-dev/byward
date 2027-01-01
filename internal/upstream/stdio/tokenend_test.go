@@ -260,6 +260,24 @@ func TestAnUpstreamsRequestAtTheEndOfAStreamsTokenIsAnsweredWithAnError(t *testi
 	}
 }
 
+// An upstream's request that can't be written to the GET stream, whose client has gone, is answered with an error
+// too.
+func TestAnUpstreamsRequestThatCannotBeWrittenToTheGETStreamIsAnsweredWithAnError(t *testing.T) {
+	var s string
+	b, w, cut := observeStream(t, false, false, func(b *bridgeHarness) *http.Request {
+		s = b.initialize(t, "alice")
+		return b.request(context.Background(), http.MethodGet, "alice", s, "")
+	})
+	w.breakIn("write")
+	readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":1,"method":"asklater"}`))
+	cut() // the stream has ended
+	var got string
+	eventually(t, "the upstream to receive the error", func() bool { got = b.last(t, s); return got != "null" })
+	if !strings.Contains(got, `"id":"srv-later"`) || !strings.Contains(got, `"code":-32603`) {
+		t.Fatalf("upstream got %s, want a -32603 error for srv-later", got)
+	}
+}
+
 // A 2026-07-28 listen ends with its completion result once its token has, and is cancelled on the
 // upstream; a call in flight finishes.
 func TestAListenEndsWithItsTokenAndACallFinishes(t *testing.T) {
