@@ -355,12 +355,63 @@ func TestARequestThatEndsWhileTheStoreIsSlowGivesItsRoundUpNext(t *testing.T) {
 	}
 }
 
-// An answer taken back by a store that then failed to say so is found withdrawn at the next poll: its
-// client is told to call again then, not once the rows expire.
+// A replica holding a call that doesn't respond for longer than PickupWait, and then goes on, ends the call whose
+// answer was taken back meanwhile: its upstream gets one cancellation and no answer, and the call's places are free.
+// The client was told to call again when the answer was taken back (#1414).
+func TestACallWhoseAnswerWasTakenBackIsCancelledOnceItsReplicaGoesOn(t *testing.T) {
+	for name, shared := range map[string]func() store.Relay{
+		"with wakeups":     func() store.Relay { return memory.New() },
+		"by polling alone": func() store.Relay { return quiet{memory.New()} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var stalled atomic.Bool
+				stalled.Store(true)
+				relay := &steered{Relay: shared()}
+				relay.take = func(r store.Relay, ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
+					if stalled.Load() {
+						return nil, nil
+					}
+					return r.TakeAnswers(ctx, owner, now, limit)
+				}
+				l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
+				g, at := replicas(t, fakeclock.New(time.Now()), l, relay, realTime)
+				defer closeSoon(g, at)
+				out := answeredAt(at, context.Background(), park(t, g, "tid:oid"))
+				wantHint(t, "an answer nobody took", answerOf(t, out), wantCallAgain)
+				if cancels, done := l.Cancelled(); len(cancels) != 0 || done {
+					t.Fatalf("cancelled %v, ended %t while its replica did not respond; want the call open", cancels, done)
+				}
+				stalled.Store(false)
+				time.Sleep(time.Second) // one poll (realTime)
+				wantCancelled(t, l)
+				noneInUse(t, g)
+				if got := l.Answered(); len(got) != 0 {
+					t.Errorf("the upstream got the answers %v, want none", got)
+				}
+			})
+		})
+	}
+}
+
+// An answer taken back by a store that then failed to say so is found taken back at the next poll, whether the
+// replica holding the call has taken the round since or not: its client is told to call again then, not once the rows expire.
 func TestAnAnswerTakenBackByAStoreThatFailedToSaySoIsFoundAtTheNextPoll(t *testing.T) {
+	for name, comesBack := range map[string]bool{"its replica stays away": false, "its replica takes the round first": true} {
+		t.Run(name, func(t *testing.T) { takenBackUnsaid(t, comesBack) })
+	}
+}
+
+func takenBackUnsaid(t *testing.T, comesBack bool) {
 	synctest.Test(t, func(t *testing.T) {
 		var backs atomic.Int32
-		relay := &steered{Relay: memory.New(), take: notTaken}
+		relay := &steered{Relay: memory.New()}
+		relay.take = func(r store.Relay, ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
+			if !comesBack || backs.Load() == 0 {
+				return nil, nil
+			}
+			return r.TakeAnswers(ctx, owner, now, limit)
+		}
 		relay.back = func(r store.Relay, ctx context.Context, round store.RelayRound, waiter string, now time.Time) (bool, error) {
 			back, err := r.TakeBack(ctx, round, waiter, now)
 			if backs.Add(1) == 1 {

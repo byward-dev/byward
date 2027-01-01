@@ -25,7 +25,8 @@ import (
 // make it sooner (research Q6).
 
 // PickupWait is how long a relayed answer waits for the replica holding its call to take it. Past
-// it, the answer is taken back, and the client is told to call again: that replica is gone.
+// it, the answer is taken back, and the client is told to call again: that replica is gone, or ends the call
+// once it goes on (resumeRelayed).
 const PickupWait = 5 * time.Second
 
 // RelayPoll is how often a replica polls the store relay, for answers to the calls it holds, for the
@@ -373,7 +374,7 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims, waiter string
 		if ctx.Err() == nil && !picked && !now.Before(pickupBy) {
 			rctx, cancel := relayCtx(ctx)
 			back, err := g.c.Relay.TakeBack(rctx, c.round(), waiter, now)
-			if err == nil && !back && unsure { // withdrawn, then, by the one that failed: only this request withdraws it
+			if err == nil && !back && unsure { // its replica took it, or took it empty after the one that failed: only this request withdraws it
 				var up []store.RelayRound
 				up, err = g.c.Relay.GivenUp(rctx, c.Replica, []store.RelayRound{c.round()}, now)
 				back = len(up) != 0
@@ -528,7 +529,7 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 		ended()
 		g.putOutcome(ctx, a, fromExpired, stateError(nil, StateExpired, hintIfAnswered)) // it ended unanswered, or a store that was emptied took the round twice
 		return
-	case len(a.Sealed) == 0: // given up before this replica took it: nobody can answer the call any more
+	case len(a.Sealed) == 0: // given up or taken back before this replica took it: nobody can answer the call any more
 		p.end()
 		return
 	case err != nil:

@@ -16,13 +16,13 @@ import (
 // The store relay (store.Relay; ADR-0036 §3 as amended, design D). Each round is a row of
 // gateway_relay, keyed by park and round, whose state goes spent (its owner resumed the call) or
 // answered, then taken or withdrawn, then outcome and done; one taken may also be withdrawn, when its
-// waiter gave it up. One given up before it was taken stays answered, with no answer, until its owner
-// takes it. The table is UNLOGGED, as rate_limits:
+// waiter gave it up. One given up or taken back before it was taken stays answered, with no answer, until its
+// owner takes it. The table is UNLOGGED, as rate_limits:
 // a crash or a failover empties it, which ends the calls parked anyway, and its writes take nothing
 // from store_writes (ADR-0007 §9). Each method is one statement at READ COMMITTED: a round's row
 // lock orders the racing ones, and a statement that waited for it checks its row again
 // (postgresql.org/docs/current/transaction-iso.html, Read Committed), so a take and a take-back of
-// one answer have one winner, as a give-up and an outcome have. An answer, a give-up and an outcome NOTIFY their addressee's ID (a replica's, or a waiting request's) in the
+// one answer have one winner, as a give-up and an outcome have. An answer, a take-back, a give-up and an outcome NOTIFY their addressee's ID (a replica's, or a waiting request's) in the
 // same statement, so after the row commits (notify.go).
 
 var _ store.Relay = (*Store)(nil)
@@ -75,8 +75,8 @@ func (s *Store) PutAnswer(ctx context.Context, a store.RelayAnswer, now time.Tim
 	return nil
 }
 
-// TakeAnswers implements store.Relay. SKIP LOCKED leaves an answer another take or a take-back holds
-// to that one, and one a give-up holds to the next take.
+// TakeAnswers implements store.Relay. SKIP LOCKED leaves an answer another take holds to that
+// one, and one a take-back or a give-up holds to the next take.
 func (s *Store) TakeAnswers(ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
 	if limit <= 0 {
 		return nil, store.ErrInvalid
@@ -116,8 +116,9 @@ func (s *Store) TakeBack(ctx context.Context, r store.RelayRound, waiter string,
 	if err := r.Check(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE gateway_relay SET state = 'withdrawn', answer = NULL
-		WHERE park = $1 AND round = $2 AND waiter = $4 AND state = 'answered' AND expires_at > $3`, r.Park, r.Round, ts(now), waiter)
+	tag, err := s.pool.Exec(ctx, `WITH back AS (UPDATE gateway_relay SET answer = NULL
+			WHERE park = $1 AND round = $2 AND waiter = $4 AND state = 'answered' AND expires_at > $3 RETURNING owner)
+		SELECT 1 FROM back, pg_notify('`+relayChannel+`', back.owner)`, r.Park, r.Round, ts(now), waiter)
 	if err != nil {
 		return false, fmt.Errorf("postgres store: take back a relay answer: %w", err)
 	}

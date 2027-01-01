@@ -175,8 +175,9 @@ func anAnswerIsTakenOnceAndOnlyByItsOwnerOldestFirst(t *testing.T, s RelayStore)
 	}
 }
 
-// The waiter takes an answer back only while no owner has taken it: then the owner never gets it.
-// An answer taken, taken back already, or never given is not taken back.
+// The waiter takes an answer back only while no owner has taken it: then the owner takes the round once, with
+// no answer, and puts no outcome. Until it has, a second take-back says so again, as after one whose reply was
+// lost. An answer taken, with or without its content, or never given is not taken back.
 func anAnswerIsTakenBackOnlyBeforeItsOwnerTookIt(t *testing.T, s RelayStore) {
 	takeBack := func(r store.RelayRound) bool {
 		t.Helper()
@@ -188,12 +189,22 @@ func anAnswerIsTakenBackOnlyBeforeItsOwnerTookIt(t *testing.T, s RelayStore) {
 	if !takeBack(round("back", 1)) {
 		t.Fatal("TakeBack of an answer no owner took = false, want true")
 	}
-	if takeBack(round("back", 1)) {
-		t.Error("a second TakeBack = true, want false")
+	if !takeBack(round("back", 1)) {
+		t.Error("a second TakeBack before the owner's take = false, want true")
+	}
+	wantErr(t, "PutAnswer after the TakeBack", s.PutAnswer(ctx, answer("back", 1, "again"), t0), store.ErrConsumed)
+	got, err := s.TakeAnswers(ctx, "r1", t0, 10)
+	must(t, err)
+	if len(got) != 1 || got[0].RelayRound != round("back", 1) || len(got[0].Sealed) != 0 {
+		t.Errorf("the owner's take after the TakeBack = %+v, want the round with no answer", got)
 	}
 	if got := takeAnswers(t, s, "r1", 10); len(got) != 0 {
-		t.Errorf("the owner's take after the TakeBack = %+v, want none", got)
+		t.Errorf("the owner's second take after the TakeBack = %+v, want none", got)
 	}
+	if takeBack(round("back", 1)) {
+		t.Error("TakeBack of a round its owner took with no answer = true, want false")
+	}
+	wantErr(t, "PutOutcome after the TakeBack", s.PutOutcome(ctx, round("back", 1), []byte("x"), t0), store.ErrNotFound)
 	must(t, s.PutAnswer(ctx, answer("taken", 1, "yes"), t0))
 	takeAnswers(t, s, "r1", 10)
 	if takeBack(round("taken", 1)) {
@@ -208,7 +219,8 @@ func anAnswerIsTakenBackOnlyBeforeItsOwnerTookIt(t *testing.T, s RelayStore) {
 	}
 }
 
-// A take by the owner and a take-back by the waiter racing for one answer: exactly one gets it.
+// A take by the owner and a take-back by the waiter racing for one answer: exactly one gets it. When the
+// take-back does, the owner gets the round once, with no answer.
 func aTakeAndATakeBackOfOneAnswerHaveOneWinner(t *testing.T, s RelayStore) {
 	for i := range 50 {
 		p := "race" + string(rune('a'+i%26)) + string(rune('a'+i/26))
@@ -222,8 +234,9 @@ func aTakeAndATakeBackOfOneAnswerHaveOneWinner(t *testing.T, s RelayStore) {
 		wg.Wait()
 		must(t, errTake)
 		must(t, errBack)
-		if (len(taken) == 1) == back || len(taken) > 1 {
-			t.Fatalf("run %d: the owner took %d answers and the waiter took it back = %v; want exactly one of them", i, len(taken), back)
+		taken = append(taken, takeAnswers(t, s, "r1", 10)...)
+		if len(taken) != 1 || (len(taken[0].Sealed) == 0) != back {
+			t.Fatalf("run %d: the owner took %+v and the waiter took it back = %v; want the round once, with its answer unless taken back", i, taken, back)
 		}
 	}
 }
@@ -271,7 +284,7 @@ func aRoundIsGivenUpUntilItHasItsOutcome(t *testing.T, s RelayStore) {
 			if ok, err := s.TakeBack(ctx, r, "r2", t0); err != nil || !ok {
 				t.Fatalf("TakeBack = %v, %v; want true", ok, err)
 			}
-		}, false, false},
+		}, true, false},
 		{"given up", func(r store.RelayRound) { take(r); giveUp(t, s, r) }, false, false},
 		{"given up before it was taken", func(r store.RelayRound) { put(r); giveUp(t, s, r) }, true, false},
 		{"given up before it was taken, and taken", func(r store.RelayRound) { put(r); giveUp(t, s, r); takeAnswers(t, s, "r1", 10) }, false, false},
@@ -770,12 +783,19 @@ func anAnswerOrOutcomeWakesItsReplicaOnlyAndABurstLeavesOneSignal(t *testing.T, 
 		t.Fatal("the owner was not woken by its second answer")
 	}
 	Drain(r1)
+	if back, err := s.TakeBack(ctx, round("p", 2), "r2", t0); err != nil || !back {
+		t.Fatalf("TakeBack = %v, %v; want true", back, err)
+	}
+	if !Signalled(r1, 5*time.Second) {
+		t.Fatal("the owner was not woken by the take-back")
+	}
+	Drain(r1)
 	giveUp(t, s, round("p", 2))
 	if !Signalled(r1, 5*time.Second) {
 		t.Fatal("the owner was not woken by the give-up")
 	}
 	if Signalled(r2, 300*time.Millisecond) || Signalled(r3, 0) {
-		t.Error("a replica the give-up is not for was woken")
+		t.Error("a replica the take-back and the give-up are not for was woken")
 	}
 
 	for i := range 1000 {

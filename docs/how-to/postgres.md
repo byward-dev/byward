@@ -127,7 +127,8 @@ replica it reached.
   "the store relay's LISTEN connection receives no notifications (a transaction-mode pooler?);
   hand-overs fall back to the 250 ms poll".
 - **A replica that does not take the answer within 5 seconds is gone:** the answer is taken back,
-  and the client is told to call the tool again (`-32602`, reason `expired`).
+  and the client is told to call the tool again (`-32602`, reason `expired`). If that replica was only
+  unresponsive, or cut off from the store, it cancels the call at the upstream once it reads the store again (from v0.11).
 - **A relayed call may run on for 10 minutes after its round** (the 10 minutes the call waits for
   its answer): the answer is accepted only within the round, and the replica holding the call gives
   it until then to finish. A call resumed at its own replica has no such bound.
@@ -139,8 +140,7 @@ replica it reached.
   run. When the store is down, or the replica the answer reached is killed, nothing is marked: the call
   runs until it ends, at most until those 10 minutes after the round are over, or, when the upstream
   asks again, until that question's own 10 minutes are. A call whose upstream asks again just as the
-  client leaves (within one poll) can also stay parked for that question's 10 minutes, as can one whose
-  replica was unresponsive for over 5 seconds and then came back.
+  client leaves (within one poll) can also stay parked for that question's 10 minutes.
 - **The replica holding the call shuts down while the resumed call runs:** the call is cancelled at the
   upstream, and the client is told that the upstream is unavailable and that the call may have run.
 - **A replica that stops after it took the answer** (a crash, or a kill)
