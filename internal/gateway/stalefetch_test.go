@@ -125,6 +125,32 @@ func TestAMarkedListIsCachedAsAnExpiredOne(t *testing.T) {
 	}
 }
 
+// A marked list takes the items of the list cached now as the last good ones only if that one is newer, as the
+// change left no older one fresh, and good.
+func TestAMarkedListTakesOnlyANewerGoodListsItems(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		cached upstreamList
+		want   string
+	}{
+		{"a newer good list", upstreamList{at: time.Now(), ok: true}, "cached"},
+		{"a newer failed list", upstreamList{at: time.Now()}, "fetched"},
+		{"a good list from before the change", upstreamList{ok: true}, "fetched"},
+	} {
+		lists := newListCache(time.Now)
+		key := listKey{"alice", "up", Tools}
+		l := lists.begin(key)
+		lists.expire("alice", "up", Tools)
+		c.cached.items = []item{{name: "cached"}}
+		lists.put(key, &c.cached)
+		l.at, l.items, l.ok = time.Now(), []item{{name: "fetched"}}, true
+		lists.put(key, l)
+		if got := lists.get(key).items; len(got) != 1 || got[0].name != c.want {
+			t.Errorf("%s is cached: the last good list is now %v, want the %s one", c.name, got, c.want)
+		}
+	}
+}
+
 // A change to another list does not have a list that is being fetched fetched again: another caller's change
 // costs this caller nothing (#1413).
 func TestAChangeToAnotherListLeavesARunningFetchCached(t *testing.T) {
