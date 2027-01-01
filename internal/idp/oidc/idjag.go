@@ -125,7 +125,7 @@ func (p *Provider) DiagnoseIDJAG(ctx context.Context) doctor.Result {
 		which = "the org authorization server, the origin of BYWARD_OIDC_ISSUER"
 		fix += "; on an Okta custom domain the org authorization server's issuer may not be that origin, which byward does not support yet (ADR-0034 §2)"
 	}
-	m, err := p.fetchMetadata(ctx, p.IDJAGIssuer())
+	m, err := p.fetchMetadata(ctx, p.fetch, p.IDJAGIssuer())
 	if err != nil {
 		return check.Result(doctor.Fail, "ID-JAGs are redeemed from "+which+", whose discovery failed: "+err.Error(), fix)
 	}
@@ -140,28 +140,18 @@ func (p *Provider) DiagnoseIDJAG(ctx context.Context) doctor.Result {
 // idjagKeySet is the ID-JAG issuer's key set: the configured issuer's, or one of its own, from its
 // own discovery document, whose issuer must be exactly the ID-JAG issuer.
 func (p *Provider) idjagKeySet(ctx context.Context, issuer string) (*idp.KeySet, error) {
-	if issuer == p.cfg.Issuer {
-		if _, err := p.discover(ctx); err != nil {
-			return nil, err
-		}
+	d := p.doc
+	if issuer != p.cfg.Issuer {
 		p.mu.Lock()
-		defer p.mu.Unlock()
-		return p.keys, nil
+		if p.idjagDoc == nil {
+			p.idjagDoc = p.newDocument(issuer)
+			p.idjagDoc.logTo(p.log)
+		}
+		d = p.idjagDoc
+		p.mu.Unlock()
 	}
-	p.mu.Lock()
-	k := p.idjagKeys
-	p.mu.Unlock()
-	if k != nil {
-		return k, nil
-	}
-	m, err := p.fetchMetadata(ctx, issuer)
-	if err != nil {
+	if _, err := d.current(ctx); err != nil {
 		return nil, err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.idjagKeys == nil {
-		p.idjagKeys = p.newKeySet(m.JWKSURI)
-	}
-	return p.idjagKeys, nil
+	return d.keys, nil
 }

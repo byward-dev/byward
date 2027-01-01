@@ -435,7 +435,7 @@ Only with an OIDC IdP or a preset, not Entra. byward reads the IdP's discovery d
 **refuses every token the IdP signs from 24 hours after the last successful key load,** until you restart byward:
 nobody can sign in, a refresh fails when the IdP answers it with an ID token, and no ID-JAG is accepted. In v0.9,
 tokens signed by a key byward had already loaded kept working. The change is the price of refusing a key the IdP
-withdrew (#1300).
+withdrew (#1300). From v0.11 byward follows the move by itself.
 
 byward warns from the first failed load: watch the log for `reloading the IdP's signing keys failed`. Its `reason`
 gives the time the keys stop being used.

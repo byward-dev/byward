@@ -37,8 +37,9 @@ type identityProvider struct {
 	// userKey checks and canonicalises an operator's user key for revoke-user, as the IdP's
 	// subjects look.
 	userKey func(string) (string, bool)
-	// logFailedKeyReloads has the adapter log failed reloads of the IdP's signing keys; the serving
-	// proxy calls it before the adapter is used.
+	// logFailedKeyReloads has the adapter log failed reloads of the IdP's signing keys, and with an OIDC
+	// IdP failed reads and changes of its discovery document; the serving proxy calls it before the
+	// adapter is used.
 	logFailedKeyReloads func(*slog.Logger)
 	// diagnose is doctor's check of the IdP.
 	diagnose func(ctx context.Context, now time.Time) []doctor.Result

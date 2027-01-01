@@ -81,14 +81,14 @@ type Provider struct {
 	fetch    *idp.Fetcher
 	warnings []string
 
-	mu   sync.Mutex
-	meta *metadata
-	keys *idp.KeySet
-	// idjagKeys are the ID-JAG issuer's keys when that issuer is not the configured one (ADR-0034
+	doc *document // the configured issuer's
+
+	mu sync.Mutex
+	// idjagDoc is the ID-JAG issuer's document when that issuer is not the configured one (ADR-0034
 	// §2, the okta preset); nil until first needed.
-	idjagKeys *idp.KeySet
-	// keyLog is told of failed reloads of both key sets; nil for none.
-	keyLog *slog.Logger
+	idjagDoc *document
+	// log is what both documents and their key sets log to; nil for nothing.
+	log *slog.Logger
 }
 
 // metadata is the discovery document. The endpoints and issuer sign-in needs fail discovery when
@@ -102,6 +102,13 @@ type metadata struct {
 	IssParameterSupported    optionalBool `json:"authorization_response_iss_parameter_supported"`
 	GrantTypesSupported      optionalList `json:"grant_types_supported"`
 	TokenEndpointAuthMethods optionalList `json:"token_endpoint_auth_methods_supported"` // only doctor reads it (#929)
+}
+
+// endpoint is a URL the document must name.
+type endpoint struct{ name, url string }
+
+func (m *metadata) endpoints() []endpoint {
+	return []endpoint{{"authorization_endpoint", m.AuthorizationEndpoint}, {"token_endpoint", m.TokenEndpoint}, {"jwks_uri", m.JWKSURI}}
 }
 
 // optionalBool is an optional boolean member: only the JSON boolean true is true (RFC 9207 §3:
@@ -163,6 +170,7 @@ func New(cfg Config) (*Provider, error) {
 		cfg.Now = time.Now
 	}
 	p := &Provider{cfg: cfg, preset: preset, fetch: idp.NewFetcher(cfg.HTTPClient)}
+	p.doc = p.newDocument(cfg.Issuer)
 	if slices.Contains(mutableClaims, cfg.SubjectClaim) {
 		p.warnings = append(p.warnings, fmt.Sprintf("oidc: subject claim %q can be changed by users; prefer sub", cfg.SubjectClaim))
 	}
@@ -189,59 +197,38 @@ func (p *Provider) Ready(ctx context.Context) error {
 	return err
 }
 
-func (p *Provider) discover(ctx context.Context) (*metadata, error) {
-	p.mu.Lock()
-	cached := p.meta
-	p.mu.Unlock()
-	if cached != nil {
-		return cached, nil
-	}
-	// Fetched without the lock, so a slow IdP never queues logins behind one another's retries;
-	// concurrent first calls may fetch twice, and the first stored result wins.
-	m, err := p.fetchMetadata(ctx, p.cfg.Issuer)
-	if err != nil {
-		return nil, err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.meta == nil {
-		p.meta = m
-		p.keys = p.newKeySet(m.JWKSURI)
-	}
-	return p.meta, nil
-}
+// discover is the configured issuer's discovery document as it stands (document.current).
+func (p *Provider) discover(ctx context.Context) (*metadata, error) { return p.doc.current(ctx) }
 
 // LogFailedKeyReloads has log told when the IdP's signing keys, or the ID-JAG issuer's, could not be
-// loaded again. It is called before the provider is used: discovery makes the key sets.
+// loaded again, and when their discovery document could not be read again or changed. It is called
+// before the provider is used.
 func (p *Provider) LogFailedKeyReloads(log *slog.Logger) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.keyLog = log
-}
-
-// newKeySet caches the JWKS a discovery document names. Caller holds p.mu.
-func (p *Provider) newKeySet(jwksURI string) *idp.KeySet {
-	k := idp.NewKeySet(p.fetch, jwksURI, p.cfg.Now)
-	k.LogFailedReloads(p.keyLog, "if the IdP has moved its keys, restart byward: it reads the discovery document, which names their URL, only once")
-	return k
+	p.log = log
+	p.doc.logTo(log)
 }
 
 // fetchMetadata fetches issuer's discovery document: its issuer must be exactly issuer, and every
 // endpoint it names must pass checkURL (invariant 3). It is the configured issuer's, and the ID-JAG
-// issuer's when that is another (ADR-0034 §2).
-func (p *Provider) fetchMetadata(ctx context.Context, issuer string) (*metadata, error) {
+// issuer's when that is another (ADR-0034 §2). A document is taken whole or refused whole.
+func (p *Provider) fetchMetadata(ctx context.Context, f *idp.Fetcher, issuer string) (*metadata, error) {
 	var m metadata
 	wellKnown := strings.TrimSuffix(issuer, "/") + "/.well-known/openid-configuration"
-	if err := p.fetch.GetJSON(ctx, wellKnown, &m); err != nil {
+	if err := f.GetJSON(ctx, wellKnown, &m); err != nil {
 		return nil, &idp.Error{Class: idp.Unavailable, Err: fmt.Errorf("oidc discovery: %w", err)}
 	}
 	if m.Issuer != issuer {
 		return nil, &idp.Error{Class: idp.Fatal, OperatorHint: "set the issuer exactly as the IdP's discovery document states it",
 			Err: fmt.Errorf("oidc discovery: issuer %q does not match configured %q", m.Issuer, issuer)}
 	}
-	for _, e := range []string{m.AuthorizationEndpoint, m.TokenEndpoint, m.JWKSURI} {
-		if err := checkURL(e, issuer, p.cfg.AllowLoopbackHTTP); err != nil {
-			return nil, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc discovery: endpoint: %w", err)}
+	for _, e := range m.endpoints() {
+		if e.url == "" {
+			return nil, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc discovery: %s is missing", e.name)}
+		}
+		if err := checkURL(e.url, issuer, p.cfg.AllowLoopbackHTTP); err != nil {
+			return nil, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc discovery: %s: %w", e.name, err)}
 		}
 	}
 	return &m, nil
@@ -450,7 +437,7 @@ func (p *Provider) identity(ctx context.Context, raw, nonce string) (idp.Identit
 			accepted = append(accepted, alt)
 		}
 	}
-	claims, err := idp.VerifyJWT(ctx, raw, p.keys, idp.TokenRules{
+	claims, err := idp.VerifyJWT(ctx, raw, p.doc.keys, idp.TokenRules{
 		Issuer: func(iss string, _ map[string]any) error {
 			if !slices.Contains(accepted, iss) {
 				return fmt.Errorf("oidc: ID token issuer %q is not %q", iss, p.cfg.Issuer)

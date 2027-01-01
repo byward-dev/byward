@@ -801,7 +801,7 @@ func TestGooglePresetAcceptsBothIssuerForms(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Point the key set at the fake; discovery of the real Google is not needed for this rule.
-	p.keys = idp.NewKeySet(idp.NewFetcher(nil), fake.JWKSURL(""), now)
+	p.doc.keys = idp.NewKeySet(idp.NewFetcher(nil), fake.JWKSURL(""), now)
 	for iss, ok := range map[string]bool{"https://accounts.google.com": true, "accounts.google.com": true, "https://accounts.google.com/": false} {
 		_, err := p.identity(context.Background(), fake.Mint(validClaims(iss, "cid")), "nonce-1")
 		if ok != (err == nil) {
@@ -980,7 +980,7 @@ func TestADiscoveredEndpointWithAZoneIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = p.Ready(context.Background())
-			if want := "oidc discovery: endpoint: " + logging.URL(zoned) + " has an IPv6 zone"; idp.ClassOf(err) != idp.Fatal || err == nil || !strings.Contains(err.Error(), want) {
+			if want := "oidc discovery: " + field + ": " + logging.URL(zoned) + " has an IPv6 zone"; idp.ClassOf(err) != idp.Fatal || err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("Ready = %v (class %v), want a fatal refusal containing %q", err, idp.ClassOf(err), want)
 			}
 		})
@@ -1003,7 +1003,7 @@ func TestADiscoveredEndpointThatBreaksTheRuleMakesTheProviderNotReady(t *testing
 				t.Fatal(err)
 			}
 			err = p.Ready(context.Background())
-			if idp.ClassOf(err) != idp.Fatal || err == nil || !strings.Contains(err.Error(), "oidc discovery: endpoint: "+bad) {
+			if idp.ClassOf(err) != idp.Fatal || err == nil || !strings.Contains(err.Error(), "oidc discovery: token_endpoint: "+bad) {
 				t.Fatalf("Ready = %v (class %v), want a fatal refusal naming %s", err, idp.ClassOf(err), bad)
 			}
 		})

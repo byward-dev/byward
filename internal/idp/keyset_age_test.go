@@ -353,10 +353,102 @@ func TestOnlyAKeySetReplacesTheKeys(t *testing.T) {
 	}
 }
 
+// A set whose keys have moved is loaded again at its next use, a minute after the last load at the
+// earliest, and the caller waits for that; when the new URL fails, callers wait once, as at an hour.
+func TestAMovedSetIsReloadedAtItsNextUse(t *testing.T) {
+	const moved = "https://idp.example/moved"
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		ks.locate = func(context.Context) string { return moved }
+		ks.MovedTo(moved)
+		u.withdraw("a")
+		u.delay = 2 * time.Second
+		if got := keyState(ks, "a"); got != "ok" || u.fetches() != 1 {
+			t.Errorf("within a minute of the last load: %s after %d fetches, want the old set still", got, u.fetches())
+		}
+		time.Sleep(time.Minute)
+		if got := keyState(ks, "a"); got != "unknown" || u.fetches() != 2 {
+			t.Errorf("a minute after it: %s after %d fetches, want the withdrawn key refused by the reload", got, u.fetches())
+		}
+		time.Sleep(time.Hour - time.Second)
+		if got := keyState(ks, "b"); got != "ok" || u.fetches() != 2 {
+			t.Errorf("within an hour of the load from the new URL: %s after %d fetches, want no other", got, u.fetches())
+		}
+	})
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		ks.MovedTo(moved)
+		u.down, u.delay = true, 2*time.Second
+		time.Sleep(time.Minute)
+		for i, want := range []time.Duration{2 * time.Second, 0, 0} {
+			start := time.Now()
+			if _, err := ks.Key(t.Context(), "a"); err != nil || time.Since(start) != want {
+				t.Errorf("caller %d while the new URL fails: %v after %v, want the old key after %v", i+1, err, time.Since(start), want)
+			}
+			time.Sleep(time.Minute + 2*time.Second)
+		}
+	})
+}
+
+// A set that moved more than once, back included, is fresh once loaded from the last URL.
+func TestASetMovedTwiceIsLoadedOnceFromEachURL(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		for i, at := range []string{"https://idp.example/moved", "https://idp.example/keys"} {
+			ks.locate = func(context.Context) string { return at }
+			ks.MovedTo(at)
+			time.Sleep(time.Minute)
+			for range 3 {
+				keyState(ks, "a")
+				time.Sleep(10 * time.Minute)
+			}
+			if u.fetches() != 2+i {
+				t.Errorf("after move %d: %d fetches, want %d", i+1, u.fetches(), 2+i)
+			}
+		}
+	})
+}
+
+// A set already due, whose reload has just failed, is no more due for a move: callers have had their wait.
+func TestAMoveAfterAFailedReloadBringsNoSecondWait(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		u.down, u.delay = true, 2*time.Second
+		time.Sleep(time.Hour)
+		for i, want := range []time.Duration{2 * time.Second, 0} {
+			start := time.Now()
+			if _, err := ks.Key(t.Context(), "a"); err != nil || time.Since(start) != want {
+				t.Errorf("caller %d: %v after %v, want the old key after %v", i+1, err, time.Since(start), want)
+			}
+			time.Sleep(time.Second)
+			ks.MovedTo("https://idp.example/moved")
+			time.Sleep(time.Minute)
+		}
+	})
+}
+
+// A load from the old URL that ends after the keys moved does not count as a load of the moved set.
+func TestALoadFromTheOldURLThatEndsAfterTheMoveLeavesTheSetDue(t *testing.T) {
+	const old, moved = "https://idp.example/keys", "https://idp.example/moved"
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		u.delay = 2 * time.Second
+		time.Sleep(time.Hour)
+		go func() {
+			time.Sleep(time.Second)
+			ks.MovedTo(moved)
+		}()
+		if got := keyState(ks, "a"); got != "ok" {
+			t.Fatalf("the load from %s: %s", old, got)
+		}
+		ks.locate = func(context.Context) string { return moved }
+		u.withdraw("a")
+		time.Sleep(time.Minute)
+		if got := keyState(ks, "a"); got != "unknown" || u.fetches() != 3 {
+			t.Errorf("a minute later: %s after %d fetches, want the withdrawn key refused by a load from the new URL", got, u.fetches())
+		}
+	})
+}
+
 func TestAFailedReloadIsLoggedWithTheSetsAgeAndEnd(t *testing.T) {
 	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		logs := &logsink.Buffer{}
-		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "what else to do")
+		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)))
 		lines := func() []map[string]any { return logsink.Records[map[string]any](t, logs.String()) }
 		end := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
 		u.down = true
@@ -372,18 +464,12 @@ func TestAFailedReloadIsLoggedWithTheSetsAgeAndEnd(t *testing.T) {
 			t.Fatalf("%d lines for two failed reloads:\n%s", len(got), logs.String())
 		}
 		for i, want := range []string{
-			"the keys loaded 2h0m0s ago are used until " + end + ", unless a later try succeeds; what else to do",
-			"the keys loaded 24h0m0s ago have not been used since " + end + ", so tokens the IdP signed are refused, unless a later try succeeds; what else to do",
+			"the keys loaded 2h0m0s ago are used until " + end + ", unless a later try succeeds",
+			"the keys loaded 24h0m0s ago have not been used since " + end + ", so tokens the IdP signed are refused, unless a later try succeeds",
 		} {
 			if got[i]["level"] != "WARN" || got[i]["reason"] != want || got[i]["error"] != "GET https://idp.example/keys: status 503" {
 				t.Errorf("line %d: %v\nwant reason %q", i+1, got[i], want)
 			}
-		}
-		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
-		time.Sleep(time.Minute)
-		keyState(ks, "a")
-		if got = lines(); len(got) != 3 || !strings.HasSuffix(got[2]["reason"].(string), "unless a later try succeeds") {
-			t.Errorf("without a hint:\n%s", logs.String())
 		}
 	})
 }
@@ -393,7 +479,7 @@ func TestAFailedFirstLoadIsNotLoggedAsAReload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logsink.Buffer{}
 		ks := NewKeySet(&Fetcher{Client: &http.Client{Transport: &jwksTransport{down: true}}}, "https://idp.example/keys", time.Now)
-		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
+		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)))
 		if got := keyState(ks, "a"); got != "unavailable" || logs.String() != "" {
 			t.Fatalf("%s, logged %q; want unavailable and nothing logged", got, logs.String())
 		}
@@ -417,7 +503,7 @@ func TestAFailedReloadIsLoggedAfterTheLockAndTheCallersAreReleased(t *testing.T)
 			default:
 			}
 		})
-		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
+		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)))
 		u.down = true
 		time.Sleep(time.Hour)
 		ks.refetch(context.Background(), done)

@@ -135,7 +135,7 @@ token named a key byward didn't know, or until a restart. Now (`KeySet`, `intern
 4. **The caller that finds the set due waits for the reload,** as does every caller that comes while it
    runs, since otherwise the first token after a quiet time would be checked against the old set. The
    wait ends with the fetch: at most 18 s for the IdP's keys (three tries of 5 s each and the pauses
-   between them), 6 s for a client's. After a failure, later tries run in the background while the old
+   between them; 23 s with an OIDC IdP since #1337, below), 6 s for a client's. After a failure, later tries run in the background while the old
    set is in use and nobody waits, unless none was made for an hour.
 5. **One limit of one load a minute covers both reasons to reload,** and a load for either restarts the
    hour. So unknown key IDs neither add fetches nor keep a withdrawn key in use.
@@ -159,5 +159,47 @@ Other libraries, read at their latest GitHub release on 2026-12-30:
 | auth0/go-jwt-middleware v3.4.1 | the answer's `max-age`, or 15 minutes; in the background from 80% of it | the old set is used until that time, then the check fails |
 | Microsoft.IdentityModel 8.25.0 | 12 hours | the current set stays |
 
-The discovery document, with the JWKS's URL, is still read once per process
-([known gaps](../security-posture.md#known-gaps), #1337).
+The discovery document, with the JWKS's URL, was still read once per process: see the next amendment.
+
+## Amendment 2026-12-30 (#1337): a changed discovery document is followed without a restart
+
+With an OIDC IdP, byward kept the first discovery document it read until a restart. If the IdP moved its
+JWKS, byward refused the new keys, and then either trusted a withdrawn key for as long as the old URL
+served it, or refused every token once its keys were a day old. If the IdP moved another endpoint,
+sign-ins failed. Now (`document`, `internal/idp/oidc/document.go`), for the configured issuer and for an
+ID-JAG issuer of its own (ADR-0034 §2):
+
+1. **A load of the keys reads the document first,** unless it was read less than a minute ago, and takes
+   the keys from the `jwks_uri` it names.
+   The limits of the amendment above stay: a load at an hour or for an unknown `kid`, at most one a
+   minute, the old set for a day at most when loads fail. By age alone, a new key at a new URL would be refused for
+   up to an hour. Only when the keys can't be loaded, an old URL that still answers would hide the move.
+   A document taken at any other time that names another `jwks_uri` makes the keys due at once (`KeySet.MovedTo`):
+   they are loaded from there at their next use, within the limit of one load a minute. Otherwise keys just
+   loaded from the old URL, after a read of the document that failed, would pass for fresh for another hour.
+2. **The authorization and token endpoints follow within an hour:** a document an hour old is read again
+   at its next use. The caller waits for that as for a reload of the keys.
+3. **At most one read a minute, for either reason,** with one try of 5 s. So a token can wait 23 s for the
+   keys: 5 s for the document and 18 s for the JWKS.
+4. **A document is taken whole or refused whole,** by the checks of the first read: exactly the
+   configured `issuer`, and an authorization endpoint, a token endpoint and a `jwks_uri` that are each a valid `https`
+   URL. A refused or unreadable one leaves the old one in use, for any time: byward goes on
+   loading the keys from the URL it names. A warning says so at each failed read. So while no new
+   document is taken and the old URL still serves a key the IdP withdrew, that key is accepted, with no limit
+   of a day: each load succeeds. A limit there would end every sign-in when only the document fails.
+   Once a new document is taken, the key is refused at the next load, which point 1 makes due.
+5. **byward sends its client credential to a token endpoint that changed while it runs,** and with it
+   authorization codes, users' refresh tokens and, for a token exchange, their IdP access tokens. Before, that
+   took a restart. Accepted: the document comes from the issuer over `https`, as at start, and
+   whoever controls it already controls sign-in. A log line names each endpoint that changed.
+6. **Whether a callback without `iss` is refused follows the document too** (RFC 9207). One that stops
+   promising `iss` relaxes that check while byward runs, as it would at a restart, and the log line
+   says so. An `iss` that is there is always compared.
+7. **Sign-ins under way go on.** The login cookie holds nothing from the document, and the callback uses the
+   current one. A sign-in fails once, and the user starts again, when the IdP doesn't know the code at its new token
+   endpoint, or when it begins to promise `iss` between the start and a callback that has none.
+   Rejected: keeping the endpoint in the cookie, which would send the code to an endpoint the IdP has left.
+
+Of the libraries above, Microsoft.IdentityModel 8.25.0 also reads the document and the keys together, every 12 hours by
+default and when a token's key, signature or issuer doesn't match.
+go-oidc v3.22.0 reads the document once, when its provider is made.

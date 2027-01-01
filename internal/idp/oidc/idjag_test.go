@@ -21,7 +21,6 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
-	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
 // broker is the audience an ID-JAG must name: the broker's issuer.
@@ -229,9 +228,7 @@ func TestOktaIDJAGsComeFromTheOrgAuthorizationServer(t *testing.T) {
 	fake.Set(fakeidp.WithJWKSUnavailable(true))
 	clock.Advance(idp.JWKSReloadAge)
 	_, _, _ = p.VerifyIDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL, u)), broker)
-	poll.Until(t, "the failed reload of the org server's keys to be logged", 5*time.Second, time.Millisecond, func() bool {
-		return strings.Contains(logs.String(), "reloading the IdP's signing keys failed")
-	})
+	logged(t, logs, "reloading the IdP's signing keys failed")
 	// A discovery document at the origin that names another issuer is refused, as at sign-in.
 	orgIssuer = func() string { return org.URL + "/oauth2/default" }
 	p2, _ := New(Config{Preset: "okta", Issuer: org.URL + "/oauth2/default", ClientID: "c", RedirectURL: redirect, AllowLoopbackHTTP: true, Now: now})
