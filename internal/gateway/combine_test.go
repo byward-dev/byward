@@ -1,10 +1,13 @@
 package gateway
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -233,9 +236,14 @@ func TestClosePublishesTheListChangesThatWait(t *testing.T) {
 func TestAListChangeHeardWhileClosingIsToldAtOnce(t *testing.T) {
 	events := memstore.New()
 	g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
-	g.c.Resource, g.c.Events, g.c.Replica = "g", events, "r1"
+	g.c.Resource, g.c.Changes, g.c.Events, g.c.Replica = "g", NewHub(), events, "r1"
+	streams, cancel := g.c.Changes.Subscribe("g", "user\x00alice")
+	defer cancel()
 	g.stopCombining()
 	g.states["a"].heard("user\x00alice", Tools)
+	if got := received(streams); len(got) != 1 {
+		t.Errorf("the caller's stream heard %v when heard returned, want the tools change", got)
+	}
 	if got := eventKinds(t, events, "a"); !slices.Equal(got, []string{"tools"}) {
 		t.Errorf("events %q when heard returned, want the tools change", got)
 	}
@@ -372,8 +380,133 @@ func TestListChangesWaitForAStoreThatFails(t *testing.T) {
 	}
 }
 
-// Close waits for one write a silent store does not answer, not for one per caller, and logs how many
-// it gave up.
+// The queue of writes holds a caller's list once, however many rounds tell it while the store is silent.
+func TestAnOutageDoesNotGrowTheQueueOfWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, events, _ := scriptedGateway(t, answerTo{publishTimeout - time.Millisecond, true}, answerTo{0, true})
+		defer func() { _ = g.Close(context.Background()) }()
+		g.states["a"].heard("user\x00dave", Tools) // its write holds up the queue
+		synctest.Wait()
+		for range 4 { // each told in a round of its own within that write
+			g.states["a"].heard("user\x00alice", Tools)
+			time.Sleep(combineFor)
+			synctest.Wait()
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if !slices.Equal(events.taken, []string{"dave", "alice"}) {
+			t.Errorf("the store took %q, want dave's and alice's one list", events.taken)
+		}
+	})
+}
+
+// burstUpstream is a 2026-07-28 upstream whose listen answers with burst in one write once release is
+// closed, as a reverse proxy does that was copying a chunk when its request was cancelled.
+type burstUpstream struct {
+	release chan struct{}
+	burst   string
+}
+
+func (f *burstUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case bytes.Contains(body, []byte(`"server/discover"`)):
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28"]}}`))
+		return
+	case !bytes.Contains(body, []byte(`"subscriptions/listen"`)):
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","tools":[]}}`))
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	<-f.release
+	_, _ = w.Write([]byte(f.burst))
+}
+
+// Close waits for one write a silent store does not answer, not for one per change that a listener still
+// holds when Close begins, and logs how many it gave up.
+func TestCloseGivesUpTheListChangesAListenerStillHolds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		events, logs := &scriptedEvents{Events: memstore.New(), answers: []answerTo{{time.Hour, false}}}, &logsink.Buffer{}
+		f := &burstUpstream{release: make(chan struct{}), burst: strings.Repeat("data: "+notice("tools")+"\n\n", 4)}
+		g := New(Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: f}}, Resource: "g", Changes: NewHub(),
+			Events: events, Replica: "r1", Log: logging.New(logs, "json"), ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxListItems: 100})
+		holdAs(t, g, "alice", time.Hour)
+		synctest.Wait()
+		began := time.Now()
+		closed := make(chan error, 1)
+		go func() { closed <- g.Close(context.Background()) }()
+		synctest.Wait() // the listen is cancelled, and Close waits for its listener
+		close(f.release)
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(began); took != publishTimeout || len(events.tried) != 1 {
+			t.Errorf("Close took %v over %d writes, want %v over 1", took, len(events.tried), publishTimeout)
+		}
+		if !strings.Contains(logs.String(), `"suppressed":3`) {
+			t.Errorf("logs %s, want 3 more not published", logs.String())
+		}
+	})
+}
+
+// Once a write that began after Close had fails, a change of any upstream's still reaches this replica's
+// streams, but is not written.
+func TestChangesHeardAfterCloseGaveUpReachTheStreamsOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, events, _ := scriptedGateway(t, answerTo{time.Hour, false})
+		streams, cancel := g.c.Changes.Subscribe("g", "user\x00alice")
+		defer cancel()
+		g.stopCombining()
+		g.states["a"].heard("user\x00alice", Tools)
+		g.states["a"].heard("user\x00alice", Prompts)
+		g.states["b"].heard("user\x00alice", Tools)
+		if got := received(streams); len(got) != 3 || len(events.tried) != 1 {
+			t.Errorf("the caller's stream heard %v over %d writes, want the 3 changes over 1", got, len(events.tried))
+		}
+	})
+}
+
+// A write that failed before Close began does not end the others: Close tries them, as the store may answer
+// again. While it still refuses, Close tries one of them only, and counts the rest.
+func TestCloseTriesTheStoreAgainAfterAnEarlierFailure(t *testing.T) {
+	waiting := []string{"bob", "carol", "erin", "frank"}
+	for name, c := range map[string]struct {
+		answers []answerTo // the first is for dave's change, told in a round before the others'
+		taken   []string
+		tried   int
+		more    string // the log's count of more; "" for none
+	}{
+		"answering again": {[]answerTo{{0, true}, {0, false}, {0, true}}, append([]string{"dave"}, waiting...), 6, ""},
+		"still refusing":  {[]answerTo{{0, true}, {0, false}}, []string{"dave"}, 3, `"suppressed":4`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g, events, logs := scriptedGateway(t, c.answers...)
+				g.states["a"].heard("user\x00dave", Tools)
+				synctest.Wait()
+				for _, who := range append([]string{"alice"}, waiting...) {
+					g.states["a"].heard("user\x00"+who, Tools) // told a second later: alice's write fails then, and the others wait
+				}
+				time.Sleep(combineFor + combineFor/2)
+				synctest.Wait()
+				if err := g.Close(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(events.taken, c.taken) || len(events.tried) != c.tried {
+					t.Errorf("the store took %q of %d writes, want %q of %d", events.taken, len(events.tried), c.taken, c.tried)
+				}
+				if log := logs.String(); strings.Contains(log, `"suppressed"`) != (c.more != "") || !strings.Contains(log, c.more) {
+					t.Errorf("logs %s, want how many more: %s", log, cmp.Or(c.more, "none"))
+				}
+			})
+		})
+	}
+}
+
+// Close waits for the write a silent store has under way and for one more, not for one per caller, and logs
+// how many it gave up.
 func TestCloseGivesUpTheListChangesASilentStoreDoesNotTake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, events, logs := scriptedGateway(t, answerTo{time.Hour, false})
@@ -385,8 +518,8 @@ func TestCloseGivesUpTheListChangesASilentStoreDoesNotTake(t *testing.T) {
 		if err := g.Close(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if took := time.Since(began); took != publishTimeout || len(events.tried) != 1 {
-			t.Errorf("Close took %v over %d writes, want %v over 1", took, len(events.tried), publishTimeout)
+		if took := time.Since(began); took != 2*publishTimeout || len(events.tried) != 2 {
+			t.Errorf("Close took %v over %d writes, want %v over 2", took, len(events.tried), 2*publishTimeout)
 		}
 		if !strings.Contains(logs.String(), `"suppressed":2`) {
 			t.Errorf("logs %s, want 2 more not published", logs.String())

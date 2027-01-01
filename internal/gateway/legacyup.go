@@ -1119,6 +1119,7 @@ func (g *Gateway) Close(ctx context.Context) error {
 			wg.Go(func() { _ = contain(ctx, g.c.Log, "", g.stopCombining) })
 			wg.Go(func() { _ = contain(ctx, g.c.Log, "", g.relayed.wg.Wait) })
 			wg.Wait()
+			g.logDropped()
 		})
 	}()
 	select {

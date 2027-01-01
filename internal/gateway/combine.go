@@ -22,6 +22,8 @@ type combined struct {
 	loops   sync.WaitGroup  // the goroutines that take them, which Close waits for: each may still publish to the store
 	closing context.Context // ended by stop, once Close began: what waits is told at once
 	stop    context.CancelFunc
+	gaveUp  bool           // a write that began once Close had failed: no change is written any more
+	dropped map[string]int // how many changes were not written since then, by upstream, which Close logs
 }
 
 // waiting are changes by upstream name, in the order they came. An entry, also an empty one, stays while
@@ -35,7 +37,7 @@ type callerList struct {
 }
 
 func newCombined() *combined {
-	c := &combined{streams: waiting{}, writes: waiting{}}
+	c := &combined{streams: waiting{}, writes: waiting{}, dropped: map[string]int{}}
 	c.closing, c.stop = context.WithCancel(context.Background())
 	return c
 }
@@ -69,13 +71,26 @@ func (c *combined) take(w waiting, upstream string, all bool) []callerList {
 	return ls[:1]
 }
 
-// leave lets go of what waits in w for upstream, and is how many that was. Its goroutine ends, as with take.
-func (c *combined) leave(w waiting, upstream string) int {
+// giveUp drops every change that waits for the store, and counts them and upstream's more, which failed
+// without a log line. Each goroutine that writes finds nothing left, and ends.
+func (c *combined) giveUp(upstream string, more int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n := len(w[upstream])
-	delete(w, upstream)
-	return n
+	c.gaveUp = true
+	c.dropped[upstream] += more
+	for name, ls := range c.writes {
+		c.dropped[name] += len(ls)
+		c.writes[name] = nil
+	}
+}
+
+// dropIfGivenUp counts a change upstream sent as dropped when no change is written any more, and reports
+// whether it did. combined.mu is held.
+func (c *combined) dropIfGivenUp(upstream string) bool {
+	if c.gaveUp {
+		c.dropped[upstream]++
+	}
+	return c.gaveUp
 }
 
 // combine is announce for a change upstream sent: the caller's list is fetched anew at its next use from
@@ -86,8 +101,13 @@ func (g *Gateway) combine(caller, upstream string, k *Kind) {
 	c := g.combined
 	c.mu.Lock()
 	if c.closing.Err() != nil { // no new rounds (as upstreamState.later, once shut): told here, in the upstream's listener, which Close waits for
+		dropped := c.dropIfGivenUp(upstream)
 		c.mu.Unlock()
-		g.tell(caller, upstream, k)
+		if dropped {
+			g.toStreams(caller, upstream, k)
+		} else if !g.tell(caller, upstream, k) {
+			c.giveUp(upstream, 0)
+		}
 		return
 	}
 	defer c.mu.Unlock()
@@ -111,13 +131,15 @@ func (g *Gateway) combine(caller, upstream string, k *Kind) {
 
 // write has l written to the store, after what waits for upstream already. A write that fails is not
 // tried again, as the other replicas fetch the list anew within CacheFor regardless; the next one waits
-// combineFor. Once Close began, one that fails ends the rest too, so Close does not wait for a store that
-// does not answer once per caller. Of writes that fail in a row, the first is logged, then how many more.
+// combineFor. One that began once Close had, and fails, ends every upstream's (giveUp), so Close does not
+// wait for a store that does not answer once per change. Of writes that fail in a row, the first is logged,
+// then how many more; a row ends when nothing waits, so failures further apart are each logged, at most one
+// every combineFor for each upstream.
 func (g *Gateway) write(upstream string, l callerList) {
 	c := g.combined
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.writes.add(upstream, l) {
+	if c.dropIfGivenUp(upstream) || !c.writes.add(upstream, l) {
 		return
 	}
 	c.loops.Go(func() {
@@ -128,6 +150,7 @@ func (g *Gateway) write(upstream string, l callerList) {
 				g.moreUnpublished(upstream, failed-1)
 				return
 			}
+			closing := c.closing.Err() != nil
 			var err error
 			if p := contain(g.c.Lifetime, g.c.Log, upstream, func() { err = g.publish(ls[0].caller, upstream, ls[0].kind) }); p != nil {
 				err = p
@@ -140,10 +163,11 @@ func (g *Gateway) write(upstream string, l callerList) {
 			if failed++; failed == 1 {
 				g.unpublished(upstream, ls[0].kind, err)
 			}
-			if !pause(c.closing, combineFor) {
-				g.moreUnpublished(upstream, failed-1+c.leave(c.writes, upstream))
-				return
+			if closing {
+				c.giveUp(upstream, failed-1)
+				failed = 0 // counted there
 			}
+			pause(c.closing, combineFor)
 		}
 	})
 }
@@ -162,4 +186,14 @@ func (g *Gateway) stopCombining() {
 	g.combined.stop()
 	g.combined.mu.Unlock()
 	g.combined.loops.Wait()
+}
+
+// logDropped logs how many changes of each upstream's were not written because the store failed while
+// Close ran. Close calls it once nothing tells a change any more.
+func (g *Gateway) logDropped() {
+	g.combined.mu.Lock()
+	defer g.combined.mu.Unlock()
+	for upstream, n := range g.combined.dropped {
+		g.moreUnpublished(upstream, n)
+	}
 }

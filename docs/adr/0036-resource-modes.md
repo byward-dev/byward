@@ -717,8 +717,10 @@ decides something):
         time. So at each replica a caller costs at most one message per stream and one write for each kind
         and round. A write has 5 seconds. One that fails is not tried again, since the other replicas fetch
         that list when it expires; the next one waits 1 second, so most of what waits outlasts a short
-        outage. At shutdown what waits is told and written without those waits, and the first write that
-        fails ends the rest; a change heard once shutdown has begun is told and written by itself. An
+        outage. At shutdown what waits is told and written without those waits, and a change heard once
+        shutdown has begun is told and written by itself. That holds until a write fails that began after
+        shutdown did: from then on changes are told to the replica's own streams only, and how many were
+        not written is logged. So a store that doesn't answer isn't waited for once per change. An
         upstream's recovery (§5) is told at once: it needs a client's failed list first, so an upstream
         cannot bring one about by sending.
         _Rejected:_ one write for every caller of an upstream and kind, which would tell callers of

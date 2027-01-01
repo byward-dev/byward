@@ -47,12 +47,14 @@ func (g *Gateway) announce(caller, upstream string, k *Kind) {
 }
 
 // tell is announce for a caller whose list on this replica is new already: its streams here, and every
-// other replica, are told.
-func (g *Gateway) tell(caller, upstream string, k *Kind) {
+// other replica, are told. It reports whether the store took the change.
+func (g *Gateway) tell(caller, upstream string, k *Kind) bool {
 	g.toStreams(caller, upstream, k)
-	if err := g.publish(caller, upstream, k); err != nil {
+	err := g.publish(caller, upstream, k)
+	if err != nil {
 		g.unpublished(upstream, k, err)
 	}
+	return err == nil
 }
 
 // publish publishes the change to the store, when there is one.
