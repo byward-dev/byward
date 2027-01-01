@@ -179,7 +179,7 @@ each row takes, table and indexes together (`pg_total_relation_size`), measured 
 | `consents` | 876 | one per user, client, redirect and resource | 30 days after the Allow |
 | `clients` | 434; 30,597 for the largest registration byward takes (28 KiB) | one per registered client | 90 days after its last use; at most 10,000 |
 | `revocations` | 159 | one per revoked grant; one per `revoke-user` or `revoke-all` run | 61 minutes for a grant; 29 hours and 1 minute for a run |
-| `gateway_events` | 221 | one per list change at a gateway resource; at most one a second per caller, upstream and kind (tools, prompts, resources) at each replica | 10 minutes |
+| `gateway_events` | 221 | one per list change at a gateway resource: of those an upstream sends, at most one a second per caller, upstream and kind (tools, prompts, resources) at each replica; and one per caller told that an upstream answers again | 10 minutes |
 
 A sign-in's grant holds its user's IdP tokens, sealed. Their size depends on your IdP and its
 tokens, so the table measures a 4 KiB set; ciphertext doesn't compress. Read your own average with

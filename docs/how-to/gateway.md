@@ -126,9 +126,10 @@ with it.
   the store. An upstream that sends many changes has them combined: the first is told at once, and
   those that follow are told together at least 1 second later, once per caller and kind. With many
   callers connected and a slow store, the last caller's other replicas hear of it once the writes
-  for the callers before it are done; changes that arrive meanwhile are combined, not queued.
-  Without authentication there is no store, so a change reaches only the replica that heard it. A
-  stdio upstream's change is not heard: a client's list of it is fetched anew when it expires.
+  for the callers before it are done; changes that arrive meanwhile, any caller's, wait for those
+  writes and 1 second more on every replica, and are then told together. Without authentication
+  there is no store, so a change reaches only the replica that heard it. A stdio upstream's change
+  is not heard: a client's list of it is fetched anew when it expires.
 - **Its own streams capped:** at most 256 open at once per gateway resource and process, a session's
   `GET` stream or a `subscriptions/listen`, beside each upstream's own caps
   ([rate limits](../reference/rate-limits.md#mcp-in-flight-caps)).
@@ -468,7 +469,8 @@ resource, not one per team.
   - a 2026-07-28 upstream makes while byward has no listen open there
     ([security posture](../security-posture.md#known-gaps));
   - the store doesn't take, when the client's stream is at another replica than the one that heard the
-    change. Once failed writes have taken 5 s, byward gives up that round's other writes too, and logs how many;
+    change. Once failed writes have taken 5 s, byward gives up the other
+    writes waiting with them, and logs how many;
   - a stdio upstream makes, or a 2025-11-25 upstream that offers no `GET` stream.
 - **Resource templates list as empty.** An upstream's templates are not shown, and reading a URI made
   from one gets "Resource not found", unless the caller's resources list holds that URI

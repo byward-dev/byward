@@ -709,9 +709,9 @@ decides something):
       - _Amended 2027-01-01 (#1312):_ **an upstream's list changes are combined,** since each one cost a
         store write and a message to every stream of its caller, and an upstream could send any number.
         Each replica tells an upstream's changes in rounds, at least 1 second apart: the first change at
-        once, those that arrive meanwhile in the next round, each caller's list of each kind once. So a
-        caller costs at most one write and one message per stream for each kind a second, and an
-        upstream one write at a time. The caller's cached list on the replica that heard the change is
+        once, those that arrive meanwhile in the next round, each caller's list of each kind once. So at
+        each replica a caller costs at most one write and one message per stream for each kind a second,
+        and an upstream one write at a time. The caller's cached list on the replica that heard the change is
         stale at once, without waiting for the round. A round tells its callers' streams on the replica
         first, then writes to the store for one caller after another. A write has 5 seconds. Once a round's
         failed writes have taken 5 seconds together, it gives up the others, as a store that is silent for
