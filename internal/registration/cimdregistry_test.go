@@ -629,39 +629,71 @@ func TestALookupWithoutFetchDoesNotWaitOnAFetchInFlight(t *testing.T) {
 	}
 }
 
-// The cache holds at most MaxCIMDEntries documents and evicts the one that expires first; the log
-// of failed attempts stays bounded too.
-func TestTheCacheIsBounded(t *testing.T) {
+// A full cache drops the document used least recently, whichever expires first, so clients looked up
+// once cannot push out one in use, nor the stale copy that serves it while its host is down (#1339).
+func TestAFullCacheDropsTheDocumentUsedLeastRecently(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		age  time.Duration // of the kept document at its last use; it is fresh for a minute
+	}{{"used while fresh", 30 * time.Second}, {"used while stale", 2 * time.Minute}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeFetch{replies: map[string][]reply{}}
+			ids := docIDs(f, MaxCIMDEntries+1, "max-age=86400")
+			f.replies[ids[0]][0].cache = "max-age=60" // the first in, and the first to expire
+			c := newClock()
+			r := newReg(f, c, nil, nil)
+			for _, id := range ids[:MaxCIMDEntries] {
+				if _, err := r.Client(context.Background(), id); err != nil {
+					t.Fatal(err)
+				}
+				c.Advance(time.Millisecond)
+			}
+			held := func(id string) bool {
+				_, err := r.Client(WithoutFetch(context.Background()), id)
+				return err == nil
+			}
+			c.Advance(tc.age)
+			if !held(ids[0]) {
+				t.Fatal("no copy of the first document before the cache was full")
+			}
+			c.Advance(time.Millisecond)
+			if _, err := r.Client(context.Background(), ids[MaxCIMDEntries]); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.entries) != MaxCIMDEntries {
+				t.Errorf("a full cache holds %d entries, want exactly %d", len(r.entries), MaxCIMDEntries)
+			}
+			if !held(ids[0]) {
+				t.Error("the document in use was dropped")
+			}
+			if held(ids[1]) {
+				t.Error("the document used least recently was kept")
+			}
+		})
+	}
+}
+
+// Refreshing a document in a full cache drops no other, and the log of failed attempts stays
+// bounded too.
+func TestARefreshInAFullCacheDropsNothingAndTheAttemptLogIsBounded(t *testing.T) {
 	f := &fakeFetch{replies: map[string][]reply{}}
-	ids := docIDs(f, MaxCIMDEntries+1, "max-age=3600")
-	mid := MaxCIMDEntries / 2                    // neither the first inserted nor the last
-	f.replies[ids[mid]][0].cache = "max-age=120" // expires first
-	f.replies[ids[2]][0].cache = "max-age=7200"  // expires last
+	ids := docIDs(f, MaxCIMDEntries, "max-age=3600")
 	c := newClock()
 	r := newReg(f, c, nil, nil)
-	for i := range MaxCIMDEntries + 1 {
-		if _, err := r.Client(context.Background(), ids[i]); err != nil {
+	for _, id := range ids {
+		if _, err := r.Client(context.Background(), id); err != nil {
 			t.Fatal(err)
 		}
+		c.Advance(time.Millisecond)
 	}
-	if len(r.entries) != MaxCIMDEntries {
-		t.Fatalf("a full cache holds %d entries, want exactly %d", len(r.entries), MaxCIMDEntries)
-	}
+	c.Advance(time.Hour)
 	before := f.calls.Load()
-	_, _ = r.Client(context.Background(), ids[0])
-	_, _ = r.Client(context.Background(), ids[1])
-	if f.calls.Load() != before {
-		t.Fatal("an early entry was evicted; the first-expiring entry should have been")
-	}
-	_, _ = r.Client(context.Background(), ids[mid])
-	if len(r.entries) != MaxCIMDEntries || f.calls.Load() != before+1 {
-		t.Fatalf("entries %d, fetches after %d (want %d): the first-expiring entry should be the one evicted", len(r.entries), f.calls.Load(), before+1)
-	}
-	// Refreshing a cached entry in a full cache replaces it in place and evicts nothing else: ids[2]
-	// expires last, so any other entry would be the victim.
-	c.Advance(2*time.Hour + time.Second)
+	// ids[2] is not the one used least recently, so an eviction would drop another.
 	if _, err := r.Client(context.Background(), ids[2]); err != nil || len(r.entries) != MaxCIMDEntries {
 		t.Fatalf("refreshing a cached entry in a full cache: %v, %d entries, want %d", err, len(r.entries), MaxCIMDEntries)
+	}
+	if n := f.calls.Load() - before; n != 1 {
+		t.Fatalf("%d fetches for the refresh, want 1", n)
 	}
 	for i := range 2 * MaxCIMDEntries {
 		_, _ = r.Client(context.Background(), fmt.Sprintf("https://app.example/missing%d.json", i))
