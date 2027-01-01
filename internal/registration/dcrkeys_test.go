@@ -210,6 +210,7 @@ func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 		t.Fatal("want one key set per client and jwks_uri")
 	}
 	c = &dcrKeySets{now: clock.Now}
+	start := clock.Now()
 	first := get("0", uri)
 	for i := 1; i < MaxDCRKeySets; i++ {
 		clock.Advance(time.Millisecond)
@@ -235,6 +236,8 @@ func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 	if s, err := c.get("2", uri); !errors.Is(err, idp.ErrKeysUnavailable) || !keysTransient(err) {
 		t.Fatalf("a key set dropped within a minute of its fetch: %v, %v; want it unavailable for now", s, err)
 	}
+	clock.Set(start.Add(2*time.Millisecond + DCRKeysTTL)) // a minute after it was added, not after it was dropped
+	get("2", uri)
 	clock.Advance(DCRKeysTTL)
 	get("after", uri)
 	if len(c.sets) != 1 {
@@ -244,6 +247,9 @@ func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 
 // The record of dropped key sets is bounded: a full one forgets those a minute old, then the oldest.
 func TestTheRecordOfDroppedKeySetsIsBounded(t *testing.T) {
+	if maxDroppedKeySets != 10_000 {
+		t.Fatalf("maxDroppedKeySets %d, want one for each of the 10,000 clients that can be registered", maxDroppedKeySets)
+	}
 	c := &dcrKeySets{dropped: map[string]time.Time{}}
 	at := newClock().Now()
 	for i := range maxDroppedKeySets {
@@ -273,7 +279,7 @@ func TestCyclingThroughRegisteredClientsFetchesEachKeySetOnceAMinute(t *testing.
 	r := e.dcrRegistry(NewFetchLimits(clock.Now).Client(&http.Client{Transport: &fetches}), clock.Now)
 	ids := make([]string, MaxDCRKeySets+1)
 	for i := range ids {
-		reg, err := r.Register(context.Background(), fmt.Appendf(nil, `{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://k%d.example/jwks"}`, i))
+		reg, err := r.Register(context.Background(), keyedRegistration(fmt.Sprintf(`"jwks_uri":"https://k%d.example/jwks"`, i)))
 		if err != nil {
 			t.Fatal(err)
 		}

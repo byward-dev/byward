@@ -309,7 +309,8 @@ func checkClientKey(k jose.JSONWebKey) error {
 }
 
 // keysTransient reports whether a failed jwks_uri fetch is worth retrying later, the same split as
-// for metadata documents (ssrfguard.Transient): a 5xx, 408 or 429, network trouble or a timeout.
+// for metadata documents (ssrfguard.Transient) but for a 403, which is definite here: it ends no grant.
+// A 5xx, 408 or 429, network trouble and a timeout are.
 // So is a request byward did not send for its own limits (idp.ErrNotSent). A refused address, another
 // status, an oversize or invalid body, or unusable keys are definite.
 func keysTransient(err error) bool {

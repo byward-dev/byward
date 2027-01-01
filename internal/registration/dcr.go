@@ -52,7 +52,7 @@ var (
 // DCRConfig configures dynamic client registration.
 type DCRConfig struct {
 	Store store.Clients
-	// KeysClient fetches jwks_uri; it must be the SSRF guard's client.
+	// KeysClient fetches jwks_uri; it must be the SSRF guard's client, held to FetchLimits.
 	KeysClient *http.Client
 	JTI        JTICache
 	Now        func() time.Time

@@ -353,6 +353,61 @@ func TestKeySetRetriesAtOnceAfterARequestThatWasNotSent(t *testing.T) {
 	}
 }
 
+// A renewed key set answers with the old set's keys only while its own request is held back, and for an
+// hour after they were loaded (#1308).
+func TestARenewedKeySetUsesTheOldKeysOnlyWhileItsRequestIsNotSent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age   time.Duration // of the old keys, at the lookup
+		sent  bool          // a request went out first, and failed
+		found bool
+	}{
+		"held back":                       {age: time.Minute, found: true},
+		"held back, just under an hour":   {age: time.Hour - time.Nanosecond, found: true},
+		"held back, at an hour":           {age: time.Hour},
+		"sent and failed, then held back": {age: time.Minute, sent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := fakeidp.New(t, fakeidp.Generic)
+			js := newJWKSServer(t, f)
+			limited := &limitedTransport{}
+			fetcher := noBackoff()
+			fetcher.Client = &http.Client{Transport: limited}
+			c := testClock()
+			old := NewKeySet(fetcher, js.srv.URL, c.Now)
+			kid := jwksKid(t, f)
+			if _, err := old.Key(context.Background(), kid); err != nil {
+				t.Fatal(err)
+			}
+			renewed := old.Renewed()
+			if tc.sent {
+				js.fail.Store(true)
+				if _, err := renewed.Key(context.Background(), kid); !errors.Is(err, ErrKeysUnavailable) || errors.Is(err, ErrNotSent) {
+					t.Fatalf("the failed request: %v, want its failure, not the old keys", err)
+				}
+			}
+			limited.refusing.Store(true)
+			c.Advance(tc.age)
+			for range 2 { // renewed again before it loaded anything, it passes the old keys on
+				if _, err := renewed.Key(context.Background(), kid); (err == nil) != tc.found || (err != nil && !errors.Is(err, ErrKeysUnavailable)) {
+					t.Fatalf("err = %v, want the old key %v", err, tc.found)
+				}
+				renewed = renewed.Renewed()
+			}
+			if _, err := renewed.Key(context.Background(), "other"); !errors.Is(err, ErrKeysUnavailable) {
+				t.Fatalf("a key the old set lacks: %v, want unavailable", err)
+			}
+			limited.refusing.Store(false)
+			js.fail.Store(false)
+			f.RotateKeys(t)
+			f.RetireOldKeys()
+			c.Advance(MinJWKSRefresh)
+			if _, err := renewed.Key(context.Background(), kid); !errors.Is(err, ErrUnknownKey) {
+				t.Fatalf("once the JWKS is loaded without the key: %v, want it unknown", err)
+			}
+		})
+	}
+}
+
 type panickingTransport struct{}
 
 func (panickingTransport) RoundTrip(*http.Request) (*http.Response, error) { panic("boom") }

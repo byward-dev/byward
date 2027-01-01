@@ -61,6 +61,10 @@ type KeySet struct {
 	lastErr error         // the last refetch's error, nil after a success
 	running chan struct{} // closed when the in-flight refetch ends; nil when none runs
 
+	// prior is what the set this one renews had loaded, and when (Renewed).
+	prior       jose.JSONWebKeySet
+	priorLoaded time.Time
+
 	log *slog.Logger // nil: failed reloads are not logged
 
 	// Test seams: refetchTimeout overrides the Fetcher's budget; onWait runs when a caller starts
@@ -79,6 +83,20 @@ func NewKeySet(f *Fetcher, url string, now func() time.Time) *KeySet {
 // comes on top of the Fetcher's budget and its context has no deadline. One load at a time calls it.
 func NewLocatedKeySet(f *Fetcher, locate func(context.Context) string, now func() time.Time) *KeySet {
 	return &KeySet{fetch: f, locate: locate, now: now}
+}
+
+// Renewed is a KeySet for the same JWKS that loads it anew. While its first request is held back
+// (ErrNotSent), it answers with k's keys until they are JWKSReloadAge old, so that a caller that renews
+// a set does not lose working keys to a limit of its own. Once a request is sent, its outcome alone counts.
+func (k *KeySet) Renewed() *KeySet {
+	n := NewLocatedKeySet(k.fetch, k.locate, k.now)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	n.prior, n.priorLoaded = k.keys, k.loaded
+	if k.loaded.IsZero() {
+		n.prior, n.priorLoaded = k.prior, k.priorLoaded
+	}
+	return n
 }
 
 // LogFailedReloads has each failed reload of a set already loaded logged as a warning, so at most one
@@ -159,6 +177,9 @@ func (k *KeySet) awaitReload(now time.Time) bool {
 
 // found is Key's answer for key, the lookup of kid. Caller holds k.mu.
 func (k *KeySet) found(key *jose.JSONWebKey, kid string) (*jose.JSONWebKey, error) {
+	if key == nil && errors.Is(k.lastErr, ErrNotSent) && k.now().Sub(k.priorLoaded) < JWKSReloadAge {
+		key = lookup(k.prior, kid)
+	}
 	if key != nil {
 		return key, nil
 	}
@@ -174,6 +195,7 @@ func (k *KeySet) refetch(parent context.Context, done chan struct{}) {
 	k.mu.Lock()
 	if k.lastErr = err; !errors.Is(err, ErrNotSent) {
 		k.tried = k.now()
+		k.prior, k.priorLoaded = jose.JSONWebKeySet{}, time.Time{}
 	}
 	log, reason := k.log, ""
 	if err == nil {

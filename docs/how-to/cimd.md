@@ -58,7 +58,7 @@ app.example.com returning to auth.example.com is not flagged).
   - errors and invalid documents are never cached;
   - if a refetch fails for a network reason, a timeout, a 5xx, 403, 408 or 429, the last valid copy keeps working for up to 24 hours after it was fetched. Any other 4xx or an invalid document ends it at once;
   - each URL is fetched at most once at a time, and a failing URL at most every 10 seconds;
-  - documents the proxy doesn't hold are fetched at most 60 times a minute from one [site](../reference/outbound-connections.md#what-counts-as-a-site);
+  - documents the proxy doesn't hold are fetched 60 times a minute from one [site](../reference/outbound-connections.md#what-counts-as-a-site);
   - at most 1,000 documents are held. When a new one needs room, those of apps nobody signed in with go first, then the one used least recently.
 
 If an app's document is refused for good (for example, it no longer matches, is invalid or gone)

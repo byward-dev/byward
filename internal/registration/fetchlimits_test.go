@@ -6,11 +6,98 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/idp"
 )
+
+// A lookup refused because the site's slots are taken uses up none of its 60 fetches, and a fetch outside
+// the budget, for a document that is held, still needs a slot.
+func TestABusySiteKeepsItsBudget(t *testing.T) {
+	l := NewFetchLimits(newClock().Now)
+	first, err1 := l.start("slow.example", true)
+	second, err2 := l.start("slow.example", true)
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	for range 60 {
+		if _, err := l.start("slow.example", true); !errors.Is(err, errFetchesBusy) {
+			t.Fatalf("a third fetch at once: %v, want busy", err)
+		}
+	}
+	if _, err := l.start("slow.example", false); !errors.Is(err, errFetchesBusy) {
+		t.Fatalf("a third fetch at once, for a held document: %v, want busy", err)
+	}
+	first()
+	second()
+	for i := range 58 {
+		done, err := l.start("slow.example", true)
+		if err != nil {
+			t.Fatalf("fetch %d of the minute: %v, want 60 sent", i+3, err)
+		}
+		done()
+	}
+	if _, err := l.start("slow.example", true); !errors.Is(err, errFetchesLimited) {
+		t.Fatalf("a 61st fetch: %v, want it limited", err)
+	}
+}
+
+// A client keeps authenticating with the keys byward holds when they are due again while others have used
+// up its key host's budget: a CIMD client whose document was fetched again, and a registered one a
+// minute on. Keys at a jwks_uri the document no longer names are not used.
+func TestAClientKeepsItsKeysWhileItsKeyHostsBudgetIsUsedUp(t *testing.T) {
+	e := newAuthEnv(t)
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(publicJWKS(t, e.cert))) }))
+	t.Cleanup(good.Close)
+	at := func(uri string) reply {
+		return reply{cache: "max-age=60", body: doc(map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": uri})}
+	}
+	const uri = "https://keys.example/jwks"
+	for name, tc := range map[string]struct {
+		client func(t *testing.T, keys *http.Client, now func() time.Time) (Registry, string)
+		kept   bool
+	}{
+		"CIMD, same jwks_uri": {func(_ *testing.T, keys *http.Client, now func() time.Time) (Registry, string) {
+			return NewCIMDRegistry(CIMDConfig{Fetch: &fakeFetch{replies: map[string][]reply{cimdID: {at(uri)}}}, KeysClient: keys, JTI: e.jti, Now: now}), cimdID
+		}, true},
+		"CIMD, another jwks_uri": {func(_ *testing.T, keys *http.Client, now func() time.Time) (Registry, string) {
+			return NewCIMDRegistry(CIMDConfig{Fetch: &fakeFetch{replies: map[string][]reply{cimdID: {at(uri), at(uri + "/new")}}}, KeysClient: keys, JTI: e.jti, Now: now}), cimdID
+		}, false},
+		"registered": {func(t *testing.T, keys *http.Client, now func() time.Time) (Registry, string) {
+			r := e.dcrRegistry(keys, now)
+			return r, registerWithJWKSURI(t, r)
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := newClock().Now()
+			var age atomic.Int64
+			limits := NewFetchLimits(func() time.Time { return start }) // no budget comes back
+			keys := limits.Client(&http.Client{Transport: rewrite(good.URL)})
+			now := func() time.Time { return start.Add(time.Duration(age.Load())) }
+			r, id := tc.client(t, keys, now)
+			if err := e.authAs(t, r, id, e.cert, now()); err != nil {
+				t.Fatal(err)
+			}
+			for i := range 59 {
+				res, err := limitedGet(t, keys, fmt.Sprintf("https://other%d.keys.example/jwks", i))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = res.Body.Close()
+			}
+			for _, at := range []time.Duration{time.Minute, 2 * time.Minute} {
+				age.Store(int64(at))
+				if err := e.authAs(t, r, id, e.cert, now()); (err == nil) != tc.kept || (err != nil && !errors.Is(err, ErrUnavailable)) {
+					t.Fatalf("after %v: %v, want the held keys used %v, else ErrUnavailable", at, err, tc.kept)
+				}
+			}
+		})
+	}
+}
 
 // answers is a transport that answers 200 with an empty body and counts the requests by host.
 type answers map[string]int

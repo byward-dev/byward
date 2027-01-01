@@ -24,7 +24,7 @@ const (
 	MaxDCRKeySets = 1000
 	// maxDroppedKeySets bounds the key sets remembered after a full cache dropped them: as many as
 	// there can be registrations (MaxDCRClients).
-	maxDroppedKeySets = 10_000
+	maxDroppedKeySets = MaxDCRClients
 )
 
 // dcrKeySets keeps one key set per registered client and jwks_uri, so that authenticating at
@@ -37,7 +37,7 @@ type dcrKeySets struct {
 
 	mu   sync.Mutex
 	sets map[string]*dcrKeySet // by client ID and jwks_uri
-	// dropped is when each set that a full cache dropped was added, and so fetched: it is not fetched
+	// dropped is when each set that a full cache dropped was added, just before its fetch: it is not fetched
 	// again within DCRKeysTTL of that, or cycling through more clients than the cache holds would
 	// fetch for every request (#1308).
 	dropped map[string]time.Time
@@ -67,8 +67,8 @@ func (s dcrKeySource) Key(ctx context.Context, kid string) (*jose.JSONWebKey, er
 
 // get returns the client's key set for uri, building it on a miss or once it is DCRKeysTTL old. A
 // full cache first drops the expired sets, then the one used least recently, so that a client in
-// steady use outlasts ones that authenticated once (CIMDRegistry.evictOne also drops the one used least recently).
-// A set dropped that way is not built again within DCRKeysTTL of its fetch: until then the client's
+// steady use outlasts ones that authenticated once (CIMDRegistry.evictOne is the CIMD cache's rule).
+// A set dropped that way is not built again within DCRKeysTTL of when it was added: until then the client's
 // keys are unavailable.
 func (c *dcrKeySets) get(id, uri string) (*idp.KeySet, error) {
 	key := id + "\x00" + uri
@@ -81,12 +81,16 @@ func (c *dcrKeySets) get(id, uri string) (*idp.KeySet, error) {
 	}
 	if added, ok := c.dropped[key]; ok {
 		if now.Sub(added) < DCRKeysTTL {
-			return nil, fmt.Errorf("%w: %w: the key set was fetched less than %v ago", idp.ErrKeysUnavailable, idp.ErrNotSent, DCRKeysTTL)
+			return nil, fmt.Errorf("%w: %w: the key set was dropped from a full cache less than %v after it was added", idp.ErrKeysUnavailable, idp.ErrNotSent, DCRKeysTTL)
 		}
 		delete(c.dropped, key)
 	}
 	if c.sets == nil {
 		c.sets, c.dropped = map[string]*dcrKeySet{}, map[string]time.Time{}
+	}
+	keys := idp.NewKeySet(&idp.Fetcher{Client: c.client}, uri, c.now)
+	if s, ok := c.sets[key]; ok {
+		keys = s.keys.Renewed()
 	}
 	delete(c.sets, key)
 	if len(c.sets) >= MaxDCRKeySets {
@@ -106,9 +110,8 @@ func (c *dcrKeySets) get(id, uri string) (*idp.KeySet, error) {
 		c.remember(idle, c.sets[idle].added, now)
 		delete(c.sets, idle)
 	}
-	s := &dcrKeySet{keys: idp.NewKeySet(&idp.Fetcher{Client: c.client}, uri, c.now), added: now, used: now}
-	c.sets[key] = s
-	return s.keys, nil
+	c.sets[key] = &dcrKeySet{keys: keys, added: now, used: now}
+	return keys, nil
 }
 
 // remember keeps when a dropped set was added. A full record first forgets those DCRKeysTTL old, then

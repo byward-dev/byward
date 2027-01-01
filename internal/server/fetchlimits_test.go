@@ -31,7 +31,8 @@ import (
 
 // siteServer is New's server with its default settings, which reaches target.example and claude.ai at
 // site instead of through the SSRF guard's address rule. The CIMD registry's clock stands still, but
-// for what the test adds to shift.
+// for what the test adds to shift. It is clientdocs.Serve with serveCIMDFrom for a site that answers as
+// the test likes, and it keeps the wired limits of the key fetches, which serveCIMDFrom replaces.
 func siteServer(t *testing.T, site http.HandlerFunc, logs io.Writer, shift *atomic.Int64) *Servers {
 	t.Helper()
 	b := testcert.Issue(t, testcert.Options{Hosts: []string{"target.example", "claude.ai"}, Leaf: testcert.Valid(time.Now(), 1)})
@@ -194,6 +195,7 @@ func TestASlowKeyHostHoldsFewRequests(t *testing.T) {
 
 	var ids []string
 	for i := range each {
+		// registerAt's request, at this server's host and from a client address.
 		r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/register", strings.NewReader(fmt.Sprintf(
 			`{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://target.example/keys/%d"}`, i)))
 		r.Header.Set("Content-Type", "application/json")
@@ -220,7 +222,11 @@ func TestASlowKeyHostHoldsFewRequests(t *testing.T) {
 		count[<-codes]++
 	}
 	for range 2 {
-		<-entered
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the site did not get two key-set requests; answers %v", count)
+		}
 	}
 	letGo()
 	for range 2 {

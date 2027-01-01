@@ -473,7 +473,7 @@ func TestFetchesInFlightAreCapped(t *testing.T) {
 // One slow host holds at most MaxFetchesInFlightPerSite fetch slots: its further lookups are busy
 // without a fetch, and another host's client still resolves (#1173). Before the cap, one host's
 // distinct URLs could hold all MaxFetchesInFlight slots.
-func TestOneSlowHostHoldsAtMostItsShareOfTheFetchSlots(t *testing.T) {
+func TestOneSlowSiteHoldsAtMostItsShareOfTheFetchSlots(t *testing.T) {
 	const slow = "https://slow.example/"
 	f := &fakeFetch{replies: map[string][]reply{}, gate: make(chan struct{}), gated: slow}
 	ids := docIDsAt(f, MaxFetchesInFlight, "", slow+"c%d.json")

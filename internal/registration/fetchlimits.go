@@ -22,8 +22,8 @@ const (
 	// subdomains wildcard DNS gives it for free, cannot hold every slot (#1173).
 	MaxFetchesInFlight        = 16
 	MaxFetchesInFlightPerSite = 2
-	// MaxFetchesPerSite are the fetches a minute from one site, so that byward sends no third party
-	// a request for each one it gets (#1308). Each replica counts its own.
+	// MaxFetchesPerSite are the fetches a minute from one site, all at once or spread (ratelimit), so
+	// that byward sends no third party a request for each one it gets (#1308). Each replica counts its own.
 	MaxFetchesPerSite = 60
 	// maxFetchSites bounds the sites counted: past it, new ones share one budget (ratelimit.New).
 	maxFetchSites = 10_000
@@ -93,9 +93,6 @@ func (l *FetchLimits) Client(c *http.Client) *http.Client {
 	return &limited
 }
 
-// asciiHost is the mapping of a host as browsers and the transport make it.
-var asciiHost = host.Profile(false)
-
 type limitedTransport struct {
 	limits *FetchLimits
 	next   http.RoundTripper
@@ -103,7 +100,7 @@ type limitedTransport struct {
 
 func (t limitedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	// A jwks_uri's host may be Unicode, which the transport maps to ASCII: every spelling is one site.
-	done, err := t.limits.start(fetchSite(host.Fold(asciiHost, r.URL.Hostname())), true)
+	done, err := t.limits.start(fetchSite(host.BrowserName(r.URL.Hostname())), true)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", idp.ErrNotSent, err)
 	}
