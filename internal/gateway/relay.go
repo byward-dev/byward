@@ -50,6 +50,58 @@ type relayAnswer struct {
 	Refused  bool            `json:"x,omitempty"`
 }
 
+// Whose answer a relayed outcome is, its member "from": the upstream's own, or byward's at the replica
+// holding the call, and then which. byward alone writes it (withFrom), so an upstream's answer with
+// byward's own words in it stays the upstream's (#1307).
+const (
+	fromUpstream       = "upstream"
+	fromExpired        = "expired"         // the call was no longer parked there
+	fromUnavailable    = "unavailable"     // its answer did not open there, and reached no upstream
+	fromUnavailableRan = "unavailable_ran" // the call failed after its answer
+)
+
+// withFrom is body, a JSON-RPC answer byward encoded, with the member from. It stays an answer for a replica
+// that does not know the member: v0.10 relays it as it is, its result not lost in a rolling upgrade.
+func withFrom(body []byte, from string) []byte {
+	return slices.Concat(body[:len(body)-1], []byte(`,"from":"`+from+`"}`))
+}
+
+// readOutcome is whose answer out is, the outcome of a call of kind k at upstream, and the answer when it is
+// the upstream's. An error for one that is no answer, or whose from this version does not know.
+func readOutcome(out []byte, k *Kind, upstream string) (from string, res response, err error) {
+	var o struct {
+		response
+		From string `json:"from"`
+	}
+	if err := json.Unmarshal(out, &o); err != nil {
+		return "", response{}, err
+	}
+	// Only for a rolling upgrade from v0.10, whose replicas told their own by the text. v0.12 removes this:
+	// no v0.10 replica is then supported beside the current version.
+	if o.From == "" {
+		switch {
+		case bytes.Equal(out, stateError(nil, StateExpired, hintCallAgain)):
+			o.From = fromExpired
+		case bytes.Equal(out, unavailable(nil, k, upstream)): // said of a call that ran, too
+			o.From = fromUnavailableRan
+		default:
+			o.From = fromUpstream
+		}
+	}
+	switch o.From {
+	case fromExpired, fromUnavailable, fromUnavailableRan:
+		return o.From, response{}, nil
+	case fromUpstream:
+		// parseAnswer's rule, a result or an error (a second copy): the outcome's id is null, which
+		// parseAnswer refuses.
+		if (o.Result == nil) == (o.Error == nil) {
+			return "", response{}, errNoAnswer
+		}
+		return fromUpstream, o.response, nil
+	}
+	return "", response{}, fmt.Errorf("an outcome from %q", o.From)
+}
+
 // errOtherResource is a relayed answer another gateway resource put: it is not this resource's call
 // to resume.
 var errOtherResource = errors.New("a relayed answer of another gateway resource")
@@ -238,25 +290,24 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 		g.c.Log.WarnContext(ctx, "gateway relay: an outcome that does not open", "upstream", c.Upstream, "error", err)
 		g.failRan(w, req, k, c.Upstream, FailedUnavailable)
 		return
-	case bytes.Equal(out, stateError(nil, StateExpired, hintIfAnswered)): // resumeRelayed's, or an upstream's error that copies it byte for byte
+	}
+	from, res, err := readOutcome(out, k, c.Upstream)
+	switch {
+	case err != nil:
+		g.c.Log.WarnContext(ctx, "gateway relay: an outcome unreadable", "upstream", c.Upstream, "error", err)
+		g.failRan(w, req, k, c.Upstream, FailedUnavailable)
+		return
+	case from == fromExpired:
 		g.refuseState(w, req, k, StateExpired, hintIfAnswered)
 		return
-	case bytes.Equal(out, unavailable(nil, k, c.Upstream)): // resumeRelayed's, or an upstream's answer that copies it byte for byte
+	case from == fromUnavailable:
 		g.fail(w, req, k, c.Upstream, FailedUnavailable)
 		return
-	case bytes.Equal(out, unavailableRan(nil, k, c.Upstream)): // the same
+	case from == fromUnavailableRan:
 		g.failRan(w, req, k, c.Upstream, FailedUnavailable)
 		return
 	}
 	// The replica holding the call answered a request it never saw: the answer is this request's.
-	// parseAnswer's rule, a result or an error (a second copy): the outcome's id is null, which
-	// parseAnswer refuses.
-	var res response
-	if err := json.Unmarshal(out, &res); err != nil || (res.Result == nil) == (res.Error == nil) {
-		g.c.Log.WarnContext(ctx, "gateway relay: an outcome unreadable", "upstream", c.Upstream, "error", err)
-		g.failRan(w, req, k, c.Upstream, FailedUnavailable)
-		return
-	}
 	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, c.Upstream, res).withID(req.id))
 }
 
@@ -459,7 +510,7 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	defer cancel()
 	ended, ok := g.relayed.begin(a.RelayRound, cancel) // before the call is taken: Close ends one parked or begun
 	if !ok {
-		g.putOutcome(ctx, a, stateError(nil, StateExpired, hintIfAnswered))
+		g.putOutcome(ctx, a, fromExpired, stateError(nil, StateExpired, hintIfAnswered))
 		return
 	}
 	defer ended()
@@ -475,7 +526,7 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	switch {
 	case p == nil:
 		ended()
-		g.putOutcome(ctx, a, stateError(nil, StateExpired, hintIfAnswered)) // it ended unanswered, or a store that was emptied took the round twice
+		g.putOutcome(ctx, a, fromExpired, stateError(nil, StateExpired, hintIfAnswered)) // it ended unanswered, or a store that was emptied took the round twice
 		return
 	case len(a.Sealed) == 0: // given up before this replica took it: nobody can answer the call any more
 		p.end()
@@ -484,7 +535,7 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 		g.c.Log.WarnContext(ctx, "gateway relay: an answer that does not open", "upstream", p.upstream, "error", err)
 		p.end()
 		ended()
-		g.putOutcome(ctx, a, unavailable(nil, p.k, p.upstream))
+		g.putOutcome(ctx, a, fromUnavailable, unavailable(nil, p.k, p.upstream))
 		return
 	case ra.Refused: // its client was answered as for a hidden name at its replica
 		p.end()
@@ -498,20 +549,21 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	_ = contain(ctx, g.c.Log, p.upstream, func() { out, _ = g.proceed(cctx, p.x.r, p, ra.Result, nil, nil) }) // proceed ends p when it panics
 	// Before each outcome is put: Close need not wait for the store.
 	ended()
+	from := fromUpstream
 	if out == nil {
-		out = unavailableRan(nil, p.k, p.upstream) // which that replica reads as the call's failure (relayAnswer)
+		from, out = fromUnavailableRan, unavailableRan(nil, p.k, p.upstream)
 	}
-	if !g.putOutcome(ctx, a, out) {
+	if !g.putOutcome(ctx, a, from, out) {
 		if p := g.parks.take(a.Park, a.Round+1); p != nil {
 			p.end()
 		}
 	}
 }
 
-// putOutcome puts body, the outcome of a's round, back for the replica waiting for it; false when the
+// putOutcome puts body, the outcome of a's round and from's answer, back for the replica waiting for it; false when the
 // store refused it, so that none can get it: the round was given up or expired, or the table was emptied.
-func (g *Gateway) putOutcome(ctx context.Context, a store.RelayAnswer, body []byte) bool {
-	sealed, err := g.seal(body, a.Expires)
+func (g *Gateway) putOutcome(ctx context.Context, a store.RelayAnswer, from string, body []byte) bool {
+	sealed, err := g.seal(withFrom(body, from), a.Expires)
 	if err == nil {
 		rctx, cancel := relayCtx(ctx)
 		err = g.c.Relay.PutOutcome(rctx, a.RelayRound, sealed, g.c.Now())

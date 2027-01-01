@@ -23,6 +23,7 @@ import (
 	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -411,7 +412,7 @@ func TestARelayedAnswerOfAnotherGatewayResourceIsNotTaken(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := put.awaitOutcome(t.Context(), c, "w")
-		if want := unavailable(nil, Tools, "l"); err != nil || string(out) != string(want) {
+		if want := strings.TrimSuffix(string(unavailable(nil, Tools, "l")), "}") + `,"from":"unavailable"}`; err != nil || string(out) != want {
 			t.Errorf("the row of resource %q answered %s (%v), want the call unavailable: %s", put.c.Resource, out, err, want)
 		}
 		waitFor(t, func() bool { // the upstream told this call is cancelled, as endedAtUpstream checks a first one
@@ -887,15 +888,20 @@ func TestACallWhoseEraProbeOrInitializeBywardAnswersIsOnlyUnavailable(t *testing
 	}
 }
 
-// failingCall writes an upstream's result as a JSON-RPC error.
-type failingCall struct{ http.ResponseWriter }
+// failingCall writes an upstream's result as end, the member an answer has in its place: toolBroke, or another.
+type failingCall struct {
+	http.ResponseWriter
+	end string
+}
+
+const toolBroke = `"error":{"code":-32603,"message":"the tool broke"}`
 
 func (f failingCall) Unwrap() http.ResponseWriter { return f.ResponseWriter }
 
 func (f failingCall) Flush() { _ = http.NewResponseController(f.ResponseWriter).Flush() }
 
 func (f failingCall) Write(b []byte) (int, error) {
-	_, err := f.ResponseWriter.Write(bytes.Replace(b, []byte(`"result":{`), []byte(`"error":{"code":-32603,"message":"the tool broke"},"was":{`), 1))
+	_, err := f.ResponseWriter.Write(bytes.Replace(b, []byte(`"result":{`), []byte(f.end+`,"was":{`), 1))
 	return len(b), err
 }
 
@@ -907,7 +913,7 @@ func TestARelayedCallThatEndsInTheUpstreamsErrorGivesTheClientThatError(t *testi
 		if !bytes.Contains(body, []byte(`"tools/call"`)) {
 			return false
 		}
-		l.ServeHTTP(failingCall{w}, r)
+		l.ServeHTTP(failingCall{w, toolBroke}, r)
 		return true
 	}), memory.New())
 	out := served(g, "tid:oid", Tools.call, resumeParams(park(t, owner, "tid:oid"), "1"), elicits(`{}`))
@@ -916,5 +922,125 @@ func TestARelayedCallThatEndsInTheUpstreamsErrorGivesTheClientThatError(t *testi
 	}
 	if failed := ev.recorded(&ev.failed); len(failed) != 0 {
 		t.Errorf("Failed was told %q of the upstream's own answer", failed)
+	}
+}
+
+// An upstream that ends a parked call in the very words byward uses for a refusal of its own is relayed to
+// the client of the other replica, as any answer of its is: the call ran, so neither StateRefused nor Failed
+// is told, and its routing stands (#1307).
+func TestAnUpstreamsAnswerInBywardsWordsIsStillTheUpstreams(t *testing.T) {
+	for name, words := range map[string][]byte{
+		"expired":                   stateError(nil, StateExpired, hintIfAnswered),
+		"expired, as v0.10 said it": stateError(nil, StateExpired, hintCallAgain),
+		"unavailable":               unavailable(nil, Tools, "l"),
+		"unavailable, may have run": unavailableRan(nil, Tools, "l"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var want map[string]json.RawMessage
+			if err := json.Unmarshal(words, &want); err != nil {
+				t.Fatal(err)
+			}
+			member := "result"
+			if want["error"] != nil {
+				member = "error"
+			}
+			l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+			owner, g, ev := replicasEvents(t, fakeclock.New(time.Now()), bywardAnswers(l, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+				if !bytes.Contains(body, []byte(`"tools/call"`)) {
+					return false
+				}
+				l.ServeHTTP(failingCall{w, `"` + member + `":` + string(want[member])}, r)
+				return true
+			}), memory.New())
+			out := served(g, "tid:oid", Tools.call, resumeParams(park(t, owner, "tid:oid"), "1"), elicits(`{}`))
+			var ends any
+			_ = json.Unmarshal(want[member], &ends)
+			if _, leaked := out["from"]; !reflect.DeepEqual(out[member], ends) || leaked {
+				t.Errorf("answered %v, want the upstream's %s %v and no from", out, member, ends)
+			}
+			routed, refused, failed := ev.recorded(&ev.routed), ev.takeStateRefused(), ev.recorded(&ev.failed)
+			if !slices.Equal(routed, []string{"l/x"}) || len(refused) != 0 || len(failed) != 0 {
+				t.Errorf("told Routed %q, StateRefused %q and Failed %q; want [l/x] and nothing", routed, refused, failed)
+			}
+		})
+	}
+}
+
+// The outcome a waiting replica reads, as it lies in the store: this version's, which says whose it is, and
+// v0.10's, which doesn't, in a rolling upgrade (#1307). One from a version that says what this one doesn't
+// know is a failure of a call that may have run, and the log says once that it could not be read.
+func TestAWaitingReplicaReadsTheOutcomesOfEachVersion(t *testing.T) {
+	const ( // refusal and lUnavail as the code of the tag v0.10.0 writes them, never from what production compares with
+		result     = `{"id":null,"jsonrpc":"2.0","result":{"content":[{"text":"done","type":"text"}]}`
+		refusal    = `{"error":{"code":-32602,"data":{"hint":"call the tool again without requestState","reason":"expired"},"message":"Invalid or expired requestState"},"id":null,"jsonrpc":"2.0"`
+		lUnavail   = `{"id":null,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream l is temporarily unavailable; try again later.","type":"text"}],"isError":true,"resultType":"complete"}`
+		tryLater   = "try again later"
+		mayHaveRun = "the call may have run"
+	)
+	for _, tc := range []struct {
+		name, outcome, says string
+		refused, failed     []string
+		warnings            int // that the outcome is unreadable
+	}{
+		{"the upstream's", result + `,"from":"upstream"}`, "done", nil, nil, 0},
+		{"expired", refusal + `,"from":"expired"}`, wantIfAnswered, []string{"tool expired"}, nil, 0},
+		{"unavailable", lUnavail + `,"from":"unavailable"}`, tryLater, nil, []string{"tool upstream_unavailable"}, 0},
+		{"unavailable, may have run", lUnavail + `,"from":"unavailable_ran"}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}, 0},
+		{"a later version's", result + `,"from":"elsewhere"}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}, 1},
+		{"the upstream's, of no answer", `{"id":null,"jsonrpc":"2.0","from":"upstream"}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}, 1},
+		{"v0.10: the upstream's", result + `}`, "done", nil, nil, 0},
+		{"v0.10: expired", refusal + `}`, wantIfAnswered, []string{"tool expired"}, nil, 0},
+		{"v0.10: unavailable, which it says of a call that ran too", lUnavail + `}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			relay, logs := &steered{Relay: memory.New()}, &logsink.Buffer{}
+			owner, other, ev := replicasEvents(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create"}, relay, func(c *Config) { c.Log = slog.New(slog.NewJSONHandler(logs, nil)) })
+			relay.read = readAs(func() []byte { sealed, _ := other.seal([]byte(tc.outcome), time.Now().Add(time.Hour)); return sealed })
+			out := served(other, "tid:oid", "tools/call", resumeParams(park(t, owner, "tid:oid"), "1"), elicits(`{}`))
+			if b, _ := json.Marshal(out); !strings.Contains(string(b), tc.says) || out["from"] != nil {
+				t.Errorf("answered %s, want %q and no from", b, tc.says)
+			}
+			if refused, failed := ev.takeStateRefused(), ev.recorded(&ev.failed); !slices.Equal(refused, tc.refused) || !slices.Equal(failed, tc.failed) {
+				t.Errorf("told StateRefused %q and Failed %q, want %q and %q", refused, failed, tc.refused, tc.failed)
+			}
+			if n := strings.Count(logs.String(), "an outcome unreadable"); n != tc.warnings {
+				t.Errorf("warned %d times of an unreadable outcome, want %d: %s", n, tc.warnings, logs)
+			}
+		})
+	}
+}
+
+// The largest result a call may have still fits the relay once byward has added its own members and from, and
+// sealed it, with room for the longest key ID (#1307).
+func TestTheLargestOutcomeFitsTheRelaysBound(t *testing.T) {
+	const maxCallBytes, longestKeyID = 16 << 20, 64 // internal/server's gatewayMaxCallBytes; the box writes the key's ID before what it seals
+	rows, err := token.NewBox(legacyRing(t), token.PurposeRelay, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &Gateway{c: Config{Parks: Parks{Relay: rows}}}
+	const start, end = `{"content":[{"type":"text","text":"`, `"}]}`
+	result := start + strings.Repeat("p", maxCallBytes-len(start)-len(end)) + end
+	body := response{Result: complete(Resources.call, json.RawMessage(result))}.withID(nil) // a resource's gets the most members
+	sealed, err := g.seal(withFrom(body, fromUnavailableRan), time.Now().Add(time.Hour))    // the longest from
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := len(sealed) + longestKeyID; size > store.MaxRelayOutcome {
+		t.Errorf("the outcome of a result of %d bytes takes up to %d, over the relay's bound of %d", maxCallBytes, size, store.MaxRelayOutcome)
+	}
+}
+
+// What a replica puts back stays the JSON-RPC answer v0.10 reads: a result or an error, beside a member it
+// doesn't know, so no result is lost while both versions run (#1307).
+func TestAnOutcomeIsStillAnAnswerToAReplicaOfV010(t *testing.T) {
+	for _, body := range [][]byte{stateError(nil, StateExpired, hintIfAnswered), unavailable(nil, Tools, "l"), response{Result: json.RawMessage(`{"content":[]}`)}.withID(nil)} {
+		var was, got struct{ Result, Error json.RawMessage } // v0.10's relayAnswer reads these two
+		if err := errors.Join(json.Unmarshal(body, &was), json.Unmarshal(withFrom(body, fromUpstream), &got)); err != nil {
+			t.Fatal(err)
+		}
+		if (got.Result == nil) == (got.Error == nil) || !reflect.DeepEqual(got, was) {
+			t.Errorf("v0.10 reads %s, want %s", withFrom(body, fromUpstream), body)
+		}
 	}
 }
