@@ -494,6 +494,30 @@ func TestAListenerThatEndedWithOneSignInStartsAgainForAnother(t *testing.T) {
 	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
 }
 
+// Close ends a session while calls in it are still answered, each of which keeps its sign-in as the
+// session's (#1310). Run with -race: the two never touch it at once.
+func TestCloseEndsASessionWhoseCallsAreStillAnswered(t *testing.T) {
+	for range 100 {
+		l := &fakelegacy.Upstream{}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
+		call := func() {
+			postID(g, resource.Identity{PrincipalType: "user", Subject: "u1", GrantID: "one"}, "tools/call", `"name":"l_x"`)
+		}
+		call()
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(call)
+		}
+		if err := g.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+		wg.Wait()
+		if _, deletes, _ := l.Record(); len(deletes) == 0 {
+			t.Fatal("no DELETE, want the session ended")
+		}
+	}
+}
+
 // ADR-0036 §3 as amended (P5-2, 2026-12-17), §10: a 2025-11-25 client's session with a 2025-11-25
 // upstream, sealed at its initialize, is listened in by the replica that opened it from then on. Each
 // replica that adopts it tries too, as the caller; the upstream lets one GET stream be open per

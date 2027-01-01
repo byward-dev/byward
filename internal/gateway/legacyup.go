@@ -950,8 +950,11 @@ func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
 	if s.id == "" || s.adopted {
 		return
 	}
-	if s.identity != nil {
-		ctx = resource.WithIdentity(ctx, *s.identity)
+	st.mu.Lock()
+	id := s.identity // a call still being answered may set another (usedBy)
+	st.mu.Unlock()
+	if id != nil {
+		ctx = resource.WithIdentity(ctx, *id)
 	}
 	// byward's own cap refusing this DELETE is not why the request that ends s failed (answer.Unwatched)
 	sub, err := legacyRequest(own(answer.Unwatched(ctx)), s, http.MethodDelete, nil)
