@@ -551,7 +551,7 @@ func serveMCP() {
 	last := json.RawMessage("null")
 	initialized := false
 	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	sc.Buffer(make([]byte, 1<<20), 8<<20)
 	for sc.Scan() {
 		var m message
 		if json.Unmarshal(sc.Bytes(), &m) != nil {
@@ -865,7 +865,7 @@ func serveModern() {
 		RequestID json.RawMessage `json:"requestId"`
 	}
 	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	sc.Buffer(make([]byte, 1<<20), 8<<20)
 	n := 0
 	var discovers atomic.Int64
 	for sc.Scan() {

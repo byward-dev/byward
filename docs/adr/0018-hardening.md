@@ -98,10 +98,12 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
 - **§7 a process that does not read its stdin (#1325, #1283):** the same time now covers the wait for the process to
   read the request too, and bounds the write of every other message a client sends, a `subscriptions/listen`
   included. If nothing of the message was written, the process goes on, and gets no cancellation for a request it never had. If
-  a part was, the process is stopped, as framing is lost. byward's own messages wait in two queues per process: answers to
+  a part was, the process is stopped, as framing is lost. A client that leaves with its message partly written, or a gateway's list
+  that gives up, does not stop it: byward finishes the message in the background, in what is left of the time, and then cancels the
+  request as usual. byward's own messages wait in two queues per process: answers to
   the process's requests, past whose limit (1024, or 1 MiB) it is stopped, as only the process causes them; and
   cancellations, dropped past 1024, as a client causes them and must not end a process that serves others. Each waits at
-  most 30 s. A message under 512 bytes, as every cancellation is, is written with its newline in one write, which a pipe takes whole or
+  most 30 s. A message under 512 bytes, as every cancellation of byward's own is, is written with its newline in one write, which a pipe takes whole or
   not at all, so it never counts as partly written.
 - **§2 on the internal listener:** `Host` is checked there too. Kubelet probes and Prometheus address a pod by its
   IP, which changes, so the internal listener accepts any IP literal, `localhost`, and the `BYWARD_ALLOWED_HOSTS`

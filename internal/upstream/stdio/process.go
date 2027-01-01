@@ -175,8 +175,18 @@ func (p *Process) Send(ctx context.Context, msg []byte) error {
 // cancellation cannot stop the process that way.
 const pipeAtomic = 512
 
+// rest is what becomes of a message whose context ends when a part of it is written: the remainder is
+// written in the background, until a time, as a cut message would cost everyone on the process its calls.
+type rest struct {
+	until time.Time
+	done  func() // called once the message is written whole that way; may be nil
+}
+
 // send is Send without counting the message as traffic.
-func (p *Process) send(ctx context.Context, msg []byte) error {
+func (p *Process) send(ctx context.Context, msg []byte) error { return p.sendOr(ctx, msg, rest{}) }
+
+// sendOr is send, except that a message partly written when ctx ends is finished as r says.
+func (p *Process) sendOr(ctx context.Context, msg []byte, r rest) error {
 	if len(msg) == 0 || bytes.IndexByte(msg, '\n') >= 0 {
 		return ErrInvalidMessage
 	}
@@ -185,52 +195,88 @@ func (p *Process) send(ctx context.Context, msg []byte) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	defer func() { <-p.turn }()
+	finishing := false
+	defer func() {
+		if !finishing {
+			<-p.turn
+		}
+	}()
 	if p.isStopping() {
 		return ErrExited
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	ended := make(chan struct{}) // closed once the request's end has set its deadline
-	stop := context.AfterFunc(ctx, func() { _ = p.stdin.SetWriteDeadline(time.Unix(1, 0)); close(ended) })
 	line, end := msg, newline // two writes: no copy of a message up to the body limit
 	if len(msg) < pipeAtomic {
 		line, end = append(bytes.Clone(msg), '\n'), nil
 	}
-	n, err := p.stdin.Write(line)
-	if err == nil && end != nil {
-		_, err = p.stdin.Write(end) // n == len(msg) > 0: a newline the request's end cuts breaks framing
+	n, err := p.writeWithin(ctx, line, end)
+	if err == nil {
+		return nil
+	}
+	ctxErr := ctx.Err() // read once: returned whenever the request ended, whether or not that cut the write
+	if n > 0 && errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(r.until) {
+		finishing = true
+		go p.finish(line[n:], end, r)
+		return ctxErr
+	}
+	p.writeFailed(n, err)
+	if ctxErr != nil {
+		return ctxErr
+	}
+	return fmt.Errorf("%w: %v", ErrExited, err)
+}
+
+// finish writes what is left of a message, holding its turn, until r.until.
+func (p *Process) finish(line, end []byte, r rest) {
+	defer func() { <-p.turn }()
+	ctx, cancel := context.WithDeadline(context.Background(), r.until)
+	defer cancel()
+	if _, err := p.writeWithin(ctx, line, end); err != nil {
+		p.writeFailed(1, err) // the part before it is written
+		return
+	}
+	p.touch()
+	if r.done != nil {
+		r.done()
+	}
+}
+
+// writeWithin writes line, then end, to stdin until ctx ends, and returns how much of line it wrote.
+func (p *Process) writeWithin(ctx context.Context, line, end []byte) (n int, err error) {
+	ended := make(chan struct{}) // closed once ctx's end has set its deadline
+	stop := context.AfterFunc(ctx, func() { _ = p.stdin.SetWriteDeadline(time.Unix(1, 0)); close(ended) })
+	if len(line) > 0 {
+		n, err = p.stdin.Write(line)
+	}
+	if err == nil && len(end) > 0 {
+		_, err = p.stdin.Write(end)
 	}
 	if !stop() {
-		<-ended // the end may come as the write finishes: its deadline must not outlive this Send (#547)
+		<-ended // the end may come as the write finishes: its deadline must not outlive this write (#547)
 	}
 	_ = p.stdin.SetWriteDeadline(time.Time{})
-	if err != nil {
-		ctxErr := ctx.Err() // read once: returned whenever the request ended, whether or not that cut the write
-		switch {
-		case errors.Is(err, os.ErrDeadlineExceeded): // the request's end cut the write
-			if n > 0 {
-				p.stop(stopPartialWrite)
-			}
-		default:
-			// Not cut by the request's end (it may have ended too): the process's reader is gone. It
-			// closed its stdin or has just exited and is not reaped yet (or byward is already
-			// stopping it), so framing no longer matters, whether part of the message went out or
-			// not (#571). As for a closed stdout, the stop waits a grace period, which an exit
-			// cancels, so a crash is still logged as one.
-			p.mu.Lock()
-			if !p.stopping && !p.exited {
-				p.timers = append(p.timers, p.clock.AfterFunc(p.grace, func() { p.stop(stopStdinClosed) }))
-			}
-			p.mu.Unlock()
+	return n, err
+}
+
+// writeFailed stops the process for a write that failed with err when n bytes of its message were written.
+func (p *Process) writeFailed(n int, err error) {
+	if errors.Is(err, os.ErrDeadlineExceeded) { // its time ended
+		if n > 0 { // a newline that is cut breaks framing too
+			p.stop(stopPartialWrite)
 		}
-		if ctxErr != nil {
-			return ctxErr
-		}
-		return fmt.Errorf("%w: %v", ErrExited, err)
+		return
 	}
-	return nil
+	// Not cut by its time (which may have ended too): the process's reader is gone. It closed its stdin
+	// or has just exited and is not reaped yet (or byward is already stopping it), so framing no longer
+	// matters, whether part of the message went out or not (#571). As for a closed stdout, the stop
+	// waits a grace period, which an exit cancels, so a crash is still logged as one.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.stopping && !p.exited {
+		p.timers = append(p.timers, p.clock.AfterFunc(p.grace, func() { p.stop(stopStdinClosed) }))
+	}
 }
 
 func (p *Process) isStopping() bool {

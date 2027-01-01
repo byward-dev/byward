@@ -1,13 +1,19 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,9 +21,11 @@ import (
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/faketokensocket"
 	"github.com/byward-dev/byward/internal/testutil/landlockhost"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
+	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
 
 // gatewayProbe calls upstream up's probe tool (fakestdio's -tools: env, open or tokenat) through the
@@ -306,5 +314,76 @@ func TestTwoCallsOnOneStdioProcessEachGetTheirOwnQuestionAndAnswer(t *testing.T)
 		if content, _ := res["content"].(map[string]any); content["for"] != message { // fakestdio's elicit answers with the client's answer
 			t.Errorf("the %s call, answered, got %v, want its own answer as the result", message, out)
 		}
+	}
+}
+
+// #1325: a stdio upstream whose process does not read its stdin is left out of a gateway's list when the
+// list's own time is up, and not when the request timeout is, which is far longer; the others are listed.
+// Another client's call, left half written, holds up every message to the process.
+func TestAListLeavesOutAStdioUpstreamThatDoesNotReadInTheListTimeout(t *testing.T) {
+	bin, err := fakeStdio()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", faketokensocket.Dir(t))
+	m, err := stdio.New(stdio.Config{Command: []string{bin, "-modern"}, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = m.Shutdown(ctx)
+	})
+	b := stdio.NewBridge(stdio.BridgeConfig{Manager: m, RequestTimeout: time.Minute, Identity: func(*http.Request) (stdio.Identity, bool) {
+		return stdio.Identity{Subject: "alice", Issuer: "https://idp.example"}, true
+	}})
+	post := func(ctx context.Context, method, params string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`+params+`}}`))
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set("MCP-Protocol-Version", gateway.Version)
+		r.Header.Set("Mcp-Method", method)
+		w := httptest.NewRecorder()
+		b.ServeHTTP(w, r)
+		return w
+	}
+	if w := post(t.Context(), "pauseread", ""); !strings.Contains(w.Body.String(), `"paused"`) {
+		t.Fatalf("pauseread answered %d %s", w.Code, w.Body)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond) // this client leaves with its call partly written
+	defer cancel()
+	post(ctx, "echo", `,"pad":"`+strings.Repeat("a", 2<<20)+`"`)
+
+	var mu sync.Mutex
+	omitted := map[string]string{}
+	lifetime, end := context.WithCancel(t.Context())
+	defer end()
+	const listTimeout = time.Second
+	g := gateway.New(gateway.Config{
+		Upstreams:   []gateway.Upstream{{Name: "a", Handler: b}, {Name: "b", Handler: gatewayUpstream(&atomic.Bool{}, gatewayTools["b"])}},
+		ListTimeout: listTimeout, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxListItems: 100, MaxCallBytes: 1 << 20, Lifetime: lifetime,
+		Omitted: func(_ *http.Request, _ *gateway.Kind, upstream, reason string) {
+			mu.Lock()
+			defer mu.Unlock()
+			omitted[upstream] = reason
+		},
+	})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/g", strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("MCP-Protocol-Version", gateway.Version)
+	r.Header.Set("Mcp-Method", "tools/list")
+	w, began := httptest.NewRecorder(), time.Now()
+	g.ServeHTTP(w, r)
+	if took := time.Since(began); took < listTimeout || took > 20*listTimeout {
+		t.Errorf("the list took %v, want about its own timeout, %v, far from the request timeout, 1m", took, listTimeout)
+	}
+	if names := readAnswer(t, w).toolNames(); len(names) == 0 || !strings.HasPrefix(names[0], "b_") {
+		t.Errorf("listed %v, want b's tools", names)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(omitted) != 1 || omitted["a"] != gateway.OmittedTimeout {
+		t.Errorf("left out %v, want a alone, for its timeout", omitted)
 	}
 }

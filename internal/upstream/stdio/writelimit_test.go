@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -108,6 +109,8 @@ func TestARequestTheProcessDoesNotReadGetsTheTimeoutAnswerAndTheProcessGoesOn(t 
 				}
 				if n := b.loggedTimeouts(); n != 1 {
 					t.Errorf("%d timeouts logged, want 1", n)
+				} else if why := b.log.with("upstream did not answer in time")[0].attrs["reason"]; why != "the process did not read the request within 300ms" {
+					t.Errorf("logged with reason %q, which does not tell it from a request read but not answered", why)
 				}
 				release()
 				// Again if it times out: a process slow to wake may take longer than writeLimit to empty the pipe.
@@ -136,7 +139,7 @@ func TestARequestThatTimesOutPartlyWrittenStopsTheProcess(t *testing.T) {
 			other := make(chan string, 1)
 			go func() { other <- send(`1`, "hold", "").Body.String() }()
 			p := b.process(t)
-			eventually(t, "the other request to be in flight", func() bool { return b.inFlightOn(p) == 1 })
+			eventually(t, "the other request to be in flight", func() bool { return b.held().leases == 1 })
 			pause(t, send)
 			if got := send(`5`, "echo", bigParam()).Body.String(); !strings.Contains(got, "data: "+timeoutAnswerFor5+"\n") {
 				t.Fatalf("got %q, want the relay's timeout answer", got)
@@ -150,6 +153,84 @@ func TestARequestThatTimesOutPartlyWrittenStopsTheProcess(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A client that leaves while its message is being written costs no one else the process: it is let go
+// at once, and the rest of its message is written once the process reads on. A 2026-07-28 upstream,
+// which then has the whole request, is told that it is cancelled.
+func TestAClientThatLeavesWhileItsMessageIsWrittenDoesNotStopTheProcess(t *testing.T) {
+	for _, era := range writeEras {
+		t.Run(era.name, func(t *testing.T) {
+			b, send := era.start(t, time.Hour)
+			p := b.process(t)
+			pause(t, send)
+			b.leaveMidWrite(t, p, era)
+			if stops := b.log.with("stopping upstream process"); len(stops) != 0 {
+				t.Fatalf("stops %v, want none", stops)
+			}
+			resume(p)
+			if got := send(`6`, "echo", `"x":1`).Body.String(); !strings.Contains(got, `"x":1`) {
+				t.Fatalf("another request, after the cut one, got %q", got)
+			}
+			if era.name == "modern" {
+				if ids := b.awaitUpstreamCancellation(t); len(ids) != 1 {
+					t.Errorf("upstream saw cancellations %q, want one, of the request whose client left", ids)
+				}
+			}
+		})
+	}
+}
+
+// What a client that left had begun to send has the request timeout to be written, counted from its start.
+func TestAMessageLeftPartlyWrittenStopsTheProcessWhenTheRequestTimeoutPasses(t *testing.T) {
+	for _, era := range writeEras {
+		t.Run(era.name, func(t *testing.T) {
+			b, send := era.start(t, 2*time.Second)
+			p := b.process(t)
+			pause(t, send)
+			b.leaveMidWrite(t, p, era)
+			if n := b.stops("partial_write"); n != 0 {
+				t.Fatal("stopped when its client left, want only once the request timeout passes")
+			}
+			eventually(t, "the process to be stopped", func() bool { return b.stops("partial_write") == 1 })
+		})
+	}
+}
+
+// leaveMidWrite sends a request larger than the pipe to p, which must be paused with its pipe empty, and has
+// its client leave once a part of it is written. It returns once the bridge has let the client go.
+func (b *bridgeHarness) leaveMidWrite(t *testing.T, p *Process, era writeEra) {
+	t.Helper()
+	body, session, headers := `{"jsonrpc":"2.0","id":5,"method":"echo","params":{`+bigParam()+`}}`, "", []string(nil)
+	if era.name == "modern" {
+		body = modernBody(`5`, "echo", "", bigParam())
+		headers = modernHeaders(body)
+	} else {
+		session = b.session()
+	}
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		b.serve(ctx, http.MethodPost, "alice", session, body, headers...)
+	}()
+	waitUntilStdinIsNotWritable(t, p)
+	leave()
+	select {
+	case <-left:
+	case <-time.After(guard):
+		t.Fatal("the request is still held after its client left")
+	}
+}
+
+// session is the ID of the one MCP session.
+func (b *bridgeHarness) session() (id string) {
+	b.bridge.mu.Lock()
+	defer b.bridge.mu.Unlock()
+	for id = range b.bridge.sessions {
+	}
+	return id
 }
 
 func TestAnInitializeTheProcessDoesNotReadTimesOutAsPlainJSONWithoutASession(t *testing.T) {
@@ -189,11 +270,7 @@ func TestAMessageWithoutATimedAnswerStopsWaitingToBeWrittenInTime(t *testing.T) 
 			var headers []string
 			session := ""
 			if c.era.name == "legacy" {
-				b.bridge.mu.Lock()
-				for sid := range b.bridge.sessions {
-					session = sid
-				}
-				b.bridge.mu.Unlock()
+				session = b.session()
 			} else if c.status == http.StatusOK {
 				headers = modernHeaders(c.body)
 			}
@@ -240,7 +317,7 @@ func TestTheWaitToBeWrittenCountsTowardsTheRequestTimeout(t *testing.T) {
 			p.turn <- struct{}{} // white-box: the request waits its turn
 			got := make(chan string, 1)
 			go func() { got <- send(`5`, "hold", "").Body.String() }()
-			eventually(t, "the request to be registered, its time running", func() bool { return b.registered() == 1 })
+			eventually(t, "the request to be registered, its time running", func() bool { return b.held().inFlight > 0 })
 			b.clk.Advance(waited)
 			<-p.turn
 			eventually(t, "the rest of the request timeout to be armed", func() bool { return b.clk.armedAt(requestTimeout - waited) })
@@ -332,7 +409,7 @@ func TestCancellationsAProcessDoesNotReadAreDroppedAndDoNotStopIt(t *testing.T) 
 			ended <- struct{}{}
 		}()
 	}
-	eventually(t, "the requests to be in flight", func() bool { return b.inFlightOn(p) == maxCancellations+extra })
+	eventually(t, "the requests to be in flight", func() bool { return b.held().leases == maxCancellations+extra })
 	all := fmt.Sprintf(`"result":%d`, maxCancellations+extra)
 	eventually(t, "the process to have read every request", func() bool { return strings.Contains(send(`6`, "holds", "").Body.String(), all) })
 	b.unread(t, send)
@@ -465,33 +542,13 @@ func TestACancellationThatJustFitsThePipeDoesNotStopTheProcess(t *testing.T) {
 	}
 }
 
-// registered is how many requests wait for an answer, in every session and userConn.
-func (b *bridgeHarness) registered() int {
-	b.bridge.mu.Lock()
-	defer b.bridge.mu.Unlock()
-	n := 0
-	for _, s := range b.bridge.sessions {
-		s.mu.Lock()
-		n += len(s.byID)
-		s.mu.Unlock()
-	}
-	for _, c := range b.bridge.users {
-		c.mu.Lock()
-		n += len(c.byID)
-		c.mu.Unlock()
-	}
-	return n
-}
-
-// inFlightOn is how many requests hold p.
-func (b *bridgeHarness) inFlightOn(p *Process) int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.held
-}
-
 // pipeSize is at least what a pipe holds: 16 pages by default on Linux, at most 64 KiB on darwin.
-func pipeSize() int { return max(64<<10, 16*os.Getpagesize()) }
+func pipeSize() int {
+	if runtime.GOOS == "darwin" {
+		return 64 << 10
+	}
+	return 16 * os.Getpagesize()
+}
 
 // bigParam is a parameter four times what a pipe holds, so its write to a process that does not read
 // stops partway, and small enough to be read and start its write well within a deadline, even under -race.

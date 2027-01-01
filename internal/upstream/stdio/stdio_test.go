@@ -645,7 +645,7 @@ func TestAnIdleTimeoutStopOrShutdownCountsAsBywardsChoiceButAFaultNeverDoes(t *t
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			if err := p.Send(ctx, []byte(strings.Repeat("a", 4*pipeSize()))); !errors.Is(err, context.DeadlineExceeded) { // four times that
+			if err := p.Send(ctx, []byte(strings.Repeat("a", 4*pipeSize()))); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("Send = %v; want the deadline to cut the write part-way", err)
 			}
 			if stops := h.log.with("stopping upstream process"); len(stops) != 1 || stops[0].attrs["reason"] != "partial_write" {

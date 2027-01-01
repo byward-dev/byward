@@ -354,7 +354,7 @@ those lines can count the same descendant again: don't add them up.
 | `shutdown` | byward is shutting down |
 | `initialize_failed` | An `initialize` on it got no result, so its MCP session never started |
 | `not_modern` | It did not answer `server/discover` as a 2026-07-28 server |
-| `partial_write` | A message to it was cut short, which breaks framing: its request ended, or `BYWARD_STDIO_REQUEST_TIMEOUT` passed (30 s for an answer of byward's own), when the process had read only a part of it |
+| `partial_write` | A message to it was cut short, which breaks framing: `BYWARD_STDIO_REQUEST_TIMEOUT` passed (30 s for an answer of byward's own) when the process had read only a part of it |
 | `stdin_closed` | A write to it failed, and not because the request's end cut it, and it was still running 5 s later: it closed its stdin, so it can take no more messages. One that exits within the 5 s is logged as exited unexpectedly, not stopped |
 | `stdin_unread` | It sent requests and did not read byward's answers: 1024 of them, or 1 MiB, were waiting |
 | `message_too_large` | It wrote a stdout line over the 64 MiB message limit |

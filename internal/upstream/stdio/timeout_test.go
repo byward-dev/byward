@@ -72,6 +72,9 @@ func TestARequestTheUpstreamNeverAnswersGetsTheRelaysTimeoutAnswerAsItsLastEvent
 			if n := b.loggedTimeouts(); n != 1 {
 				t.Fatalf("%d timeouts logged, want 1", n)
 			}
+			if why := b.log.with("upstream did not answer in time")[0].attrs["reason"]; why != "no answer within 7s" {
+				t.Errorf("logged with reason %q", why)
+			}
 			// The process was not stopped: it serves the next request of its session or user.
 			if got := readEvents(t, era.post(t, b, sid, era.echo)); len(got) != 1 || !strings.Contains(got[0], `"x":1`) {
 				t.Fatalf("after the timeout, echo got %q", got)

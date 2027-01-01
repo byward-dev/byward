@@ -119,7 +119,7 @@ type held struct {
 	live, sessions, users, leases, streams, inFlight int
 }
 
-func (r *stdioRig) held() held {
+func (r *bridgeHarness) held() held {
 	var h held
 	r.m.mu.Lock()
 	h.live = len(r.m.entriesLocked())
@@ -343,9 +343,9 @@ func (r *stdioRig) bodyCut(t *testing.T, end lifecycle.Ending, sid, body string,
 }
 
 // stdinFull is a cell whose request is being written to a process that reads none of it (stopped,
-// or never reading), its stdin full, when the request ends as end; once the end has cut the
-// write and so stopped the process (partial_write), resume lets the process go on. kill ends the
-// process instead of the request.
+// or never reading), its stdin full, when the request ends as end; once the request has returned, its
+// message left partly written, resume lets the process go on and read the rest. UpstreamGone kills the
+// process instead.
 func (r *stdioRig) stdinFull(t *testing.T, end lifecycle.Ending, sid, body string, before, resume func(), want stdioCell, header ...string) {
 	t.Helper()
 	ctx, stop := context.Background(), func() {}
@@ -360,10 +360,13 @@ func (r *stdioRig) stdinFull(t *testing.T, end lifecycle.Ending, sid, body strin
 		r.signal(t, syscall.SIGKILL)
 	} else {
 		r.end(end, stop)
-		// The end cuts the write from a callback of its own (Send's context.AfterFunc). Resumed
-		// before that, the process could drain stdin, the whole message go out, and the request be
-		// answered, or the process be stopped in the middle of its answer: not this cell (#769).
-		eventually(t, "the request's end to cut its write", p.isStopping)
+		// Resumed before the request returned, the process could drain stdin and the request be
+		// answered: not this cell (#769).
+		select {
+		case <-done:
+		case <-time.After(guard):
+			t.Fatal("the request is still held by its write after it ended")
+		}
 	}
 	resume()
 	r.check(t, w, done, want)
@@ -543,10 +546,10 @@ func legacyRequestMatrix() map[lifecycle.Cell]lifecycle.Case {
 				sid := r.session(t)
 				r.bodyCut(t, end, sid, toolsList, endedCell(end, true))
 			})
-			t.Run("it is sent", func(t *testing.T) { // a message cut short stops the process: partial_write
+			t.Run("it is sent", func(t *testing.T) { // the rest of the message is written without it
 				r := newStdioRig(t, nil)
 				sid := r.session(t)
-				r.stdinFull(t, end, sid, bigRequest, func() { r.signal(t, syscall.SIGSTOP) }, func() { r.signal(t, syscall.SIGCONT) }, endedCell(end, false))
+				r.stdinFull(t, end, sid, bigRequest, func() { r.signal(t, syscall.SIGSTOP) }, func() { r.signal(t, syscall.SIGCONT) }, endedCell(end, true))
 			})
 		})
 		m[at(end, lifecycle.Streaming)] = lifecycle.Pinned(func(t *testing.T) {
@@ -742,10 +745,10 @@ func modernRequestMatrix() map[lifecycle.Cell]lifecycle.Case {
 				r := newModernRig(t, nil, "-modern")
 				r.bodyCut(t, end, "", echo, endedCell(end, false), modernHeaders(echo)...)
 			})
-			t.Run("it is sent", func(t *testing.T) { // a message cut short stops the shared process: partial_write
+			t.Run("it is sent", func(t *testing.T) { // the rest of the message is written without it
 				r := newModernRig(t, nil, "-modern")
 				r.warm(t)
-				r.stdinFull(t, end, "", bigEcho, func() { r.signal(t, syscall.SIGSTOP) }, func() { r.signal(t, syscall.SIGCONT) }, endedCell(end, false), modernHeaders(bigEcho)...)
+				r.stdinFull(t, end, "", bigEcho, func() { r.signal(t, syscall.SIGSTOP) }, func() { r.signal(t, syscall.SIGCONT) }, endedCell(end, true), modernHeaders(bigEcho)...)
 			})
 		})
 		m[at(end, lifecycle.AwaitingHeaders)] = lifecycle.Pinned(func(t *testing.T) {

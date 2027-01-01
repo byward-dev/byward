@@ -188,7 +188,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 		return
 	}
 	if env.Kind() == mcpmessage.KindNotification {
-		if err := sendWithin(r.Context(), p, c.timeout, msg); err != nil {
+		if err := sendWithin(r.Context(), p, c.timeout, msg, nil); err != nil {
 			upstreamFailed(w, r, c.log, relayFailed, err)
 			return
 		}
@@ -325,15 +325,15 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 	q := c.register(meta.id.Value(msg), token, meta.logs, listen)
 	defer c.unregister(q)
 	// timedOut logs that the upstream sent nothing in time, and is the relay's timeout answer.
-	timedOut := func() []byte {
-		c.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+c.timeout.String())
+	timedOut := func(why string) []byte {
+		c.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", why+" within "+c.timeout.String())
 		answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
 		return answer.Timeout(method, q.id)
 	}
-	if err := sendWithin(r.Context(), c.p, c.timeout, mcpmessage.Replace(msg, mcpmessage.Edit{At: meta.id, Val: []byte(q.proxyID)}, mcpmessage.Edit{At: meta.token, Val: []byte(q.proxyTok)})); err != nil {
+	if err := sendWithin(r.Context(), c.p, c.timeout, mcpmessage.Replace(msg, mcpmessage.Edit{At: meta.id, Val: []byte(q.proxyID)}, mcpmessage.Edit{At: meta.token, Val: []byte(q.proxyTok)}), func() { c.cancel(q) }); err != nil {
 		if errors.Is(err, errNotRead) { // the upstream never had the whole request: nothing to cancel there
 			out := mcpstream.Start(r.Context(), w)
-			_ = out.Write(timedOut())
+			_ = out.Write(timedOut(notRead))
 			return
 		}
 		upstreamFailed(w, r, c.log, relayFailed, err)
@@ -399,7 +399,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 			// client leaves, and the relay's timeout answer is the stream's last message. The process
 			// keeps serving its other requests.
 			c.cancel(q)
-			_ = out.Write(timedOut())
+			_ = out.Write(timedOut(noAnswer))
 			return
 		case <-c.ended:
 			finish(exitAnswer(r.Context(), q, c.p.endedByChoice()))

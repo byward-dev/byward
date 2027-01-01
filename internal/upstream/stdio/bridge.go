@@ -42,7 +42,7 @@ const (
 	maxQuestionKey = 256
 	// maxQueued notifications wait for the client to open a stream; past it the oldest is dropped.
 	maxQueued = 256
-	// writeTimeout bounds a detached send to the process, as it bounds each write to an HTTP stream.
+	// writeTimeout bounds a message of byward's own to the process (outbox), as it bounds each write to an HTTP stream.
 	writeTimeout = mcpstream.WriteTimeout
 	// busyRetryAfter is the Retry-After, in seconds, when a process cap is full.
 	busyRetryAfter = "10"
@@ -201,7 +201,7 @@ func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key s
 		if env.Kind() == mcpmessage.KindResponse {
 			s.answered(env.ID) // before the upstream reads it: it may ask again at once
 		}
-		if err := sendWithin(r.Context(), s.p, s.timeout, msg); err != nil {
+		if err := sendWithin(r.Context(), s.p, s.timeout, msg, nil); err != nil {
 			s.sendFailed(w, r, err)
 			return
 		}
@@ -519,9 +519,9 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 	// timeout answer is the stream's last message, and the stream ends. The request leaves the session,
 	// so its late answer is one for no waiting request. The process keeps serving the session, unless
 	// it read only a part of the message (Send).
-	timedOut := func() {
+	timedOut := func(why string) {
 		s.dropPost(st)
-		s.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+s.timeout.String())
+		s.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", why+" within "+s.timeout.String())
 		answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
 		if initialize { // nothing was sent yet: a plain JSON answer, without a session ID, and no session
 			reason = "upstream_timeout"
@@ -531,9 +531,9 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		}
 		_ = send(answer.Timeout(method, id))
 	}
-	if err := sendWithin(r.Context(), s.p, s.timeout, msg); err != nil {
+	if err := sendWithin(r.Context(), s.p, s.timeout, msg, nil); err != nil {
 		if errors.Is(err, errNotRead) {
-			timedOut()
+			timedOut(notRead)
 			return
 		}
 		s.dropPost(st)
@@ -598,7 +598,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			succeeded = ok && send(m) && answered
 			return
 		case <-first.elapsed():
-			timedOut()
+			timedOut(noAnswer)
 			return
 		case <-st.done:
 			// The session ended: stdout closed (Process stops a process that does not exit by

@@ -31,19 +31,31 @@ type firstAnswer struct {
 	expired chan struct{}
 }
 
+// Why a request timed out, in the log.
+const (
+	notRead  = "the process did not read the request"
+	noAnswer = "no answer"
+)
+
 // errNotRead is sendWithin's error for a message the process did not read in time.
 var errNotRead = errors.New("stdio: the upstream process did not read the message in time")
 
 // sendWithin is p.Send of a client's message, for at most d (0: while ctx lasts): a process that does
 // not read its stdin holds up every message after the one that fills the pipe (#1325). It bounds a
-// request that untimed lists too: only its answer may stay away.
-func sendWithin(ctx context.Context, p *Process, d time.Duration, msg []byte) error {
+// request that untimed lists too: only its answer may stay away. When ctx ends first, as its client
+// leaves or a gateway's list gives up, sendWithin returns, and a message partly written is finished in
+// what is left of d; written is called then (it may be nil).
+func sendWithin(ctx context.Context, p *Process, d time.Duration, msg []byte, written func()) error {
 	if d <= 0 {
 		return p.Send(ctx, msg)
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, d, errNotRead)
+	until := time.Now().Add(d)
+	ctx, cancel := context.WithDeadlineCause(ctx, until, errNotRead)
 	defer cancel()
-	err := p.Send(ctx, msg)
+	err := p.sendOr(ctx, msg, rest{until: until, done: written})
+	if err == nil {
+		p.touch()
+	}
 	if errors.Is(err, context.DeadlineExceeded) && context.Cause(ctx) == errNotRead {
 		return errNotRead
 	}
