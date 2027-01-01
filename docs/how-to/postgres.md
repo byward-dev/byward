@@ -129,6 +129,7 @@ replica it reached.
 - **A replica that does not take the answer within 5 seconds is gone:** the answer is taken back,
   and the client is told to call the tool again (`-32602`, reason `expired`). If that replica was only
   unresponsive, or cut off from the store, it cancels the call at the upstream once it reads the store again (from v0.11).
+  During the upgrade from v0.10, an answer that a v0.10 replica takes back still leaves the call parked for its 10 minutes.
 - **A relayed call may run on for 10 minutes after its round** (the 10 minutes the call waits for
   its answer): the answer is accepted only within the round, and the replica holding the call gives
   it until then to finish. A call resumed at its own replica has no such bound.

@@ -428,6 +428,7 @@ decides something):
        when it takes it. Before, the round was marked withdrawn and nobody told that replica, so a replica that
        had only been unresponsive kept the call until its park time. An answer already taken is left alone: its
        call goes on. A v0.10 replica takes such a round too: it can't open the missing answer, logs that, and ends the call.
+       An answer that a v0.10 replica takes back still leaves the call parked until its park time.
      - **At shutdown, a call resumed for a relayed answer is cancelled before its session ends,** as a
        parked one is; the sessions do not wait for the store to take its outcome.
      - **No answer says to call again while the call may still run.** The hint of `-32602` says to call
