@@ -68,15 +68,22 @@ func TestEveryIsolationRuleHoldsUnderADirectorysSecondName(t *testing.T) {
 	}
 }
 
-// The plan of the running host reads the real mount table (#1381).
+// The plan of the running host reads the real mount table (#1381). Another process may mount something
+// between two reads, so a difference counts only when it stays.
 func TestTheRunningHostsMountTableIsTheSystems(t *testing.T) {
-	want, err := isolation.ReadMounts()
-	if err != nil {
-		t.Fatal(err)
+	var got, want isolation.Mounts
+	for range 10 {
+		var err, gotErr error
+		want, err = isolation.ReadMounts()
+		got, gotErr = hostIsolation().mounts()
+		if err != nil || gotErr != nil {
+			t.Fatalf("reading the mount table: %v; through the host: %v", err, gotErr)
+		}
+		if reflect.DeepEqual(got, want) {
+			return
+		}
 	}
-	if got, err := hostIsolation().mounts(); err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("mount table %+v (%v), want the system's, %+v", got, err, want)
-	}
+	t.Errorf("mount table %+v, want the system's, %+v", got, want)
 }
 
 // A second mount at a default path itself is the same directory on disk, and still the mount to remove
