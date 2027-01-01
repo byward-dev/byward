@@ -332,7 +332,7 @@ func TestTwoCallsOnOneStdioProcessEachGetTheirOwnQuestionAndAnswer(t *testing.T)
 }
 
 // #1403: a call whose 2025-11-25 process acts on it and exits before the call is written whole fails, and is
-// not sent again: the process may have run it, as this one did. The call is larger than a pipe, so it is never
+// not sent again, nor its client told to (#1373): the process may have run it, as this one did. The call is larger than a pipe, so it is never
 // written whole.
 func TestACallAStdioProcessHadAPartOfWhenItExitedIsNotSentAgain(t *testing.T) {
 	bin, err := fakeStdio()
@@ -343,9 +343,10 @@ func TestACallAStdioProcessHadAPartOfWhenItExitedIsNotSentAgain(t *testing.T) {
 	access, _ := e.tokenFor(gatewayResource)
 	e.gatewayProbe(access, "a", "env", "") // opens the session the call goes to
 	before := e.processesStarted("a")
-	a := readAnswer(t, e.modern(access, "tools/call", "a_env", func(p map[string]any) { p["arguments"] = map[string]any{"pad": strings.Repeat("a", 256<<10)} }))
-	if a.Error == nil && !a.Result.IsError {
-		t.Errorf("the call got %+v, want an error", a)
+	w := e.modern(access, "tools/call", "a_env", func(p map[string]any) { p["arguments"] = map[string]any{"pad": strings.Repeat("a", 256<<10)} })
+	a := readAnswer(t, w)
+	if told := "The upstream a is temporarily unavailable; the call may have run: check before calling again."; a.Error == nil && !a.Result.IsError || !strings.Contains(w.Body.String(), told) {
+		t.Errorf("the call got %s, want an error saying %q", w.Body, told)
 	}
 	acted := func() (n int) {
 		for _, rec := range logsink.Records[struct{ Msg, Upstream, Line string }](t, e.logs.String()) {

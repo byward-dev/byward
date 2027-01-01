@@ -189,8 +189,8 @@ func stateOf(params map[string]json.RawMessage) (string, bool) {
 func (g *Gateway) park(w http.ResponseWriter, req request, k *Kind, e *entry, name string, x *exchange, ask []byte) {
 	p := &parked{x: x, id: randomID(), caller: req.caller, method: k.call, name: name, upstream: e.upstream, original: e.original, k: k}
 	out, ok := g.hold(req.r.Context(), p, ask, req.id)
-	if !ok {
-		g.fail(w, req, k, p.upstream, FailedUnavailable)
+	if !ok { // its upstream got the call
+		g.failRan(w, req, k, p.upstream, FailedUnavailable)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

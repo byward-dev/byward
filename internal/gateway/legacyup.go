@@ -291,7 +291,7 @@ func (st *upstreamState) send(c conn, req request, method string, params map[str
 	if e, ok := c.u.sealedIn(req.sealed); ok {
 		s, err := st.adopt(req, e.ID)
 		if err != nil {
-			return response{}, err
+			return response{notRun: true}, err
 		}
 		if s != nil {
 			res, gone, err := st.callIn(c, req, s, method, params, limit)
@@ -305,8 +305,8 @@ func (st *upstreamState) send(c conn, req request, method string, params map[str
 	}
 	for reopened := false; ; reopened = true {
 		s, err := st.session(c, req)
-		if err != nil {
-			return response{}, err
+		if err != nil { // not sent, or only in a session that had ended: a 404 did not run it
+			return response{notRun: true}, err
 		}
 		res, gone, err := st.callIn(c, req, s, method, params, limit)
 		if !gone {
@@ -314,7 +314,7 @@ func (st *upstreamState) send(c conn, req request, method string, params map[str
 		}
 		st.forget(s)
 		if reopened {
-			return response{}, errors.New("it ended the reopened session too")
+			return response{notRun: true}, errors.New("it ended the reopened session too")
 		}
 	}
 }
@@ -677,12 +677,13 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 	sub, err := legacyRequest(ctx, s, http.MethodPost, body)
 	if err != nil {
 		cancel()
-		return response{}, false, err
+		return response{notRun: true}, false, err
 	}
 	sentFor(sub, req.r)
 	watched, failure := answer.WatchFailure(sub.Context()) // this request's own, never one sent on its way (postAck)
+	watched, notRun := answer.WatchNotRun(watched)
 	sub = sub.WithContext(watched)
-	x := &exchange{st: st, failure: failure, c: c, s: s, id: id, method: method, caller: req.caller, r: req.r, ctx: ctx, cancel: cancel, client: req.r.Context(), unbind: func() bool { return false },
+	x := &exchange{st: st, failure: failure, notRun: notRun, c: c, s: s, id: id, method: method, caller: req.caller, r: req.r, ctx: ctx, cancel: cancel, client: req.r.Context(), unbind: func() bool { return false },
 		limit: limit, events: make(chan event, 2), resume: make(chan struct{}, 1)}
 	if mayPark {
 		x.unbind = context.AfterFunc(req.r.Context(), cancel)
@@ -746,6 +747,7 @@ type exchange struct {
 	sw      *stream
 	limit   int64
 	failure func() string // why byward answered it in the upstream's place (answer.WatchFailure)
+	notRun  func() bool   // whether its upstream is known not to have run it (answer.WatchNotRun)
 	handled chan struct{} // closed once the upstream's handler returned
 	events  chan event    // the reader's: an ask, then the answer; room for both, so the reader never blocks on a call that ended
 	resume  chan struct{} // the client's answer went to the upstream: the reader goes on
@@ -857,6 +859,7 @@ func (x *exchange) finish(ev event) (response, error) {
 	res := ev.res
 	res.failed = x.failure()
 	if ev.err != nil {
+		res.notRun = x.notRun()
 		if x.sw.over.Load() { // an answer read within the bound stands, whatever the upstream writes after it
 			return res, fmt.Errorf("%w: its answer is over %d bytes", errOverLimit, x.limit)
 		}

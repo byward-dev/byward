@@ -546,7 +546,11 @@ func (g *Gateway) forward(w http.ResponseWriter, req request, k *Kind, name stri
 	res, err := g.upstream(e.upstream).send(sub, k.call, params, e.original, g.c.MaxCallBytes)
 	if err != nil {
 		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", e.upstream, "error", err)
-		g.fail(w, req, k, e.upstream, cmp.Or(res.failed, failedReason(busy())))
+		fail := g.failRan
+		if res.notRun {
+			fail = g.fail
+		}
+		fail(w, req, k, e.upstream, cmp.Or(res.failed, failedReason(busy())))
 		return
 	}
 	if res.asked != nil {
@@ -555,7 +559,7 @@ func (g *Gateway) forward(w http.ResponseWriter, req request, k *Kind, name stri
 	}
 	if res, err = g.carryState(req, k, e, name, res); err != nil {
 		g.c.Log.WarnContext(req.r.Context(), "gateway: an upstream's requestState not carried", "upstream", e.upstream, "error", err)
-		g.fail(w, req, k, e.upstream, FailedUnavailable)
+		g.failRan(w, req, k, e.upstream, FailedUnavailable) // its upstream got the call
 		return
 	}
 	g.failed(req, k, res.failed)
@@ -579,10 +583,14 @@ func unavailable(id json.RawMessage, k *Kind, upstream string) []byte {
 	return answer.JSONRPC(k.call, id, "The upstream "+upstream+" is temporarily unavailable; try again later.", nil)
 }
 
-// unavailableRan is unavailable for a call whose client's answer went to its upstream, or may have: the
-// call may have run, so its client is not told to try again (#1370).
+// unavailableRan is unavailable for a call its upstream may have run: a tool may act, so its client is
+// not told to try again (#1370, #1373). A prompt or resource is only read, so it may be: the rule of
+// answer.Timeout (a second copy).
 func unavailableRan(id json.RawMessage, k *Kind, upstream string) []byte {
-	return answer.JSONRPC(k.call, id, "The upstream "+upstream+" is temporarily unavailable; the call may have run: check before calling again.", nil)
+	if k != Tools {
+		return unavailable(id, k, upstream)
+	}
+	return answer.JSONRPC(k.call, id, "The upstream "+upstream+" is temporarily unavailable; "+answer.MayHaveRun+".", nil)
 }
 
 // Why a call is answered unavailable: a closed set, for the audit's reason (§15 as amended, #1252).

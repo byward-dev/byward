@@ -207,7 +207,7 @@ func TestATimedOutToolCallGetsAToolResultWithIsError(t *testing.T) {
 			b, res := call(t)
 			ev := eventsOf(t, res)
 			b.expire(t)
-			const want = `{"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server did not answer in time; try again later, or ask your operator.","type":"text"}],"isError":true,"resultType":"complete"}}`
+			const want = `{"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server did not answer in time; the call may have run: check before calling again, or ask your operator.","type":"text"}],"isError":true,"resultType":"complete"}}`
 			if got := ev.all(); len(got) != 1 || got[0] != want {
 				t.Fatalf("events %q, want the relay's tool result with isError: the model reads it", got)
 			}

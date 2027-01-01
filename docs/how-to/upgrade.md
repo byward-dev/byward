@@ -198,17 +198,19 @@ For a stdio upstream only. No setting has to change.
 
 ## v0.11: answers that no longer say "try again later"
 
-For gateway mode. Nothing stops, and no setting has to change. A resumed tool call, prompt or resource that may have
-reached its upstream is no longer answered with the advice to call again, since that could run a tool twice. Change
-a script, a prompt or a log search that matches the old text:
+Nothing stops, and no setting has to change. A tool call that may have run is no longer answered with the advice to
+call it again, since that could run the tool twice. The timeout answer also changes at a direct resource, over HTTP
+and stdio; the others are a gateway resource's. Change a script, a prompt or a log search that matches the old text:
 
-| Answer to a resumed call | Until v0.10 | From v0.11, when the call may have run |
+| Answer | Until v0.10 | From v0.11, when the call may have run |
 |---|---|---|
-| Its upstream fails | `The upstream X is temporarily unavailable; try again later.` | `The upstream X is temporarily unavailable; the call may have run: check before calling again.` |
+| The upstream does not answer a `tools/call` in time | `The upstream MCP server did not answer in time; try again later, or ask your operator.` | `The upstream MCP server did not answer in time; the call may have run: check before calling again, or ask your operator.` |
+| A gateway resource's upstream fails a `tools/call` | `The upstream X is temporarily unavailable; try again later.` | `The upstream X is temporarily unavailable; the call may have run: check before calling again.` |
 | A spent `requestState` | `call the tool again without requestState` | `the call may have run, or may still be running: check before calling the tool again` |
 | An expired or unreadable `requestState` | `call the tool again without requestState` | `if you already answered it, the call may have run: check first; otherwise call the tool again without requestState` |
 
-The code `-32602`, `data.reason` and the audit's `reason` are unchanged.
+The old text stays for a tool call that did not run, and for a prompt or resource whose upstream fails or does not
+answer in time. The code `-32602`, `data.upstreamTimeout`, `data.reason` and the audit's `reason` are unchanged.
 
 ## v0.11: finding a restore of the store
 

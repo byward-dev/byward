@@ -39,6 +39,9 @@ type response struct {
 	// with an answer or, beside an error, with a status the gateway answers unavailable; empty for the
 	// upstream's own answer.
 	failed string
+	// notRun, beside an error, is that the upstream is known not to have run the request: it was never
+	// sent, was refused (answer.MarkNotRun), or went to a session that had ended. False is "may have run".
+	notRun bool
 }
 
 // withID is r as the answer to the client's request id.
@@ -64,7 +67,7 @@ var errNoAnswer = errors.New("it gave no answer to the request")
 // JSON-RPC error with the HTTP status MCP gives it is the upstream's answer (errorStatus, #1366).
 func (c conn) send(req request, method string, params map[string]json.RawMessage, name string, limit int64) (response, error) {
 	if legacy, err := c.u.st.isLegacy(c, req); err != nil {
-		return response{}, err
+		return response{notRun: true}, err
 	} else if legacy { // a 2025-11-25 upstream, in a session of the caller's own (ADR-0036 §3)
 		res, err := c.u.st.send(c, req, method, params, limit)
 		if !errors.Is(err, errAnsweredAsVersion) {
@@ -75,21 +78,22 @@ func (c conn) send(req request, method string, params map[string]json.RawMessage
 	}
 	sub, err := c.request(req, method, params, name)
 	if err != nil {
-		return response{}, err
+		return response{notRun: true}, err
 	}
 	ctx, failure := answer.WatchFailure(sub.Context()) // this request's own, never its probe's
 	ctx, byward := answer.WatchProxyAnswer(ctx)
+	ctx, notRun := answer.WatchNotRun(ctx)
 	w, err := c.captured(sub.WithContext(ctx), limit)
 	if err != nil {
-		return response{failed: failure()}, err
+		return response{failed: failure(), notRun: notRun()}, err
 	}
 	res, err := readAnswer(w.header.Get("Content-Type"), &w.body, subID, nil)
 	code, own := errorCode(res.Error), !byward()
 	switch {
+	case own && code == mcpmessage.CodeUnsupportedVersion: // with any status: the version byward chose for this request, nothing its client can change
+		return response{failed: failure(), notRun: notRun() || listsVersions(res.Error)}, errors.New("it does not speak " + Version)
 	case w.status != http.StatusOK && (!own || err != nil || errorStatus(code) != w.status):
-		return response{failed: failure()}, fmt.Errorf("it answered HTTP %d", w.status)
-	case own && code == mcpmessage.CodeUnsupportedVersion: // the version byward chose for this request: nothing its client can change
-		return response{}, errors.New("it does not speak " + Version)
+		return response{failed: failure(), notRun: notRun()}, fmt.Errorf("it answered HTTP %d", w.status)
 	case own && (w.status != http.StatusOK || code == codeMissingCapability || code == mcpmessage.CodeHeaderMismatch): // 200 is all the stdio bridge, or a stream already begun, can send
 		res.status = errorStatus(code)
 	}

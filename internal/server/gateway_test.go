@@ -659,8 +659,8 @@ func TestOneGatewayUpstreamsAdmissionDoesNotStallAnother(t *testing.T) {
 	for range MaxInFlight {
 		<-held
 	}
-	if call := readAnswer(t, e.modern(access, "tools/call", "a_x")); !call.Result.IsError {
-		t.Errorf("a's next call with its slots taken: %+v, want the proxy's isError answer", call)
+	if call := readAnswer(t, e.modern(access, "tools/call", "a_x")); !call.Result.IsError || len(call.Result.Content) != 1 || call.Result.Content[0].Text != "The upstream a is temporarily unavailable; try again later." {
+		t.Errorf("a's next call with its slots taken: %+v, want the proxy's isError answer, to try again: it was not sent (#1373)", call)
 	}
 	recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled) // the held calls have none yet, so the last is that call's
 	if r := recs[len(recs)-1]; r["mcp_tool"] != "x" || r["upstream"] != "a" || r["outcome"] != audit.Failure || r["reason"] != "busy" {

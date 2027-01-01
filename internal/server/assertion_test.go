@@ -32,6 +32,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // asserting is the proxy, wired as in production, in front of a fake HTTP upstream.
@@ -226,9 +227,10 @@ func TestARequestWithoutAnIdentityNeverReachesTheUpstream(t *testing.T) {
 	reached := false
 	h := withAssertion(m, slog.New(slog.DiscardHandler), http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", nil))
-	if rec.Code != http.StatusInternalServerError || reached {
-		t.Fatalf("status %d, reached the upstream: %v", rec.Code, reached)
+	ctx, notRun := answer.WatchNotRun(t.Context())
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", nil))
+	if rec.Code != http.StatusInternalServerError || reached || !notRun() {
+		t.Fatalf("status %d, reached the upstream: %v, marked as not run: %v", rec.Code, reached, notRun())
 	}
 }
 

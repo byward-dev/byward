@@ -72,7 +72,7 @@ func TestStalledUpstreamIsAnsweredAndDropped(t *testing.T) {
 		wantBody              string // substring; "" means empty body
 	}{
 		{"tools/call: tool error the model can read", "POST", toolsCall, 200,
-			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"` + answer.TimeoutMessage + `","type":"text"}],"isError":true,"resultType":"complete"}}`},
+			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server did not answer in time; the call may have run: check before calling again, or ask your operator.","type":"text"}],"isError":true,"resultType":"complete"}}`},
 		{"another method: JSON-RPC error", "POST", `{"jsonrpc":"2.0","id":"a-1","method":"tools/list"}`, 200,
 			`{"error":{"code":-32603,"data":{"upstreamTimeout":true},"message":"` + answer.TimeoutMessage + `"},"id":"a-1","jsonrpc":"2.0"}`},
 		{"notification: accepted", "POST", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, 202, ""},
@@ -86,9 +86,13 @@ func TestStalledUpstreamIsAnsweredAndDropped(t *testing.T) {
 			h, logs, dropped := stalled(t)
 			ctx, byward := answer.WatchProxyAnswer(t.Context())
 			ctx, failure := answer.WatchFailure(ctx)
+			ctx, notRun := answer.WatchNotRun(ctx)
 			w := serveStalled(t, h, httptest.NewRequestWithContext(ctx, c.method, "/mcp", strings.NewReader(c.reqBody)))
 			if !byward() { // the gateway's era probe reads nothing of the upstream's in it (#1205)
 				t.Error("the timeout answer is not marked as byward's own")
+			}
+			if notRun() {
+				t.Error("marked as not run, though the upstream got it (#1373)")
 			}
 			if failure() != "upstream_timeout" {
 				t.Errorf("failed as %q, want upstream_timeout (#1261)", failure())
@@ -155,7 +159,7 @@ func (netTimeout) Temporary() bool { return true }
 
 func TestOnlyATimeoutAfterTheRequestWasWrittenIsAHeaderTimeout(t *testing.T) {
 	written := func(ctx context.Context) context.Context {
-		ctx = traceWrite(ctx)
+		ctx = traceSent(ctx)
 		httptrace.ContextClientTrace(ctx).WroteRequest(httptrace.WroteRequestInfo{})
 		return ctx
 	}
@@ -169,7 +173,7 @@ func TestOnlyATimeoutAfterTheRequestWasWrittenIsAHeaderTimeout(t *testing.T) {
 	}{
 		{"timeout after the request was written", written(context.Background()), netTimeout{}, true},
 		{"wrapped timeout after the request was written", written(context.Background()), &url.Error{Op: "Post", URL: "u", Err: netTimeout{}}, true},
-		{"dial or TLS timeout: the request was never written", traceWrite(context.Background()), netTimeout{}, false},
+		{"dial or TLS timeout: the request was never written", traceSent(context.Background()), netTimeout{}, false},
 		{"untraced request", context.Background(), netTimeout{}, false},
 		{"client went away", written(gone), netTimeout{}, false},
 		{"connection refused", written(context.Background()), errors.New("dial tcp: connection refused"), false},

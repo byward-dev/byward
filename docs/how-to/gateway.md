@@ -310,6 +310,10 @@ store staying where they are.
   it, `downstream_token_refused`. An upstream that already fails the caller's list so gives
   `upstream_unavailable`, or `unknown_tool` when byward has no earlier list of it for the caller
   ([observability](../reference/observability.md)).
+- **A tool call answered that its upstream is unavailable or did not answer in time:** the answer says "the
+  call may have run: check before calling again" when the upstream may have run it, and "try again later"
+  only when it did not, such as when byward could not connect. Look at the upstream's own log to see
+  whether the tool ran. For a prompt or resource it always says "try again later".
 
 ## 6. See who can reach which tool
 

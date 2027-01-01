@@ -370,6 +370,19 @@ func errorCode(e json.RawMessage) int {
 	return v.Code
 }
 
+// listsVersions reports whether an mcpmessage.CodeUnsupportedVersion error names the versions its server
+// speaks, as MCP 2026-07-28 requires of a refused version. One that names none may be a tool's own error,
+// passed on by a server in between, so it doesn't show that the call wasn't run (#1373).
+// stdio.answersModern reads the same list, for a server's era.
+func listsVersions(e json.RawMessage) bool {
+	var v struct {
+		Data struct {
+			Supported []string `json:"supported"`
+		} `json:"data"`
+	}
+	return json.Unmarshal(e, &v) == nil && len(v.Data.Supported) > 0
+}
+
 // unmarshalIfSet reads raw into v, and reports whether it could; a field that is absent (nil) is
 // read as empty, as a struct field is.
 func unmarshalIfSet(raw json.RawMessage, v any) bool {

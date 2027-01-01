@@ -210,6 +210,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 			status := res.StatusCode
 			c, _ := ctx.Value(captureKey{}).(*capture)
 			answer.MarkProxyAnswer(ctx, answer.FailedRefused) // whatever translate makes of it: the status the upstream gave is gone
+			answer.MarkNotRun(ctx)
 			o := translate(res, c)
 			hint := "upstream denied the proxy's identity; check the roles or groups it requires"
 			if status == http.StatusUnauthorized {
@@ -243,6 +244,9 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 				log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no response headers within "+o.headerTimeout.String()+"; "+string(out))
 				return
 			}
+			if neverSent(r.Context()) {
+				answer.MarkNotRun(r.Context())
+			}
 			// A request whose context ended before the upstream answered is not an upstream error, so
 			// it is not logged as one, whatever error the transport saw (#527): 503 if the proxy is
 			// shutting down, else 499 for a client that went away (shutdown.AnswerIfEnded). A case that
@@ -262,7 +266,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 		if r.Body != nil && r.Body != http.NoBody {
 			r.Body = readCloser{io.TeeReader(r.Body, c), r.Body}
 		}
-		ctx, cancel := cancellable(traceWrite(context.WithValue(r.Context(), captureKey{}, c)))
+		ctx, cancel := cancellable(traceSent(context.WithValue(r.Context(), captureKey{}, c)))
 		defer cancel(nil)
 		keepBodyFlowing(w, r, log)
 		// ReverseProxy's own error lines get no request, so each request has its own copy whose

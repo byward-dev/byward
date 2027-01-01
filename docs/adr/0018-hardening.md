@@ -86,7 +86,8 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
   headers have arrived. A request that times out is answered as in ADR-0025: a `tools/call` gets a tool result
   with `isError`, another request a JSON-RPC error `-32603` with `data.upstreamTimeout`, a notification 202, a
   non-`POST` 405, and a request whose `id` is unknown 504. Its in-flight slot is freed and the upstream request
-  is dropped.
+  is dropped. _Amended 2027-01-01 (#1373):_ the upstream got the request, so a `tools/call` is told that it may
+  have run and to check before calling again, no longer to try again later; another request still is.
 - **§7 stdio request timeout (#721):** `BYWARD_STDIO_REQUEST_TIMEOUT`, with the same default and bounds, bounds the
   wait for a stdio upstream's first message on a request; once one arrives, the answer is not limited. A request
   that waits longer gets the relay's answer above (`internal/upstream/answer`), as the last event of its stream,

@@ -725,7 +725,7 @@ func TestAResumedCallWhoseUpstreamThenFailsIsUnavailable(t *testing.T) {
 // ahead, so every state would be expired), is not answered input_required: its client gets
 // unavailable in its kind's shape, and the call is cancelled at the upstream. So is one that cannot
 // be parked at a later round, the box's clock moving ahead only once its client has answered the
-// first (#1252).
+// first (#1252). Its upstream got the call either way, so a tool may have run (#1373).
 func TestACallThatCannotBeParkedIsUnavailable(t *testing.T) {
 	for _, pk := range parkKinds {
 		for _, later := range []bool{false, true} {
@@ -750,6 +750,9 @@ func TestACallThatCannotBeParkedIsUnavailable(t *testing.T) {
 					out = served(g, "tid:oid", pk.k.call, resumeOf(pk.call, inputRequired(t, out), "1"), elicits(`{}`))
 				}
 				unavailableIn(t, pk, out, ev)
+				if text := answerText(out); !strings.Contains(text, toldRan(pk.k)) {
+					t.Errorf("answered %s, want %q in it", text, toldRan(pk.k))
+				}
 				endedAtUpstream(t, l)
 			})
 		}
