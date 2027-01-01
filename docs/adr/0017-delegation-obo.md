@@ -195,9 +195,11 @@ the second. Microsoft evaluates a Conditional Access policy on the downstream AP
 - **In a gateway resource,** a user's sign-ins share the upstreams' lists (ADR-0036 §20). At an upstream with downstream
   tokens, a list that failed for one sign-in, whatever the reason, is not taken for another, which fetches its own: the
   IdP or the upstream may refuse one and not the other. Each sign-in's own failure is kept as before. So such an upstream,
-  when it is down, is asked once per sign-in, not once per user.
+  when it is down, is asked once per sign-in, not once per user. And each time one sign-in's list fails, the others fetch
+  theirs once more, so a refused one that keeps listing costs the others a list each time.
 - **The GET stream of a 2025-11-25 upstream's session** (ADR-0036 §3) is the user's. It opens as the sign-in whose request
-  the upstream answered last, never as one that is only asking and may be refused.
+  the upstream answered last, so a refused one doesn't take it over. Only a session sealed into a 2025-11-25 client's own
+  (ADR-0036 §10) starts, at each replica, as the first sign-in that asks there, until the upstream has answered one.
 - **A stdio process serves all of a user's sign-ins,** and gets the token of the one it served last (ADR-0029). When two of
   them use one process at once, a call can be served with the other's token. Both are sign-ins the access gate let in, and each
   token was granted by the IdP, but not for that call's sign-in. _Rejected:_ a process per sign-in, which multiplies the

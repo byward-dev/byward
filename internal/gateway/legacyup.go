@@ -106,7 +106,7 @@ type legacySession struct {
 	used     time.Time
 	inUse    int
 	ids      atomic.Int64       // the last request ID: 2025-11-25 never reuses one in a session
-	identity *resource.Identity // the caller's newest, for a DELETE and a GET outside its requests; holds no credential
+	identity *resource.Identity // the caller's sign-in the upstream answered last (usedBy), for a DELETE and a GET outside its requests; holds no credential
 	key      string             // its key in upstreamState.sessions: the caller's, and whether it declared elicitation
 	elicit   bool               // it declared elicitation: its client answers one, and a routed call may park on it (park.go)
 	url      string
@@ -399,7 +399,7 @@ func (st *upstreamState) adopt(req request, id string) (*legacySession, error) {
 	return s, nil
 }
 
-// usedBy keeps req's identity as s's newest, for its DELETE and its GET listener, which are sent
+// usedBy keeps req's identity as s's, for its DELETE and its GET listener, which are sent
 // outside the caller's requests; st.mu is held, or s is not yet shared. Until the upstream has answered req,
 // another of the caller's sign-ins that s already has stays: req's may be refused its downstream token,
 // and s's GET would be refused with it (#1310).

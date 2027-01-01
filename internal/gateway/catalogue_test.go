@@ -139,6 +139,15 @@ func TestAFailedListIsOneSignInsWhereEachHasItsOwnToken(t *testing.T) {
 			if call("one") || asked() != before {
 				t.Fatalf("the sign-in's second call asked the upstream %d times more, want its failure kept", asked()-before)
 			}
+			clock.Advance(g.c.CacheFor)
+			call("three") // one's failure is past its time, so the list no longer holds it: the sign-ins it remembers stay few
+			want := 0
+			if own {
+				want = 1
+			}
+			if l := g.lists.get(listKey{"user\x00u", "a", Tools}); len(l.failedFor) != want {
+				t.Errorf("the failed list holds %d sign-ins, want %d", len(l.failedFor), want)
+			}
 			up.setDown(false)
 			if got := call("two"); got != own {
 				t.Errorf("another sign-in's call succeeded = %v, want %v", got, own)
