@@ -193,7 +193,7 @@ at most about 10 s.)
 When PostgreSQL has stopped answering without closing its connections, as in a network fault, closing the
 store is slow. An idle replica usually exits after about 19 s and logs nothing about it. When the 23 s are over
 first, byward logs `closing the store timed out` and exits; the exit code doesn't change. It logs the same when
-an earlier step used up the 23 s.
+an earlier step used up the 23 s. (From v0.11; before, the close had no limit, and an exit could take longer than 25 s.)
 
 A runtime that kills the process before the 25 s are over can cut short:
 - a sign-in callback still talking to the IdP (bounded at 20 s);
