@@ -631,28 +631,41 @@ func (s *session) listen(w http.ResponseWriter, r *http.Request, end *resource.T
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
-	defer s.clearListen(st)
+	primed := mcpstream.Primable(r)
+	tok := end.Stream(r.Context(), primed)
+	defer tok.Stop()
+	var held []byte // the message in hand, not written
+	reason, keep := "client_disconnected", false
+	defer func() { s.clearListen(st, held, reason, keep) }()
+	ended := func() bool {
+		if !tok.Ended() {
+			return false
+		}
+		reason, keep = "token_ended", !tok.Revoked()
+		return true
+	}
 	// Before the stream starts, so a client that sees it start already has a running timer.
 	q := newQuiet(s.p.clock)
 	defer q.stop()
-	tok := end.Stream(r.Context())
-	defer tok.Stop()
 	sse := mcpstream.Start(r.Context(), w)
+	if primed && sse.Prime() != nil {
+		return
+	}
 	for {
 		select {
 		case m := <-st.out:
-			if tok.Ended() {
-				s.undeliverable(m, "token_ended")
+			if ended() {
+				held = m
 				return
 			}
 			q.writing()
 			if sse.Write(m) != nil {
-				s.undeliverable(m, "client_disconnected")
+				held = m
 				return
 			}
 			s.refill(st)
 		case <-tok.Due():
-			if tok.Ended() {
+			if ended() {
 				return
 			}
 		case <-q.elapsed():
@@ -764,20 +777,54 @@ func (s *session) refillLocked(st *stream) {
 	}
 }
 
-func (s *session) clearListen(st *stream) {
+// clearListen takes the GET stream st, which has ended, off the session. What it did not write, held (nil for
+// none) and then the rest of its buffer, is undeliverable for reason. With keep, its notifications wait for the
+// next GET stream instead, ahead of those already queued, unless a newer stream has replaced it. A request of the
+// upstream's is never kept: as one that comes while no stream is open, it is answered at once, since the
+// client may not come back and the upstream would wait.
+func (s *session) clearListen(st *stream, held []byte, reason string, keep bool) {
+	var left [][]byte
+	if held != nil {
+		left = append(left, held)
+	}
 	s.mu.Lock()
+	for drained := false; !drained; { // under mu, so nothing newer is queued before these are
+		select {
+		case m := <-st.out:
+			left = append(left, m)
+		default:
+			drained = true
+		}
+	}
+	if keep && s.getStream == st && !s.ended {
+		var kept [][]byte
+		kept, left = notifications(left)
+		s.queue = append(kept, s.queue...)
+	}
+	over := max(0, len(s.queue)-maxQueued)
+	s.queue = s.queue[over:]
 	if s.getStream == st {
 		s.getStream = nil
 	}
 	s.mu.Unlock()
-	for {
-		select {
-		case m := <-st.out:
-			s.undeliverable(m, "client_disconnected")
-		default:
-			return
+	for range over {
+		s.log.Warn("upstream notification dropped", "reason", "queue_full")
+	}
+	for _, m := range left {
+		s.undeliverable(m, reason)
+	}
+}
+
+// notifications splits msgs, the upstream's, into its notifications and the rest, each in order.
+func notifications(msgs [][]byte) (notes, rest [][]byte) {
+	for _, m := range msgs {
+		if env, err := mcpmessage.ParseEnvelope(m); err == nil && env.Kind() == mcpmessage.KindNotification {
+			notes = append(notes, m)
+		} else {
+			rest = append(rest, m)
 		}
 	}
+	return notes, rest
 }
 
 // pump routes every upstream message until stdout closes, then ends the session.

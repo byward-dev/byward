@@ -1,12 +1,15 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/resource"
 )
 
@@ -29,18 +32,27 @@ func cancellable(ctx context.Context) (context.Context, context.CancelCauseFunc)
 }
 
 // endWithToken makes res, the answer to a long-lived request, end as if the upstream had ended it once
-// its token has: the client then sees a stream that is over, not one that broke, and opens another.
+// its token has: the client then sees a stream that is over, not one that broke, and opens another. A
+// stream it can prime starts with byward's event ID, before anything the upstream sends.
 func endWithToken(res *http.Response, end *resource.TokenEnd) {
 	ctx := res.Request.Context()
 	cancel, ok := ctx.Value(cancelKey{}).(context.CancelCauseFunc)
 	if end == nil || !ok || !longLived(res.Request) {
 		return
 	}
-	tok := end.Stream(ctx)
+	primed := primable(res)
+	tok := end.Stream(ctx, primed)
 	if tok == nil {
 		return
 	}
-	res.Body = tokenBody{res.Body, ctx}
+	body := res.Body
+	res.Body = tokenBody{body, ctx}
+	if primed { // in front of tokenBody: the client gets the event even if its token ended before the upstream's headers came
+		first := mcpstream.PrimingEvent(res.Request.Header.Get(mcpstream.LastEventID)) // the outbound request's: the upstream's own ID, if any
+		res.Body = readCloser{io.MultiReader(bytes.NewReader(first), res.Body), body}
+		res.Header.Del("Content-Length")
+		res.ContentLength = -1
+	}
 	go func() {
 		defer tok.Stop()
 		for !tok.Ended() { // the first time at once: the upstream may have sent its headers long after the request
@@ -52,6 +64,13 @@ func endWithToken(res *http.Response, end *resource.TokenEnd) {
 		}
 		cancel(errTokenEnded)
 	}()
+}
+
+// primable reports whether byward can put its priming event in front of res: an event stream in plain
+// bytes, which answers a GET that may be primed.
+func primable(res *http.Response) bool {
+	ct, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	return res.StatusCode == http.StatusOK && ct == "text/event-stream" && res.Header.Get("Content-Encoding") == "" && mcpstream.Primable(res.Request)
 }
 
 // longLived reports whether r's answer may be a stream held open for as long as the client listens: a

@@ -3,10 +3,12 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,8 +54,8 @@ func guardedBy(g http.Handler, v tokenSubject) http.Handler {
 	return resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, v, nil, typed(g))
 }
 
-// get sends a GET for subject with session sid ("" for none).
-func get(t *testing.T, srv *httptest.Server, subject, sid string) *http.Response {
+// get sends a GET for subject with session sid ("" for none), its headers changed by edits.
+func get(t *testing.T, srv *httptest.Server, subject, sid string, edits ...func(http.Header)) *http.Response {
 	t.Helper()
 	r, _ := http.NewRequest(http.MethodGet, srv.URL+"/mcp", nil)
 	r.Header.Set("Authorization", "Bearer "+subject)
@@ -61,6 +63,9 @@ func get(t *testing.T, srv *httptest.Server, subject, sid string) *http.Response
 	if sid != "" {
 		r.Header.Set(mcpsession.Header, sid)
 		r.Header.Set("MCP-Protocol-Version", LegacyVersion)
+	}
+	for _, edit := range edits {
+		edit(r.Header)
 	}
 	resp, err := srv.Client().Do(r)
 	if err != nil {
@@ -70,15 +75,17 @@ func get(t *testing.T, srv *httptest.Server, subject, sid string) *http.Response
 	return resp
 }
 
-// openStream opens subject's GET stream in session sid and returns the data of its events as they come;
-// the channel closes when the stream ends.
+// openStream opens subject's GET stream in session sid and returns the data of its events as they come, after
+// the priming event each starts with; the channel closes when the stream ends.
 func openStream(t *testing.T, srv *httptest.Server, subject, sid string) <-chan string {
 	t.Helper()
 	resp := get(t, srv, subject, sid)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
 		t.Fatalf("GET: %d %v", resp.StatusCode, resp.Header)
 	}
-	return ssedata.Read(resp.Body)
+	data := ssedata.Read(resp.Body)
+	ssedata.Primed(t, data, 5*time.Second)
+	return data
 }
 
 // next is the next event of data, "" when the stream ended; the test fails after 5 s without one.
@@ -209,6 +216,31 @@ func TestAStreamEndsWhenItsCallersTokenExpires(t *testing.T) {
 		t.Fatalf("event %s, want the stream to end", d)
 	}
 	waitFor(t, func() bool { return g.c.Changes.subscribers() == 0 })
+}
+
+// Each stream starts with an event ID of byward's never given before, whether or not its GET names a version
+// or the client's last ID: a client that counts ended streams without one as failures keeps its session.
+func TestEachStreamStartsWithANewEventID(t *testing.T) {
+	g, _ := legacyGateway(t, legacyRing(t), time.Now)
+	g.c.Changes = NewHub()
+	srv := streamServer(t, g, 100*time.Millisecond)
+	sid := initialized(t, g, "alice")
+	seen, last := map[string]bool{}, ""
+	for _, edit := range []func(http.Header){
+		func(http.Header) {},
+		func(h http.Header) { h.Del("MCP-Protocol-Version") },
+		func(h http.Header) { h.Set("Last-Event-ID", last) },
+	} {
+		body, err := io.ReadAll(get(t, srv, "alice", sid, edit).Body) // to its token's end
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, ok := strings.CutPrefix(strings.TrimSuffix(string(body), "\ndata: \n\n"), "id: byw_ev_")
+		if !ok || strings.ContainsAny(id, ".\n") || seen[id] {
+			t.Fatalf("stream %q after IDs %v, want only a priming event with a new ID", body, seen)
+		}
+		seen[id], last = true, "byw_ev_"+id
+	}
 }
 
 // A stream outlives its caller's token's expiry until new requests with the token are refused: ended sooner,

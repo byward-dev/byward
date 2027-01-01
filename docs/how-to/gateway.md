@@ -448,7 +448,7 @@ resource, not one per team.
   `ttlMs` has passed; a 2025-11-25 client, whose lists carry no `ttlMs`, when it next lists. The
   client is not told of a change that:
   - any upstream makes while the client has no stream open, such as between its token's expiry and its
-    reconnect ([#1349](https://github.com/byward-dev/byward/issues/1349));
+    reconnect, about a second later ([#1349](https://github.com/byward-dev/byward/issues/1349));
   - a 2025-11-25 upstream makes once the caller's token has expired, or once the caller has sent it no
     request for 10 minutes, even while the client's own stream is open: byward's session with it, or its `GET`
     stream there, has ended. The caller's next request there starts it again; a client that only opens its
@@ -466,17 +466,10 @@ resource, not one per team.
 - **Resource subscriptions, argument completion and log levels are not served.** `resources/subscribe`,
   `resources/unsubscribe`, `completion/complete` and `logging/setLevel` get `-32601` "Method not
   found".
-- **A Go SDK client loses its session, or its list changes, after some token lifetimes.** byward ends a
-  gateway client's stream when its token expires. The Go SDK (v1.9.1) counts each ended `GET` stream of a
-  2025-11-25 session as a failure, resets the count only for a new event ID, which byward's own gateway
-  streams don't have, and closes the session at the sixth: after
-  about 6 hours with 1-hour tokens (calculated from a run with 5-second tokens). As a 2026-07-28 client
-  it keeps its session but doesn't open its `subscriptions/listen` again, so it hears no list changes
-  after the first expiry. The SDK's maintainers won't change the count
-  ([go-sdk#1175](https://github.com/modelcontextprotocol/go-sdk/issues/1175)). In the client, set a higher
-  `MaxRetries` on `StreamableClientTransport`, or `DisableStandaloneSSE: true` if it needs no
-  notifications ([#1331](https://github.com/byward-dev/byward/issues/1331)). A direct resource
-  doesn't end streams at expiry.
+- **A 2026-07-28 client hears no more list changes after its token's expiry.** byward ends its
+  `subscriptions/listen` when it starts to refuse the token. The Go SDK (v1.9.1), TypeScript SDK (v2.6.0)
+  and Python SDK (v2.4.1) don't open it again by themselves; the session goes on
+  ([#1331](https://github.com/byward-dev/byward/issues/1331)).
 - **byward doesn't compare `Mcp-Param-*` headers with the call's arguments.** A 2026-07-28 client copies some
   arguments of a call into these headers. byward passes them to a 2026-07-28 upstream as the client sent them, and at a
   direct resource to any HTTP upstream: MCP has a server in between forward one it doesn't recognize and otherwise

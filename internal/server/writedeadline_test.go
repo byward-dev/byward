@@ -782,8 +782,8 @@ func stillOpen(t *testing.T, s io.Reader) {
 // TestEveryAnswerButTheUpstreamsHasAWriteDeadline), but lifts the write deadline where it relays to an upstream or holds a stream open (a listen's writes set a
 // deadline of their own): a call its upstream answers three deadlines late is answered whole, and a
 // listen and a 2025-11-25 session's GET stream are still open three deadlines after they start.
-// Over HTTP/1.1 a passed deadline fails only the next write, and a quiet stream writes nothing until
-// its first keep-alive, so there only the call can fail; HTTP/2 resets a stream when it passes.
+// Over HTTP/1.1 a passed deadline fails only the next write, and a quiet stream writes nothing between
+// its first event and its first keep-alive, so there only the call can fail; HTTP/2 resets a stream when it passes.
 func TestAGatewayResourcesCallsAndStreamsRunPastTheWriteDeadline(t *testing.T) {
 	shortenWriteDeadline(t, time.Second)
 	next := make(chan struct{})

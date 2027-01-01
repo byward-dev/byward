@@ -132,7 +132,7 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 		a, b := startReplica(t, cfg), startReplica(t, cfg)
 		front := httptest.NewServer(a.s.Public.Handler)
 		t.Cleanup(front.Close)
-		p := streamProxy{runningProxy{s: a.s, addr: front.Listener.Addr().String()}, a.wired, cfg}
+		p := streamProxy{running: runningProxy{s: a.s, addr: front.Listener.Addr().String()}, wired: a.wired, cfg: cfg}
 		p.refusedRefreshEndsStreams(t, b.s)
 	})
 

@@ -53,7 +53,8 @@ func (c *capture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-type teeBody struct {
+// readCloser is a body read through Reader and closed with Closer.
+type readCloser struct {
 	io.Reader
 	io.Closer
 }

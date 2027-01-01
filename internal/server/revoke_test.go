@@ -425,7 +425,7 @@ func TestARetryAndADirectStreamEndOnceTheDenyListIsStale(t *testing.T) {
 		if u.revoked(id) {
 			t.Fatal("revoked right after the deny list's sync")
 		}
-		stream := directStreamEnd(u.revoked).Stream(resource.WithIdentity(context.Background(), id))
+		stream := directStreamEnd(u.revoked).Stream(resource.WithIdentity(context.Background(), id), false)
 		defer stream.Stop()
 		if stream.Ended() {
 			t.Fatal("a direct stream ended right after the deny list's sync")

@@ -298,9 +298,9 @@ secrets:
 - To find the address for `BYWARD_TRUSTED_PROXIES`, start without it, sign in once and read
   `remote_ip` in the `login` audit record. byward's warning about it names an address too (from v0.10), but any
   client that connects directly can cause that one.
-- Give the reverse proxy a long idle (read) timeout for the MCP path. byward sends nothing on a direct HTTP
-  upstream's quiet stream, so a short timeout cuts it again and again, and a Go SDK client closes its
-  session at the sixth cut ([when it doesn't work](connect-a-client.md#when-it-doesnt-work)).
+- Give the reverse proxy a long idle (read) timeout for the MCP path. byward sends no keep-alives on a direct
+  HTTP upstream's quiet stream, so a short timeout cuts it again and again. Some Go SDK clients close their
+  session at the sixth cut ([which ones](connect-a-client.md#when-it-doesnt-work)).
 - Back up `byward-data/state/`, not the whole directory: `store-writes` must stay out of the backup.
 
 ## Example: Kubernetes

@@ -280,7 +280,7 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 }
 
 // sseData opens a 2025-11-25 session's GET stream at h, over a real TLS server, and returns the data
-// of its events as they come.
+// of its events as they come, after the priming event it starts with.
 func sseData(t *testing.T, h http.Handler, target, bearer, sid string) <-chan string {
 	t.Helper()
 	r, _ := http.NewRequest(http.MethodGet, target, nil)
@@ -288,7 +288,9 @@ func sseData(t *testing.T, h http.Handler, target, bearer, sid string) <-chan st
 	r.Header.Set("Accept", "text/event-stream")
 	r.Header.Set(mcpsession.Header, sid)
 	r.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
-	return streamOf(t, h, r, bearer)
+	data := streamOf(t, h, r, bearer)
+	ssedata.Primed(t, data, 10*time.Second)
+	return data
 }
 
 // listenData opens a 2026-07-28 client's subscriptions/listen with id 7 for every list kind at h, over

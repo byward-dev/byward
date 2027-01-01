@@ -86,7 +86,7 @@ func TestBywardAnswersAPingTheClientsStreamCannotDeliver(t *testing.T) {
 		},
 		"the client left before it was written": func(s *session, st *stream) {
 			s.route([]byte(keepalive))
-			s.clearListen(st)
+			s.clearListen(st, nil, "client_disconnected", false)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

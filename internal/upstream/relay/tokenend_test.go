@@ -145,6 +145,13 @@ func TestAStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 	}
 }
 
+// quietStream is an upstream's event stream that sends its headers and then nothing until the request ends.
+func quietStream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_ = http.NewResponseController(w).Flush()
+	<-r.Context().Done()
+}
+
 // asAlice serves h's requests as signed-in user alice's.
 func asAlice(h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -165,9 +172,7 @@ func TestAStreamWhoseTokenIsRevokedBeforeItsHeadersEndsAsTheyArrive(t *testing.T
 		case <-r.Context().Done():
 			return
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
+		quietStream(w, r)
 	}
 	var revoked atomic.Bool
 	h := relayTo(t, up, "/mcp", WithTokenEnd(&resource.TokenEnd{Now: time.Now, Every: time.Hour, Revoked: func(resource.Identity) bool { return revoked.Load() }}))
@@ -199,11 +204,7 @@ func TestAStreamWhoseTokenIsRevokedBeforeItsHeadersEndsAsTheyArrive(t *testing.T
 func TestAStreamsTokenIsNotCheckedOnceItsClientLeft(t *testing.T) {
 	up := fakeupstream.New()
 	t.Cleanup(up.Close)
-	up.Handler = func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
-	}
+	up.Handler = quietStream
 	var checks atomic.Int64
 	h := relayTo(t, up, "/mcp", WithTokenEnd(&resource.TokenEnd{Now: time.Now, Every: 5 * time.Millisecond, Revoked: func(resource.Identity) bool { checks.Add(1); return false }}))
 	left := make(chan struct{})

@@ -37,3 +37,12 @@ func Next(t testing.TB, data <-chan string, what string, within time.Duration) (
 		return "", false
 	}
 }
+
+// Primed takes the priming event a stream starts with, an event with empty data, off data; it fails t when
+// something else comes first, or nothing within within.
+func Primed(t testing.TB, data <-chan string, within time.Duration) {
+	t.Helper()
+	if d, ok := Next(t, data, "priming event", within); !ok || d != "" {
+		t.Fatalf("first event %q, %v; want a priming event", d, ok)
+	}
+}
