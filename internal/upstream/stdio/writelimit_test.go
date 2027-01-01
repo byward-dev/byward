@@ -168,6 +168,9 @@ func TestAClientThatLeavesWhileItsMessageIsWrittenDoesNotStopTheProcess(t *testi
 			if stops := b.log.with("stopping upstream process"); len(stops) != 0 {
 				t.Fatalf("stops %v, want none", stops)
 			}
+			if len(p.turn) != 1 {
+				t.Error("another message may be written before the rest of the cut one")
+			}
 			resume(p)
 			b.saidOnStderr(t, "holding") // it got the cut request whole
 			if got := send(`6`, "echo", `"x":1`).Body.String(); !strings.Contains(got, `"x":1`) {
@@ -179,6 +182,43 @@ func TestAClientThatLeavesWhileItsMessageIsWrittenDoesNotStopTheProcess(t *testi
 				}
 			}
 		})
+	}
+}
+
+// A client that leaves when only its message's newline is left to write does not stop the process either, and
+// the message counts as traffic once it is written.
+func TestAMessageWhoseNewlineAloneIsLeftWhenItsClientLeavesIsFinished(t *testing.T) {
+	h, p, size, _ := stdinFullButOnePage(t)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	sent := make(chan error, 1)
+	go func() { sent <- sendWithin(ctx, p, time.Hour, bytes.Repeat([]byte("m"), size), nil) }()
+	waitUntilStdinIsNotWritable(t, p)
+	h.clk.Advance(time.Minute)
+	leave()
+	if err := <-sent; !errors.Is(err, context.Canceled) {
+		t.Fatalf("sendWithin = %v, want context.Canceled", err)
+	}
+	resume(p)
+	eventually(t, "the newline to be written", func() bool { return len(p.turn) == 0 })
+	if stops := h.log.with("stopping upstream process"); len(stops) != 0 {
+		t.Fatalf("stops %v, want none", stops)
+	}
+	if got, want := p.lastTraffic(), h.clk.Now(); !got.Equal(want) {
+		t.Errorf("last traffic %v, want %v, when the message was written", got, want)
+	}
+}
+
+// A client's message counts as traffic, which keeps a process from being stopped as idle, whatever it answers.
+func TestAClientsMessageCountsAsTraffic(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp", "-init=block"} }) // it writes nothing
+	p := h.get(t, "s1", alice)
+	h.clk.Advance(time.Minute)
+	if err := sendWithin(context.Background(), p, time.Hour, []byte(`{}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := p.lastTraffic(), h.clk.Now(); !got.Equal(want) {
+		t.Errorf("last traffic %v, want %v, when the message was written", got, want)
 	}
 }
 
