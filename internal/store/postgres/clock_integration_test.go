@@ -3,7 +3,9 @@
 package postgres
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -63,7 +65,13 @@ func aClockThatDiffersFromTheDatabasesWarns(t *testing.T, srv *server) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := srv.newDatabase(t)
-			set := dbClock(t, srv, db)
+			setDB := dbClock(t, srv, db)
+			// From this host's clock: a container's can have drifted from it, as Docker Desktop's does over a sleep.
+			var container time.Time
+			must(t, srv.conn(t, db).QueryRow(ctx, "SELECT pg_catalog.clock_timestamp()").Scan(&container))
+			drift := time.Until(container)
+			set := func(ahead time.Duration) { setDB(clockAhead(ahead - drift)) }
+			set(0)
 			check := func(out, when string) {
 				t.Helper()
 				if n := strings.Count(out, reason); tc.warns == "" && n != 0 || tc.warns != "" && (n != 1 || !regexp.MustCompile(tc.warns).MatchString(out)) {
@@ -71,13 +79,13 @@ func aClockThatDiffersFromTheDatabasesWarns(t *testing.T, srv *server) {
 				}
 			}
 			running, runningLogs := openLogged(t, srv, db, ownClock)
-			set(clockAhead(tc.ahead))
+			set(tc.ahead)
 			_, openLogs := openLogged(t, srv, db, ownClock)
 			check(openLogs.String(), "at open")
 			look(t, running)
 			look(t, running)
 			check(runningLogs.String(), "while running")
-			set(clockAhead(0))
+			set(0)
 			look(t, running)
 			if agreed := strings.Contains(runningLogs.String(), `"reason":"store_clock_agrees"`); agreed != (tc.warns != "") {
 				t.Errorf("said that the clocks agree again: %v, want it only after a warning:\n%s", agreed, runningLogs.String())
@@ -183,12 +191,35 @@ func aSlowHostsRecordsAreKeptAsLongAsAnyones(t *testing.T, srv *server) {
 	}
 }
 
+// What a replica whose clock is an hour ahead spends stays spent for that replica, until the expiry it gave.
+func aFastReplicasSpentRecordsKeepItsExpiry(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	var now time.Time
+	must(t, srv.conn(t, db).QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now))
+	fast := now.Add(time.Hour)
+	expires, last := fast.Add(10*time.Minute), fast.Add(10*time.Minute-time.Second)
+	h := sha256.Sum256([]byte("x"))
+	for name, spend := range map[string]func(context.Context, [sha256.Size]byte, time.Time, time.Time) error{"login": s.SpendLogin, "assertion": s.SpendAssertion} {
+		must(t, spend(ctx, h, fast, expires))
+		if err := spend(ctx, h, last, expires); !errors.Is(err, store.ErrConsumed) {
+			t.Errorf("%s: a second spend before the expiry: %v, want ErrConsumed", name, err)
+		}
+	}
+	_, _, err := s.AnswerFlow(ctx, h, true, fast, expires)
+	must(t, err)
+	if answer, first, err := s.AnswerFlow(ctx, h, false, last, expires); err != nil || !answer || first {
+		t.Errorf("a second answer before the expiry: %v, first %v, %v; want the recorded one", answer, first, err)
+	}
+}
+
 // A replica whose clock is eight days behind the database's keeps its heartbeat through the collections of
 // the others, so it takes nothing for a restore.
 func aReplicaEightDaysBehindKeepsItsHeartbeat(t *testing.T, srv *server) {
 	db := srv.newDatabase(t)
 	dbClock(t, srv, db)(clockAhead(8 * 24 * time.Hour))
 	slow := srv.openOn(t, db, ownClock)
+	look(t, slow)
+	// A second look: it then knows two heartbeats, so a lost row reads as a restore and not as one lost.
 	look(t, slow)
 	must(t, srv.openOn(t, db, ownClock).Collect(ctx, time.Now().Add(8*24*time.Hour))) // a replica on the database's time
 	var n int

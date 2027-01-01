@@ -85,6 +85,7 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"AClockThatDiffersFromTheDatabasesWarns", aClockThatDiffersFromTheDatabasesWarns},
 		{"AFastClockDeletesNothingEarly", aFastClockDeletesNothingEarly},
 		{"ASlowHostsRecordsAreKeptAsLongAsAnyones", aSlowHostsRecordsAreKeptAsLongAsAnyones},
+		{"AFastReplicasSpentRecordsKeepItsExpiry", aFastReplicasSpentRecordsKeepItsExpiry},
 		{"AReplicaEightDaysBehindKeepsItsHeartbeat", aReplicaEightDaysBehindKeepsItsHeartbeat},
 		{"ANewEpochsHeartbeatCarriesTheDatabasesClock", aNewEpochsHeartbeatCarriesTheDatabasesClock},
 		{"AReplicasFirstCheckFindsARestore", aReplicasFirstCheckFindsARestore},
