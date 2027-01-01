@@ -464,9 +464,9 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		}
 		var ie *idp.Error
 		// The user's refusal: not an access_denied that refuses the proxy's own credential (Auth0's
-		// wrong secret, which alerts the operator: #315), nor one the IdP explains with a fix for the
-		// operator (Entra's assignment required or Conditional Access, #1021), which gets its page.
-		if errors.As(err, &ie) && ie.OAuth == "access_denied" && ie.Alert == "" && ie.OperatorHint == "" {
+		// wrong secret, which alerts the operator: #315), nor one the IdP explains with a code byward knows
+		// (Entra's assignment required or Conditional Access, #1021), which gets its page.
+		if errors.As(err, &ie) && ie.OAuth == "access_denied" && ie.Alert == "" && ie.Code == 0 {
 			b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: "the user declined to sign in", ClientID: l.ClientID, IdP: b.cfg.IdPName, Unconfirmed: ie.Unconfirmed})
 			b.redirectError(w, r, l.RedirectURI, l.State, "access_denied", "the user declined to sign in")
 			return

@@ -323,11 +323,12 @@ callback port" (<https://code.claude.com/docs/en/mcp>).
 
 ## Troubleshooting
 
-The proxy never shows Entra's raw error text. Users see a short message; the operator hint below is
-logged with the AADSTS code, Entra's trace ID and correlation ID.
+The proxy never shows Entra's raw error text. Users see a short message. The log has the AADSTS code, Entra's trace ID
+and correlation ID, and the fix below when Entra's token endpoint gave the error.
 
-Most of these errors reach byward through the user's browser, which can forge them, so their log line has `unconfirmed`
-`true`. Before you change anything, find the sign-in in Entra's sign-in log and check that it failed with the same code.
+An error that came through the user's browser can be forged, so its log line has `unconfirmed` `true`, and a fix only for
+AADSTS50105. Before you change anything, find the sign-in in Entra's sign-in log and check that it failed with the same
+code; then use the table. Entra may also show an error on its own page, and byward then never sees it.
 
 ### Errors at sign-in
 

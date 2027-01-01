@@ -57,7 +57,7 @@ func (b *Broker) authorizeSilently(w http.ResponseWriter, r *http.Request, clien
 
 // refuseSilentIdPFailure answers a silent sign-in whose IdP leg failed: the IdP's own silent answers
 // pass through, unless one alerts the operator (Auth0's access_denied for a wrong secret, #315); one
-// the IdP explains with a fix for the operator (Entra's assignment required or Conditional Access) is
+// the IdP explains with a code byward knows (Entra's assignment required or Conditional Access) is
 // also logged and audited as for an interactive sign-in, so the operator sees why (#1035). Any other
 // failure is logged and audited, then sent as server_error, or temporarily_unavailable when the IdP
 // is unavailable. Never a page.
@@ -65,7 +65,7 @@ func (b *Broker) refuseSilentIdPFailure(w http.ResponseWriter, r *http.Request, 
 	var ie *idp.Error
 	unconfirmed := errors.As(err, &ie) && ie.Unconfirmed
 	if errors.As(err, &ie) && slices.Contains(silentIdPErrors, ie.OAuth) && ie.Alert == "" {
-		if ie.OperatorHint != "" {
+		if ie.Code != 0 {
 			b.noteIdPFailure(r, l.ClientID, err)
 		}
 		b.answerSilentRefusal(w, r, audit.Event{Unconfirmed: unconfirmed}, l, ie.OAuth, "the identity provider did not sign the user in silently")

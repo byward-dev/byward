@@ -83,8 +83,9 @@ Runtime (2026-11-06):
 7. **IdP errors** log the error code (AADSTS for Entra), `trace_id` and `correlation_id`.
    _Amended 2027-01-01 (#1311):_ an error in the callback query is the browser's word, which anyone with a browser can
    forge. Its audit record, and its log line if it has one, carry `unconfirmed: true`, the metric counts it under the outcome `unconfirmed`,
-   and the log's fix begins with the check to make first: the IdP's own sign-in log. The fix itself stays, because Entra
-   sends the errors an operator most needs one for (assignment, consent, Conditional Access) only this way.
+   and the log's fix begins with the check to make first: the IdP's own sign-in log. A fix follows
+   only for a code that the IdP documents as coming through the browser, for Entra AADSTS50105, and a code byward
+   doesn't know is in the log alone, not in the audit record.
 8. **Metrics:** Prometheus text format at `/metrics` on the internal listener (ADR-0018). Request
    duration, IdP call latency and errors, upstream in-flight and 503s, live stdio processes, auth
    events, deny-list sync age, store errors. Fixed buckets 0.05–10 s. No user, client or tool labels.
