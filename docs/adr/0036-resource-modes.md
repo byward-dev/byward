@@ -350,8 +350,8 @@ decides something):
        the caller and that variant: none or form. Its asks park; none passes on. A sealed session
        declares the legacy client's own modes, `form`, `url` or both, and is keyed by the caller and
        its own sealed ID. Its asks pass on; none parks. So a legacy client's form-and-url session and
-       a modern client's form-only session never share a key, and no URL-mode ask reaches a client
-       that cannot show it.
+       a modern client's form-only session never share a key, and no URL-mode `elicitation/create`
+       reaches a client that cannot show it (a `-32042` error still passes, §8).
      - **A call waiting on a passed-on ask counts toward its caller's cap of parked calls** (16 on
        one upstream), until the call ends: it holds its in-flight slot, as a parked call does. Past
        the cap, the upstream's ask gets `-32602` (`park_cap`, logged at WARN, audited and counted),
