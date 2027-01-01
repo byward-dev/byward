@@ -164,7 +164,7 @@ func TestAClientThatLeavesWhileItsMessageIsWrittenDoesNotStopTheProcess(t *testi
 			b, send := era.start(t, time.Hour)
 			p := b.process(t)
 			pause(t, send)
-			b.leaveMidWrite(t, p, era)
+			b.leave(t, era, "echo", bigParam(), func() { waitUntilStdinIsNotWritable(t, p) })
 			if stops := b.log.with("stopping upstream process"); len(stops) != 0 {
 				t.Fatalf("stops %v, want none", stops)
 			}
@@ -188,7 +188,7 @@ func TestAMessageLeftPartlyWrittenStopsTheProcessWhenTheRequestTimeoutPasses(t *
 			b, send := era.start(t, 2*time.Second)
 			p := b.process(t)
 			pause(t, send)
-			b.leaveMidWrite(t, p, era)
+			b.leave(t, era, "echo", bigParam(), func() { waitUntilStdinIsNotWritable(t, p) })
 			if n := b.stops("partial_write"); n != 0 {
 				t.Fatal("stopped when its client left, want only once the request timeout passes")
 			}
@@ -197,26 +197,51 @@ func TestAMessageLeftPartlyWrittenStopsTheProcessWhenTheRequestTimeoutPasses(t *
 	}
 }
 
-// leaveMidWrite sends a request larger than the pipe to p, which must be paused with its pipe empty, and has
-// its client leave once a part of it is written. It returns once the bridge has let the client go.
-func (b *bridgeHarness) leaveMidWrite(t *testing.T, p *Process, era writeEra) {
+// A client that leaves before anything of its message is written takes it along: the process never gets it.
+func TestAMessageWhoseClientLeavesBeforeItIsWrittenIsNeverSent(t *testing.T) {
+	for _, era := range writeEras {
+		t.Run(era.name, func(t *testing.T) {
+			b, send := era.start(t, time.Hour)
+			p := b.unread(t, send)
+			// A pauseread the process got would keep it from reading the echo.
+			b.leave(t, era, "pauseread", "", func() {
+				eventually(t, "the request to wait for room in the pipe", func() bool { return len(p.turn) == 1 })
+			})
+			resume(p)
+			if got := send(`6`, "echo", `"x":1`).Body.String(); !strings.Contains(got, `"x":1`) {
+				t.Fatalf("the next request got %q, want its echo: the process was sent the request whose client left", got)
+			}
+			if stops := b.log.with("stopping upstream process"); len(stops) != 0 {
+				t.Errorf("stops %v, want none", stops)
+			}
+			if era.name == "modern" {
+				if ids := b.upstreamCancellations(t); len(ids) != 0 {
+					t.Errorf("upstream saw cancellations %q of a request it never got", ids)
+				}
+			}
+		})
+	}
+}
+
+// leave sends a request whose client leaves once when returns. It returns once the bridge has let the client go.
+func (b *bridgeHarness) leave(t *testing.T, era writeEra, method, params string, when func()) {
 	t.Helper()
-	body, session, headers := `{"jsonrpc":"2.0","id":5,"method":"echo","params":{`+bigParam()+`}}`, "", []string(nil)
+	body, session, headers := `{"jsonrpc":"2.0","id":5,"method":"`+method+`","params":{`+params+`}}`, "", []string(nil)
 	if era.name == "modern" {
-		body = modernBody(`5`, "echo", "", bigParam())
+		body = modernBody(`5`, method, "", params)
 		headers = modernHeaders(body)
 	} else {
 		session = b.session()
 	}
-	ctx, leave := context.WithCancel(context.Background())
-	defer leave()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	left := make(chan struct{})
 	go func() {
 		defer close(left)
 		b.serve(ctx, http.MethodPost, "alice", session, body, headers...)
 	}()
-	waitUntilStdinIsNotWritable(t, p)
-	leave()
+	when()
+	cancel()
 	select {
 	case <-left:
 	case <-time.After(guard):

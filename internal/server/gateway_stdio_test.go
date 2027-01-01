@@ -338,21 +338,22 @@ func TestAListLeavesOutAStdioUpstreamThatDoesNotReadInTheListTimeout(t *testing.
 	b := stdio.NewBridge(stdio.BridgeConfig{Manager: m, RequestTimeout: time.Minute, Identity: func(*http.Request) (stdio.Identity, bool) {
 		return stdio.Identity{Subject: "alice", Issuer: "https://idp.example"}, true
 	}})
-	post := func(ctx context.Context, method, params string) *httptest.ResponseRecorder {
+	// As parkingCall sends its one call, for any method.
+	post := func(ctx context.Context, h http.Handler, method, params string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`+params+`}}`))
-		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header = mcpHeader("")
 		r.Header.Set("MCP-Protocol-Version", gateway.Version)
 		r.Header.Set("Mcp-Method", method)
 		w := httptest.NewRecorder()
-		b.ServeHTTP(w, r)
+		h.ServeHTTP(w, r)
 		return w
 	}
-	if w := post(t.Context(), "pauseread", ""); !strings.Contains(w.Body.String(), `"paused"`) {
+	if w := post(t.Context(), b, "pauseread", ""); !strings.Contains(w.Body.String(), `"paused"`) {
 		t.Fatalf("pauseread answered %d %s", w.Code, w.Body)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond) // this client leaves with its call partly written
 	defer cancel()
-	post(ctx, "echo", `,"pad":"`+strings.Repeat("a", 2<<20)+`"`)
+	post(ctx, b, "echo", `,"pad":"`+strings.Repeat("a", 2<<20)+`"`)
 
 	var mu sync.Mutex
 	omitted := map[string]string{}
@@ -368,13 +369,8 @@ func TestAListLeavesOutAStdioUpstreamThatDoesNotReadInTheListTimeout(t *testing.
 			omitted[upstream] = reason
 		},
 	})
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/g", strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`))
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
-	r.Header.Set("MCP-Protocol-Version", gateway.Version)
-	r.Header.Set("Mcp-Method", "tools/list")
-	w, began := httptest.NewRecorder(), time.Now()
-	g.ServeHTTP(w, r)
+	began := time.Now()
+	w := post(t.Context(), g, "tools/list", "")
 	if took := time.Since(began); took < listTimeout || took > 20*listTimeout {
 		t.Errorf("the list took %v, want about its own timeout, %v, far from the request timeout, 1m", took, listTimeout)
 	}
