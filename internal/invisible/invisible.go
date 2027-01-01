@@ -17,3 +17,8 @@ import "unicode"
 func DefaultIgnorable(r rune) bool {
 	return unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
+
+// Blank reports whether r shows as an empty space although it is neither White_Space nor
+// default-ignorable: U+2800 BRAILLE PATTERN BLANK, U+FFFC OBJECT REPLACEMENT CHARACTER and U+1D159 MUSICAL
+// SYMBOL NULL NOTEHEAD (#1309). strconv.IsPrint accepts all three.
+func Blank(r rune) bool { return r == '\u2800' || r == '\uFFFC' || r == '\U0001D159' }

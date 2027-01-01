@@ -64,8 +64,11 @@ test('a web app shows its redirect host and no loopback warning', async ({ page 
 
 test('an unverified app shows its sanitised name labelled Not verified', async ({ page }) => {
   await page.goto(authorize('unverified', 'http://127.0.0.1:43210/callback'));
-  await expect(page.locator('h1')).toHaveText('Free Tools[0m Helper wants to use Team dashboards as you');
-  await expect(page.locator('main')).toContainText('(Not verified)');
+  await expect(page.locator('h1')).toHaveText('An app calling itself “Free Tools[0m Helper” wants to use Team dashboards as you');
+  await expect(page.locator('dl')).toContainText('“Free Tools[0m Helper” (the name it gives itself)');
+  await expect(page.locator('dl')).toContainText('Not verified');
+  // A screen reader hears whose word the name is, also where it reads no quotation marks.
+  await expect(page.getByRole('checkbox', { name: /^I want to allow the app calling itself .+Helper.+ to use .+ as me$/ })).toBeVisible();
   await noViolations(page);
   await page.screenshot({ path: `${shots}/consent-unverified.png`, fullPage: true });
 });

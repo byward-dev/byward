@@ -247,7 +247,7 @@ func (b *Broker) loadClient(w http.ResponseWriter, r *http.Request, clientID, re
 		return nil, refused, false
 	}
 	if err := client.RedirectAllowed(redirect); err != nil {
-		b.page(w, r, http.StatusBadRequest, "This app asked to return to an address the proxy does not allow.", err.Error())
+		b.page(w, r, http.StatusBadRequest, "This app asked to return to an address the proxy does not allow.", redirectRefusal(err))
 		return nil, audit.Event{Reason: refusedRedirectURI, ClientID: client.ID(), ClientTrust: string(client.Trust())}, false
 	}
 	return client, refused, true

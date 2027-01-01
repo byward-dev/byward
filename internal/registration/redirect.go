@@ -32,32 +32,38 @@ const (
 	ReasonPort          = "port"   // the port is not 1 to 65535 as a URL writes it (#707)
 )
 
-// RedirectError explains a rejected redirect URI. Error() is for the error page ("registered X,
-// sent Y"); logText and LogValue show each URI as logs may, since logs must never record a query
-// (ADR-0009 §8).
+// RedirectError explains a rejected redirect URI ("registered X, sent Y"). Error() quotes each URI
+// whole; Text shows it as the caller says, for the error page; logText and LogValue show it as logs
+// may, since logs must never record a query (ADR-0009 §8).
 type RedirectError struct {
 	Reason     string
 	Registered []string
 	Sent       string
 }
 
-func (e *RedirectError) Error() string { return e.text(func(u string) string { return u }) }
+func (e *RedirectError) Error() string { return e.Text(func(u string) string { return u }) }
 
 // logText is Error() with every URI as logs may show it, for an error that is logged.
-func (e *RedirectError) logText() string { return e.text(logging.URL) }
+func (e *RedirectError) logText() string { return e.Text(logging.URL) }
 
 // LogValue is the guard for a RedirectError logged as it is: slog shows logText, not Error(), so
 // each URI shows only its scheme, host and path. A wrapped error is not guarded: flatten it through
 // logText first, as cimd.go does.
 func (e *RedirectError) LogValue() slog.Value { return slog.StringValue(e.logText()) }
 
-func (e *RedirectError) text(show func(string) string) string {
+// Text is the explanation with each URI as show shows it. When the sent URI then looks like a registered
+// one, it says that they differ in what is not shown, unless neither is shown at all (logging.InvalidURL).
+func (e *RedirectError) Text(show func(string) string) string {
 	if e.Reason == ReasonNotRegistered {
 		registered := make([]string, len(e.Registered))
 		for i, u := range e.Registered {
 			registered[i] = show(u)
 		}
-		return fmt.Sprintf("redirect URI not registered: registered %s, sent %s", strings.Join(registered, ", "), show(e.Sent))
+		sent, differ := show(e.Sent), ""
+		if sent != logging.InvalidURL && slices.Contains(registered, sent) {
+			differ = "; they differ in a part not shown here, such as the query"
+		}
+		return fmt.Sprintf("redirect URI not registered: registered %s, sent %s%s", strings.Join(registered, ", "), sent, differ)
 	}
 	return fmt.Sprintf("redirect URI %s rejected: %s", show(e.Sent), reasonText[e.Reason])
 }

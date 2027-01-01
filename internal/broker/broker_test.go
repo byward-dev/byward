@@ -90,13 +90,11 @@ func (staticClient) AuthMethods() []registration.AuthMethod {
 	return []registration.AuthMethod{registration.None}
 }
 func (c staticClient) RedirectAllowed(u string) error {
-	if c.anyPort {
-		return registration.MatchRedirect([]string{c.redirect}, u)
+	err := registration.MatchRedirect([]string{c.redirect}, u)
+	if err == nil && !c.anyPort && u != c.redirect {
+		return &registration.RedirectError{Reason: registration.ReasonNotRegistered, Registered: []string{c.redirect}, Sent: u}
 	}
-	if u != c.redirect {
-		return errors.New("registered " + c.redirect + ", sent " + u)
-	}
-	return nil
+	return err
 }
 func (c staticClient) Authenticate(_ context.Context, f url.Values, h http.Header, _ registration.Audience, _ time.Time) (registration.AudForm, error) {
 	if user, _, ok := (&http.Request{Header: h}).BasicAuth(); ok {
@@ -643,11 +641,68 @@ func TestErrorPageEscapesInputAndIsLockedDown(t *testing.T) {
 	q := url.Values{"client_id": {clientID}, "redirect_uri": {clientCB + `"><script>x</script>`}}
 	res := e.do(t, "GET", "/authorize?"+q.Encode(), nil, nil)
 	b, _ := io.ReadAll(res.Body)
-	if res.StatusCode != 400 || bytes.Contains(b, []byte("<script>")) || !bytes.Contains(b, []byte("&lt;script&gt;")) {
+	if res.StatusCode != 400 || bytes.Contains(b, []byte("<script>")) || !bytes.Contains(b, []byte("%3Cscript%3E")) {
 		t.Fatalf("got %d %s", res.StatusCode, b)
+	}
+	// A host keeps the characters that a path percent-encodes, so only the page's own escaping stops these.
+	q.Set("redirect_uri", `https://a"><script>x</script>`)
+	inHost, _ := io.ReadAll(e.do(t, "GET", "/authorize?"+q.Encode(), nil, nil).Body)
+	if bytes.Contains(inHost, []byte("<script>")) || !bytes.Contains(inHost, []byte("&lt;script&gt;")) {
+		t.Fatalf("got %s, want the host's markup escaped", inHost)
 	}
 	if !strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'none'") || res.Header.Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("headers %v", res.Header)
+	}
+}
+
+// The error page of a refused redirect URI shows each URI by its scheme, host and path only, cleaned and
+// cut: never a query, the sent one's or a registered one's, which can hold a secret or the sender's own
+// message to the reader (#1309).
+func TestTheErrorPageShowsOnlySchemeHostAndPathOfARedirectURI(t *testing.T) {
+	const registered = "https://app.example/cb?tenant=REGISTERED"
+	long := "https://app.example/" + strings.Repeat("a", 300)
+	for _, tc := range []struct{ name, sent, want string }{
+		{"a query and a fragment", "https://evil.example/cb?msg=Call+0800+MESSAGE#MESSAGE", "redirect URI https://evil.example/cb rejected: must not contain a fragment"},
+		{"a query", "https://evil.example/cb?msg=Call+0800+MESSAGE", "redirect URI not registered: registered https://app.example/cb, sent https://evil.example/cb"},
+		{"user information", "https://MESSAGE:pw@evil.example/cb", "redirect URI https://evil.example/cb rejected: must not contain user information"},
+		{"only the query differs", "https://app.example/cb?MESSAGE", "sent https://app.example/cb; they differ in a part not shown here, such as the query"},
+		{"text that is no URI", "MESSAGE, please call us", "redirect URI <invalid URL> rejected: not an absolute URI"},
+		{"a bidi override and a Braille blank in the path", "https://evil.example/a\u202eb\u2800c", "redirect URI https://evil.example/a%E2%80%AEb%E2%A0%80c rejected: not an absolute URI"},
+		{"an @ in the path", "https://evil.example/@MESSAGE/cb", "registered https://app.example/cb, sent https://evil.example/…"},
+		{"a long path", long, "sent " + long[:199] + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.reg.reregister(clientID, registered)
+			res := e.do(t, "GET", "/authorize?"+url.Values{"client_id": {clientID}, "redirect_uri": {tc.sent}}.Encode(), nil, nil)
+			b, _ := io.ReadAll(res.Body)
+			text := visibleText(string(b))
+			if res.StatusCode != http.StatusBadRequest || !strings.Contains(text, tc.want+" Reference:") {
+				t.Errorf("got %d %s\nwant 400 and %q", res.StatusCode, text, tc.want)
+			}
+			for _, hidden := range []string{"MESSAGE", "REGISTERED", "\u202e", "\u2800"} {
+				if strings.Contains(string(b), hidden) {
+					t.Errorf("%q reached the page: %s", hidden, text)
+				}
+			}
+		})
+	}
+}
+
+// A registered redirect URI may have an @ in its path: the page still says which host each one names (#1309).
+func TestTheErrorPageNamesTheHostsOfRedirectURIsWithAnAtSign(t *testing.T) {
+	for sent, want := range map[string]string{
+		"https://evil.example/@team/cb":              "registered https://app.example/…, sent https://evil.example/… Reference:",
+		"https://app.example/@other/cb":              "registered https://app.example/…, sent https://app.example/…; they differ in a part not shown here, such as the query Reference:",
+		"https://user:MESSAGE@evil.example/@team/cb": "redirect URI https://evil.example/… rejected: must not contain user information Reference:",
+		"https://evil.example/%zz@":                  "redirect URI <invalid URL> rejected: not an absolute URI Reference:",
+	} {
+		e := newEnv(t)
+		e.reg.reregister(clientID, "https://app.example/@team/cb")
+		b, _ := io.ReadAll(e.do(t, "GET", "/authorize?"+url.Values{"client_id": {clientID}, "redirect_uri": {sent}}.Encode(), nil, nil).Body)
+		if text := visibleText(string(b)); !strings.Contains(text, want) {
+			t.Errorf("for %s the page says %s\nwant %q", sent, text, want)
+		}
 	}
 }
 
