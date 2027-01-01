@@ -344,8 +344,9 @@ func countsAsTraffic(msg []byte) bool {
 }
 
 // signalLocked signals the process and its group. It does nothing once the process has exited, which
-// wait records before it reaps it, so a reused PID is not signalled. Only where the wait for the exit fails on
-// a process that still runs is it recorded after the reap, and a stop in between can still signal one. Callers hold p.mu.
+// wait records before it reaps it, so a reused PID is not signalled. It is recorded after the reap only where the
+// wait for the exit fails on a process that still runs, or something other than byward's own wait reaps it, which
+// nothing does today: a stop in between can still signal a reused PID. Callers hold p.mu.
 func (p *Process) signalLocked(sig syscall.Signal) {
 	if !p.exited {
 		signalProcess(p.pid, sig)
