@@ -51,6 +51,7 @@ func newBridge(t *testing.T, edit func(*Config)) *bridgeHarness {
 		id, ok := users[r.Header.Get(userHeader)]
 		return id, ok
 	}})
+	h.bridged = true
 	srv := httptest.NewServer(b)
 	t.Cleanup(srv.Close)
 	return &bridgeHarness{harness: h, bridge: b, srv: srv}
@@ -485,14 +486,14 @@ func TestNewNotificationNeverOvertakesQueuedOnes(t *testing.T) {
 	// White-box: a GET stream whose buffer filled while notifications were still queued.
 	s := &session{log: slog.New(slog.DiscardHandler), byID: map[string]*stream{}}
 	for i := range streamBuffer + 1 {
-		s.route([]byte(`{"jsonrpc":"2.0","method":"n","params":{"i":` + itoa(i) + `}}`))
+		s.route(&parcel{msg: []byte(`{"jsonrpc":"2.0","method":"n","params":{"i":` + itoa(i) + `}}`)})
 	}
 	st := newStream(nil)
 	s.setListen(st)
-	s.route([]byte(`{"jsonrpc":"2.0","method":"late"}`))
+	s.route(&parcel{msg: []byte(`{"jsonrpc":"2.0","method":"late"}`)})
 	var got []string
 	for range streamBuffer + 2 {
-		got = append(got, string(<-st.out))
+		got = append(got, string((<-st.out).msg))
 		s.refill(st)
 	}
 	queued := `{"jsonrpc":"2.0","method":"n","params":{"i":` + itoa(streamBuffer) + `}}`
@@ -508,11 +509,11 @@ func TestFullStreamDropsNotificationsAndAnswersUpstreamRequestsWithAnErrorAtOnce
 	s := &session{p: p, log: slog.New(h.log), byID: map[string]*stream{}}
 	st := newStream(nil)
 	for range streamBuffer {
-		st.out <- []byte(`{}`)
+		st.out <- &parcel{msg: []byte(`{}`)}
 	}
 	s.setListen(st)
-	s.route([]byte(`{"jsonrpc":"2.0","method":"notifications/message"}`))
-	s.route([]byte(`{"jsonrpc":"2.0","id":"srv-x","method":"roots/list"}`))
+	s.route(&parcel{msg: []byte(`{"jsonrpc":"2.0","method":"notifications/message"}`)})
+	s.route(&parcel{msg: []byte(`{"jsonrpc":"2.0","id":"srv-x","method":"roots/list"}`)})
 	if len(h.log.with("upstream notification dropped")) != 1 {
 		t.Fatal("the notification for the full stream was not dropped")
 	}

@@ -73,6 +73,8 @@ type harness struct {
 	m   *Manager
 	log *recorder
 	clk *fakeClock
+
+	bridged bool // a Bridge relays what the processes write
 }
 
 // newHarness returns a Manager for the fake upstream; edit adjusts the config first. Processes
@@ -126,6 +128,16 @@ func (h *harness) killAll(t *testing.T) {
 		_ = syscall.Kill(-p.pid, syscall.SIGKILL)
 		waitDone(t, p)
 	}
+	if !h.bridged { // nothing reads what the processes wrote
+		return
+	}
+	// Whatever the test did, every message was written, dropped or answered: none is counted for ever (#1324).
+	eventually(t, "byward to hold none of the processes' messages", func() bool {
+		b := h.m.pool.backlog
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return len(b.loads) == 0 && b.bytes == 0 && b.messages == 0
+	})
 }
 
 // get returns the process for key with its lease already released, so it is idle.
@@ -177,11 +189,12 @@ func call(t *testing.T, p *Process, msg string) string {
 func receive(t *testing.T, p *Process, when string) string {
 	t.Helper()
 	select {
-	case got, ok := <-p.Messages():
+	case got, ok := <-p.messages:
 		if !ok {
 			t.Fatalf("stdout closed %s", when)
 		}
-		return string(got)
+		got.free()
+		return string(got.msg)
 	case <-time.After(guard):
 		t.Fatalf("no message %s", when)
 		return ""

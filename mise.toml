@@ -158,6 +158,10 @@ description = "Scheduled load test (ADR-0024 §10): the latency the wired proxy 
 run = "go test -count=1 -v -timeout 15m -tags=load -run ^TestLoad ./internal/server/"
 extends = "go-test"
 
+[tasks."test:memory"]
+description = "byward's memory with stdio clients that do not read (#1324), in a container with the Helm chart's 512 MiB: a MEASURED line per era, and a failure when byward was killed. On demand, never in CI (scripts/stdio-memory.sh; needs Docker)"
+run = "sh scripts/stdio-memory.sh"
+
 [tasks.sizing]
 description = "Sizing figures (#906): the CPU and memory one replica spends per MCP request at several rates, per stdio process, per refresh and per deny-list rebuild; about 10 minutes; results in build/sizing/results.json (docs/how-to/size-replicas.md)"
 run = "go test -count=1 -v -timeout 30m -tags=load -run ^TestSizing ./internal/server/"

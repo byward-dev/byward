@@ -3,10 +3,12 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -374,5 +376,30 @@ func TestAChangeOfEveryListIsANoticeOfEachKindHeard(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The stdio bridge ends a write its reader has not read by a deadline that has passed
+// (mcpstream.WriteUntil). One still to come must not: a parked call reads nothing for as long as its user takes.
+func TestOnlyAPassedDeadlineBreaksOffAnAnswerNobodyReads(t *testing.T) {
+	w := newStream(100)
+	wrote := make(chan error, 1)
+	write := func() { _, err := w.Write([]byte("x")); wrote <- err }
+	_ = w.SetWriteDeadline(time.Now().Add(10 * time.Millisecond))
+	_ = w.SetWriteDeadline(time.Time{}) // none
+	go write()
+	select {
+	case err := <-wrote:
+		t.Fatalf("an unread write ended with %v before the cut", err)
+	case <-time.After(50 * time.Millisecond): // past the deadline that was still to come
+	}
+	_ = w.SetWriteDeadline(time.Unix(1, 0))
+	select {
+	case err := <-wrote:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("the cut write ended with %v, want a deadline error", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the cut did not end the write")
 	}
 }

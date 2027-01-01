@@ -121,7 +121,7 @@ each process where the kernel has Landlock ([§7](#7-isolate-processes-from-each
 | `BYWARD_STDIO_MAX_PROCESSES_PER_USER` | 8 | That user's own least recently used idle process is stopped; other users' processes are never touched |
 | `BYWARD_STDIO_STREAM_IDLE_TIMEOUT` | `10m` | Only when no process is idle: a process held only by quiet streams, the one quiet longest, is stopped instead. `0` never stops such a process; otherwise at least `1m` |
 
-What waits for a process that does not read its stdin is limited too: [§5](#5-what-clients-see) has those limits.
+What waits for a process that does not read its stdin is limited too, and so is what waits for a client that does not read: [§5](#5-what-clients-see) has those limits.
 
 A process is idle when no request or stream of its own is open: a GET stream of its MCP session,
 or any 2026-07-28 request of its user. If nothing is idle, a process whose only open use is streams
@@ -212,8 +212,34 @@ than that without reading the answers is stopped (`reason` `stdin_unread`). Canc
 and byward logs `cancellation not sent: the upstream process does not read its stdin`, at most once a minute per
 process; the process is never stopped for an unread cancellation, because its clients cause them. An answer or a cancellation waits at most 30 s and is then dropped, without a log line; an answer the server had read only a part of by then stops it (`partial_write`).
 
+**A client must keep reading too.** byward holds a server's message in memory from its first byte until it is written
+to the client, dropped or answered. Since v0.11.0 that is limited in bytes, beside the limits on the number of messages:
+
+| Limit | Past it |
+|---|---|
+| 16 MiB waiting for the clients of one process | Its next notification is dropped (first the oldest of those that wait for a GET stream), and a request of its own gets the JSON-RPC error `client not connected`; byward logs either with `reason` `bytes_full`. An answer is never dropped. A message of any size is still taken while less than that waits |
+| 48 MiB for all stdio processes together, what byward is still reading and its unread answers to them included | byward stops one process (`reason` `messages_full`): it takes the user whose processes hold the most, and of those the one that holds the most. That process's open requests get the answer for a process that exited, and a stream whose client isn't reading is cut off. A larger message, up to 64 MiB, gets through only while byward holds no other message of any stdio process, however small: keep answers under 48 MiB |
+
+**Two large answers at the same time can stop a process, even when both clients read.** An answer counts until all of it
+is written, so a 30 MiB and a 20 MiB answer at once are over 48 MiB: byward stops the process of the user who holds
+more, here the one with 30 MiB, and the other answer arrives whole. You see this WARN line, with the process and the user key:
+
+```
+stdio messages over byward's memory limit: stopping the largest process of the user who holds the most
+```
+
+Its `reason` is `messages_full`, as is that of the `stopping upstream process` line after it. The user's client gets
+an error for the call, or a stream that breaks off, and its next request starts a new process (a 2025-11-25 client first gets `404`, and then starts a
+new session). If you see it:
+
+- Have the server answer in smaller parts: pages, a narrower query, or a link to the data.
+- Look for a client that leaves its stream open without reading it, if the user's answers are small.
+- More memory for byward doesn't raise the limits. They are fixed, and chosen for the Helm chart's 512 MiB. What the
+  server processes use themselves comes on top ([limits](#4-limits)).
+
 The upstream's stderr is logged, one record per line, tagged with the upstream, the process ID and
-the user key. Lines are cut at 8 KiB and rate-limited per process. Make sure your server never
+the user key. Lines are cut at 8 KiB and rate-limited per process: 200 at once, then 20 a second, and byward logs how many it left out. byward's own lines about
+what a process writes to its stdout, such as a dropped notification, have the same limit, counted apart (`upstream output lines suppressed`), and name at most 128 bytes of a method. Make sure your server never
 writes credentials to stderr.
 
 ## 6. Container image

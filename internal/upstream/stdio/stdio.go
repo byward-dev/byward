@@ -108,6 +108,7 @@ type Pool struct {
 	maxForResource           map[string]int      // by Config.Resource; absent: no cap of its own
 	procs                    map[procKey]*entry  // by Manager and key; an evicted entry leaves at once
 	live                     map[*entry]struct{} // every entry holding a cap slot, until its process has exited
+	backlog                  *backlog            // what byward holds of every process's messages
 }
 
 // ReplicaLocal declares the stdio upstreams' state that lives on one replica only, by the field
@@ -115,8 +116,9 @@ type Pool struct {
 // §4), so the PostgreSQL store is refused beside a stdio upstream. A walk (internal/server) checks
 // that every field of Pool, Manager and Bridge is declared or holds configuration only.
 var ReplicaLocal = map[string]replica.Local{
-	"Pool.procs": {Holds: "each user's upstream processes, by upstream and key (ADR-0003)", Across: replica.OneReplica},
-	"Pool.live":  {Holds: "every process holding a cap slot until it has exited (ADR-0035 §7)", Across: "each replica caps its own processes"},
+	"Pool.procs":   {Holds: "each user's upstream processes, by upstream and key (ADR-0003)", Across: replica.OneReplica},
+	"Pool.live":    {Holds: "every process holding a cap slot until it has exited (ADR-0035 §7)", Across: "each replica caps its own processes"},
+	"Pool.backlog": {Holds: "the bytes of the processes' messages on their way to clients (#1324)", Across: "each replica bounds its own memory"},
 	"Manager.closed": {Holds: "whether the upstream's Shutdown or Kill began",
 		Across: "each replica stops its own processes"},
 	"Bridge.sessions": {Holds: "the legacy-era sessions, each a process of its own (ADR-0003 §3)", Across: replica.OneReplica},
@@ -140,7 +142,7 @@ func NewPool(maxProcesses, maxPerUser int) *Pool {
 	if maxPerUser <= 0 {
 		maxPerUser = DefaultMaxPerUser
 	}
-	return &Pool{maxProcesses: maxProcesses, maxPerUser: maxPerUser, maxForResource: map[string]int{}, procs: map[procKey]*entry{}, live: map[*entry]struct{}{}}
+	return &Pool{maxProcesses: maxProcesses, maxPerUser: maxPerUser, maxForResource: map[string]int{}, procs: map[procKey]*entry{}, live: map[*entry]struct{}{}, backlog: newBacklog(maxBacklog)}
 }
 
 // CapResource caps the live processes of resource's upstreams, all of them together, between the
@@ -908,7 +910,7 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 
 	opts := processOptions{
 		log: m.log.With("process", cmd.Process.Pid, "user_key", id.Subject), clock: m.cfg.Clock,
-		idleFor: m.cfg.IdleTimeout, grace: m.cfg.KillGrace, maxMsg: m.cfg.MaxMessageBytes,
+		idleFor: m.cfg.IdleTimeout, grace: m.cfg.KillGrace, maxMsg: m.cfg.MaxMessageBytes, backlog: m.pool.backlog, user: id.user(),
 	}
 	opts.reaped = func() { m.cfg.Reaper.forget(cmd) }
 	if sock != nil {

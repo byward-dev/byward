@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -57,7 +59,7 @@ func readLine(br *bufio.Reader) (line []byte, truncated bool, err error) {
 	return bytes.Clone(bytes.TrimRight(b, "\r\n")), false, err
 }
 
-// limiter is a token bucket; it is used by one goroutine only.
+// limiter is a token bucket, for one goroutine at a time.
 type limiter struct {
 	tokens     float64
 	last       time.Time
@@ -74,9 +76,46 @@ func (l *limiter) allow(t time.Time) bool {
 	return true
 }
 
-func (l *limiter) flush(log *slog.Logger) {
+func (l *limiter) flush(log *slog.Logger) { l.flushAs(log, "upstream stderr lines suppressed") }
+
+func (l *limiter) flushAs(log *slog.Logger, line string) {
 	if l.suppressed > 0 {
-		log.Warn("upstream stderr lines suppressed", "suppressed", l.suppressed)
+		log.Warn(line, "suppressed", l.suppressed)
 		l.suppressed = 0
 	}
+}
+
+// outputLog logs lines about what one process writes to its stdout, which the process can cause at will:
+// they have the rate limit of its stderr, apart from it (#1324). The zero value is ready.
+type outputLog struct {
+	mu  sync.Mutex
+	lim limiter
+}
+
+func (o *outputLog) warn(log *slog.Logger, line string, attrs ...any) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.lim.allow(time.Now()) { // the zero limiter starts with its whole burst
+		o.lim.suppressed++
+		return
+	}
+	o.lim.flushAs(log, "upstream output lines suppressed")
+	log.Warn(line, attrs...)
+}
+
+func (o *outputLog) flush(log *slog.Logger) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.lim.flushAs(log, "upstream output lines suppressed")
+}
+
+// maxLoggedMethod is how much of a method an upstream names is logged.
+const maxLoggedMethod = 128
+
+// shortMethod cuts method at a character's start, as internal/server's shownTool does a tool's name.
+func shortMethod(method string) string {
+	if len(method) <= maxLoggedMethod {
+		return method
+	}
+	return strings.ToValidUTF8(method[:maxLoggedMethod], "")
 }

@@ -6,6 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,18 +19,21 @@ import (
 
 // failingWriter is a ResponseWriter whose Write or Flush fails once broken names it, as when the
 // client has gone but the request's context has not ended. It records each write deadline, and whether
-// one was in force at every write and flush. The stdio
+// one was in force at every write and flush; a cut sets its deadline from a goroutine of its own. The stdio
 // bridge's brokenWriter (internal/upstream/stdio/sse_test.go) is the first copy, with that bridge's
 // extras.
 type failingWriter struct {
 	header    http.Header
 	body      bytes.Buffer
 	broken    string // "", "write" or "flush": what fails
+	mu        sync.Mutex
 	deadlines []time.Time
 	unbounded bool // a write or flush was made with no deadline in force
 }
 
 func (w *failingWriter) checkBound() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if n := len(w.deadlines); n == 0 || writedeadlines.IsLift(w.deadlines[n-1]) {
 		w.unbounded = true
 	}
@@ -56,6 +63,8 @@ func (w *failingWriter) FlushError() error {
 }
 
 func (w *failingWriter) SetWriteDeadline(d time.Time) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.deadlines = append(w.deadlines, d)
 	return nil
 }
@@ -76,8 +85,8 @@ func TestAStreamStartsAsAnUnbufferedEventStream(t *testing.T) {
 func TestEachWriteIsOneFramedEvent(t *testing.T) {
 	for _, c := range []struct{ name, msg, want string }{
 		{"a message", `{"a":1}`, "event: message\ndata: {\"a\":1}\n\n"},
-		{"a bare CR, which would end an SSE line, compacted away", "{\"a\":\r1}", "event: message\ndata: {\"a\":1}\n\n"},
-		{"a CRLF compacted away", "{\"a\":1}\r\n", "event: message\ndata: {\"a\":1}\n\n"},
+		{"a bare CR, which would end an SSE line, left out", "{\"a\":\r 1,\r\r\"b\":2}", "event: message\ndata: {\"a\": 1,\"b\":2}\n\n"},
+		{"a CRLF left out", "{\"a\":1}\r\n", "event: message\ndata: {\"a\":1}\n\n"},
 		{"no CR: written as given", `{ "a" : 1 }`, "event: message\ndata: { \"a\" : 1 }\n\n"},
 		{"a keep-alive: a comment line", "", ":\r\n"},
 	} {
@@ -97,6 +106,46 @@ func TestEachWriteIsOneFramedEvent(t *testing.T) {
 				t.Fatalf("wrote %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// discardWriter takes an answer and keeps nothing of it.
+type discardWriter struct {
+	header http.Header
+	writes int
+}
+
+func (w *discardWriter) Header() http.Header         { return w.header }
+func (w *discardWriter) Write(b []byte) (int, error) { w.writes++; return len(b), nil }
+func (w *discardWriter) WriteHeader(int)             {}
+func (w *discardWriter) Flush()                      {}
+
+// A message is not copied, with CRs or without: a copy would be held as long as the write takes, and not counted.
+// Measured as in internal/resource's TestATokenOfManySegmentsCostsNoMemoryForEach.
+func TestAWriteDoesNotCopyItsMessage(t *testing.T) {
+	for _, cr := range []string{"", "\r"} {
+		msg := []byte("{\"a\":" + cr + "\"" + strings.Repeat("y", 10<<20) + "\"" + cr + "}")
+		s := Start(context.Background(), &discardWriter{header: http.Header{}})
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if err := s.Write(msg); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
+			t.Errorf("with %q in it, a write of a 10 MiB message allocated %d bytes", cr, got)
+		}
+	}
+}
+
+// The pieces between many CRs go out together: behind a gateway each write costs a hand-over to another goroutine.
+func TestAMessageOfManyCRsTakesFewWrites(t *testing.T) {
+	w := &discardWriter{header: http.Header{}}
+	if err := Start(context.Background(), w).Write([]byte("[" + strings.Repeat("1,\r", 1<<20) + "1]")); err != nil {
+		t.Fatal(err)
+	}
+	if w.writes > 1<<10 {
+		t.Errorf("a message of 3 MiB took %d writes", w.writes)
 	}
 }
 
@@ -172,5 +221,22 @@ func TestAWriteThatFailsRecordsItsStreamAsClientClosed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A cut write's deadline must not stay for the next one. Which of the cut and the write's end comes
+// first is random, so it runs many times.
+func TestAWriteThatIsCutLeavesNoDeadlineBehind(t *testing.T) {
+	cut, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 200 {
+		w := &failingWriter{header: http.Header{}}
+		s := Start(t.Context(), w)
+		_ = s.WriteUntil(cut, []byte(`{}`))
+		w.mu.Lock()
+		if n := len(w.deadlines); !slices.ContainsFunc(w.deadlines, func(d time.Time) bool { return d.Before(time.Now()) }) || !writedeadlines.IsLift(w.deadlines[n-1]) {
+			t.Errorf("deadlines %v, want the cut's among them and none at the end", w.deadlines)
+		}
+		w.mu.Unlock()
 	}
 }

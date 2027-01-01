@@ -106,6 +106,14 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
   cancellations, dropped past 1024, as a client causes them and must not end a process that serves others. Each waits at
   most 30 s. A message under 512 bytes, as every cancellation of byward's own is, is written with its newline in one write, which a pipe takes whole or
   not at all, so it never counts as partly written.
+- **§7 messages waiting for clients (#1324):** they were limited in number only, and one may be 64 MiB. byward now
+  counts their bytes, from the first one read until the message is written, dropped or answered. Past 16 MiB for one
+  process's clients, its notifications are dropped and its requests get an error; an answer is never dropped. Past
+  48 MiB for all processes, byward stops one: first the user who holds the most is chosen, then that user's largest process, so a
+  user with many processes can't cost another theirs. Holding back every reader instead would let one client that
+  does not read stall everyone. What a stopped process still holds is not counted against the others, so one overflow
+  stops one process; its streams end and their writes are cut, so that memory is soon free. The limits are constants,
+  measured in a container with the chart's 512 MiB. byward's log lines about a process's output have its stderr's rate limit.
 - **§2 on the internal listener:** `Host` is checked there too. Kubelet probes and Prometheus address a pod by its
   IP, which changes, so the internal listener accepts any IP literal, `localhost`, and the `BYWARD_ALLOWED_HOSTS`
   names (port ignored); other names get 421. A DNS rebinding attack always carries the attacker's own host name.

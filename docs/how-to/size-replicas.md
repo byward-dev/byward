@@ -26,8 +26,8 @@ second at peak and a memory limit of 128 MiB, which leaves a wide margin over wh
 128 MiB is not enough for a [gateway resource](gateway.md) whose tools give answers of several MiB: see
 [large answers](#large-answers-through-a-gateway-resource).
 Then check the [in-flight cap](#the-in-flight-cap) against your upstream's latency. With a stdio
-upstream, add the MCP server's own memory times the number of processes, and its own
-CPU.
+upstream, give byward itself 512 MiB, as [large answers](#a-stdio-upstream) need, and add the MCP server's own memory times the number
+of processes, and its own CPU.
 
 ## MCP requests through an HTTP upstream
 
@@ -137,6 +137,10 @@ refuses to start with a stdio upstream and PostgreSQL ([deploy](deploy.md#1-choo
 - **Memory is the MCP server's.** At the default `BYWARD_STDIO_MAX_PROCESSES` of 64, plan for 64
   times your server's resident memory, plus byward's own. Measure your server's with
   `ps -o rss= -p <pid>` while it serves a session.
+- **Large answers need byward's memory too.** byward holds a message until its client has read it: one of up to 64 MiB, or up to
+  48 MiB of them together ([limits](stdio-upstream.md#5-what-clients-see)). Its real memory is several times that
+  for a moment: with 60 MiB answers and clients that don't read, byward's resident memory peaked at 330 MiB in ten runs, and the container's,
+  the server processes included, at 350 MiB without the page cache (`mise run test:memory`, 512 MiB, 2027-01-02). These limits are fixed, so with much less than 512 MiB such answers can get byward killed.
 - **CPU is the MCP server's too**, in its own processes, which the figure above does not count.
   The run compares the stdio round with the HTTP upstream's direct round, which also spends CPU on
   the in-process HTTP upstream and sends a different mix, so byward's figure is a lower bound: by

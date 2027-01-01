@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -1333,6 +1334,16 @@ func (w *stream) Write(b []byte) (int, error) {
 	}
 	w.n += int64(len(b))
 	return w.pw.Write(b)
+}
+
+// SetWriteDeadline with a time that has passed breaks the answer off, a write its reader has not read
+// included: mcpstream.WriteUntil cuts one so. Any other has no effect, as a parked call reads nothing for
+// as long as its user takes.
+func (w *stream) SetWriteDeadline(t time.Time) error {
+	if !t.IsZero() && !t.After(time.Now()) { // the zero time is no deadline
+		_ = w.pr.CloseWithError(os.ErrDeadlineExceeded)
+	}
+	return nil
 }
 
 // Flush is a no-op: every write reaches the reader as it happens.

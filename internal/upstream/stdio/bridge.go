@@ -403,6 +403,7 @@ type session struct {
 	p           *Process
 	eras        *eras // the bridge's
 	log         *slog.Logger
+	lines       outputLog     // the lines about what the process writes
 	timeout     time.Duration // BridgeConfig.RequestTimeout
 	answerPings bool          // BridgeConfig.AnswerPings
 
@@ -411,7 +412,7 @@ type session struct {
 	byID      map[string]*stream // the same, by JSON-RPC request id
 	byToken   map[string]*stream // the same, by the progress token the request sent (progressKey)
 	getStream *stream            // the GET stream, if one is open
-	queue     [][]byte           // notifications waiting for a stream
+	queue     []*parcel          // notifications waiting for a stream
 	ended     bool
 	version   string // the protocol version the upstream's InitializeResult negotiated; "" until then
 }
@@ -420,8 +421,8 @@ type session struct {
 type stream struct {
 	id    json.RawMessage // the request's id; nil for the GET stream
 	token string          // the request's progress token (progressKey); "" when it sent none
-	out   chan []byte     // messages to write
-	final chan []byte     // the request's response; nil for the GET stream
+	out   chan *parcel    // messages to write
+	final chan *parcel    // the request's response; nil for the GET stream
 	heard chan struct{}   // the upstream pinged, and the bridge answered (session.heard); nil for the GET stream
 	done  chan struct{}   // closed when the stream must end: the session ended or a newer GET replaced it
 	once  sync.Once
@@ -436,9 +437,9 @@ type stream struct {
 }
 
 func newStream(id json.RawMessage) *stream {
-	st := &stream{id: id, out: make(chan []byte, streamBuffer), done: make(chan struct{})}
+	st := &stream{id: id, out: make(chan *parcel, streamBuffer), done: make(chan struct{})}
 	if id != nil {
-		st.final = make(chan []byte, 1)
+		st.final = make(chan *parcel, 1)
 		st.heard = make(chan struct{}, 1)
 	}
 	return st
@@ -509,6 +510,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		}
 		return
 	}
+	defer s.discard(st)
 	var out *mcpstream.Writer // started on the first message, so initialize can still go without a session ID
 	begin := func() {
 		if out == nil {
@@ -520,17 +522,42 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		}
 	}
 	// send writes m; a message that cannot be written is handled as undeliverable. A write that fails
-	// because the request ended is not a failure of the process, whatever else went wrong (#549).
-	send := func(m []byte) bool {
+	// because the request ended is not a failure of the process, whatever else went wrong (#549). Of a
+	// process stopped for what byward holds nothing more goes out: m is dropped, so the stream can end with why.
+	send := func(m *parcel) (ok, dropped bool) {
+		if s.p.full.Err() != nil {
+			m.free()
+			return true, true
+		}
 		begin()
-		if out.Write(m) != nil {
-			s.undeliverable(m, "client_disconnected")
+		if out.WriteUntil(s.p.full, m.msg) != nil {
+			reason = s.cutReason()
+			s.undeliverable(m, reason)
 			if r.Context().Err() != nil {
 				reason = requestEnded
+			} else if s.p.full.Err() != nil && !initialize { // cut with its process's stop: for the audit, unless net/http ended the request with the write
+				answer.MarkProxyAnswer(r.Context(), answer.FailedExited)
 			}
-			return false
+			return false, false
 		}
-		return true
+		m.free()
+		return true, false
+	}
+	// exited ends a started stream whose process ended before its answer.
+	exited := func() {
+		answer.MarkProxyAnswer(r.Context(), exitFailure(s.p.endedByChoice()))
+		_ = out.Write(answer.Error(id, mcpmessage.CodeInternalError, "upstream process exited"))
+	}
+	// sessionEnded answers a request whose process ended, or was stopped, before its answer went out.
+	sessionEnded := func() {
+		stop, reason = false, "session_ended"
+		if initialize && out == nil {
+			http.Error(w, "upstream unavailable", http.StatusBadGateway)
+			return
+		}
+		s.discard(st) // before a write that may take long
+		begin()
+		exited()
 	}
 	// unanswered says why a request whose stream can take no answer failed, when its process has exited:
 	// its sender may still read it, as the gateway does of a parked call (#1261).
@@ -553,7 +580,10 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			_, _ = w.Write(answer.Timeout(method, id))
 			return
 		}
-		_ = send(answer.Timeout(method, id))
+		begin()
+		if out.Write(answer.Timeout(method, id)) != nil && r.Context().Err() != nil {
+			reason = requestEnded
+		}
 	}
 	if err := sendWithin(r.Context(), s.p, s.timeout, msg, nil); err != nil {
 		if errors.Is(err, errNotRead) {
@@ -585,7 +615,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		select {
 		case m := <-st.out:
 			first.arrived()
-			if !send(m) {
+			if ok, _ := send(m); !ok {
 				s.dropPost(st)
 				unanswered()
 				return
@@ -595,14 +625,20 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		case m := <-st.final:
 			answered := true
 			if initialize { // only here: parsing a large result just to relay it costs for nothing
-				if env, err := mcpmessage.ParseEnvelope(m); err != nil || env.Error != nil {
+				if env, err := mcpmessage.ParseEnvelope(m.msg); err != nil || env.Error != nil {
 					// Any code: a 2026-07-28 server chooses its own (2026-07-28 versioning). Before the client
 					// reads the error: it may send its request again at once.
 					s.eras.refuted(s.user)
 					answered, reason = false, "initialize_error"
 					if out == nil {
+						if s.p.full.Err() != nil {
+							m.free()
+							sessionEnded()
+							return
+						}
 						w.Header().Set("Content-Type", "application/json")
-						_, _ = w.Write(m)
+						_ = mcpstream.WriteWhole(s.p.full, w, m.msg)
+						m.free()
 						return
 					}
 				} else {
@@ -617,15 +653,24 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 				select {
 				case o := <-st.out:
 					if ok {
-						ok = send(o)
+						ok, _ = send(o)
 					} else {
-						s.undeliverable(o, "client_disconnected")
+						s.undeliverable(o, s.cutReason())
 					}
 				default:
 					drained = true
 				}
 			}
-			succeeded = ok && send(m) && answered
+			if !ok {
+				m.free()
+				return
+			}
+			ok, dropped := send(m)
+			if dropped {
+				sessionEnded()
+				return
+			}
+			succeeded = ok && answered
 			return
 		case <-first.elapsed():
 			timedOut(noAnswer)
@@ -633,14 +678,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		case <-st.done:
 			// The session ended: stdout closed (Process stops a process that does not exit by
 			// itself) or DELETE stopped it.
-			stop, reason = false, "session_ended"
-			if initialize && out == nil {
-				http.Error(w, "upstream unavailable", http.StatusBadGateway)
-				return
-			}
-			begin()
-			answer.MarkProxyAnswer(r.Context(), exitFailure(s.p.endedByChoice()))
-			_ = out.Write(answer.Error(id, mcpmessage.CodeInternalError, "upstream process exited"))
+			sessionEnded()
 			return
 		case <-r.Context().Done():
 			// A disconnect is not a cancellation (2025-11-25 transports); the request stays with the
@@ -673,7 +711,7 @@ func (s *session) listen(w http.ResponseWriter, r *http.Request, end *resource.T
 	primed := mcpstream.Primable(r)
 	tok := end.Stream(r.Context(), primed)
 	defer tok.Stop()
-	var held []byte // the message in hand, not written
+	var held *parcel // the message in hand, not written
 	reason, keep := "client_disconnected", false
 	defer func() { s.clearListen(st, held, reason, keep) }()
 	ended := func() bool {
@@ -698,10 +736,11 @@ func (s *session) listen(w http.ResponseWriter, r *http.Request, end *resource.T
 				return
 			}
 			q.writing()
-			if sse.Write(m) != nil {
-				held = m
+			if sse.WriteUntil(s.p.full, m.msg) != nil {
+				held, reason = m, s.cutReason()
 				return
 			}
+			m.free()
 			s.refill(st)
 		case <-tok.Due():
 			if ended() {
@@ -713,6 +752,7 @@ func (s *session) listen(w http.ResponseWriter, r *http.Request, end *resource.T
 				return
 			}
 		case <-st.done:
+			reason = s.cutReason()
 			return
 		case <-r.Context().Done():
 			logging.StreamEnded(r.Context())
@@ -734,6 +774,14 @@ func (s *session) sendFailed(w http.ResponseWriter, r *http.Request, err error) 
 		return
 	}
 	upstreamFailed(w, r, s.log, relayFailed, err)
+}
+
+// cutReason is why a write to a client failed: byward cut it with the process's stop, or the client left.
+func (s *session) cutReason() string {
+	if s.p.full.Err() != nil {
+		return string(stopMessagesFull)
+	}
+	return "client_disconnected"
 }
 
 func (s *session) isEnded() bool {
@@ -765,8 +813,29 @@ func (s *session) dropPost(st *stream) {
 	for {
 		select {
 		case m := <-st.out:
-			s.undeliverable(m, "client_disconnected")
+			s.undeliverable(m, s.cutReason())
 		default:
+			return
+		}
+	}
+}
+
+// discard removes a request's stream and frees what it still holds: route hands it messages under s.mu
+// only while it is registered, so none comes after.
+func (s *session) discard(st *stream) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removePostLocked(st)
+	for {
+		select {
+		case m := <-st.out:
+			m.free()
+		case m := <-st.final:
+			m.free()
+		default:
+			if s.ended { // pump has flushed: this request may have left out lines since
+				s.lines.flush(s.log)
+			}
 			return
 		}
 	}
@@ -813,6 +882,7 @@ func (s *session) refill(st *stream) {
 func (s *session) refillLocked(st *stream) {
 	for len(s.queue) > 0 && len(st.out) < cap(st.out) {
 		st.out <- s.queue[0]
+		s.queue[0] = nil // the array outlives it
 		s.queue = s.queue[1:]
 	}
 }
@@ -822,8 +892,8 @@ func (s *session) refillLocked(st *stream) {
 // next GET stream instead, ahead of those already queued, unless a newer stream has replaced it. A request of the
 // upstream's is never kept: as one that comes while no stream is open, it is answered at once, since the
 // client may not come back and the upstream would wait.
-func (s *session) clearListen(st *stream, held []byte, reason string, keep bool) {
-	var left [][]byte
+func (s *session) clearListen(st *stream, held *parcel, reason string, keep bool) {
+	var left []*parcel
 	if held != nil {
 		left = append(left, held)
 	}
@@ -837,28 +907,29 @@ func (s *session) clearListen(st *stream, held []byte, reason string, keep bool)
 		}
 	}
 	if keep && s.getStream == st && !s.ended {
-		var kept [][]byte
+		var kept []*parcel
 		kept, left = notifications(left)
 		s.queue = append(kept, s.queue...)
 	}
-	over := max(0, len(s.queue)-maxQueued)
-	s.queue = s.queue[over:]
+	for len(s.queue) > maxQueued {
+		s.dropQueuedLocked("queue_full")
+	}
 	if s.getStream == st {
 		s.getStream = nil
 	}
 	s.mu.Unlock()
-	for range over {
-		s.log.Warn("upstream notification dropped", "reason", "queue_full")
-	}
 	for _, m := range left {
 		s.undeliverable(m, reason)
+	}
+	if s.isEnded() { // as in discard
+		s.lines.flush(s.log)
 	}
 }
 
 // notifications splits msgs, the upstream's, into its notifications and the rest, each in order.
-func notifications(msgs [][]byte) (notes, rest [][]byte) {
+func notifications(msgs []*parcel) (notes, rest []*parcel) {
 	for _, m := range msgs {
-		if env, err := mcpmessage.ParseEnvelope(m); err == nil && env.Kind() == mcpmessage.KindNotification {
+		if env, err := mcpmessage.ParseHead(m.msg); err == nil && env.Kind() == mcpmessage.KindNotification {
 			notes = append(notes, m)
 		} else {
 			rest = append(rest, m)
@@ -867,12 +938,12 @@ func notifications(msgs [][]byte) (notes, rest [][]byte) {
 	return notes, rest
 }
 
-// pump routes every upstream message until stdout closes, then ends the session.
+// pump routes every upstream message until stdout closes, or the process is stopped for what byward
+// holds, then ends the session.
 func (s *session) pump() {
-	for msg := range s.p.Messages() {
-		s.route(msg)
-	}
+	s.p.relay(s.route)
 	s.end()
+	s.lines.flush(s.log)
 }
 
 // end ends the MCP session: every open stream finishes and no new one is accepted.
@@ -882,6 +953,9 @@ func (s *session) end() {
 	streams := append([]*stream{}, s.posts...)
 	if s.getStream != nil {
 		streams = append(streams, s.getStream)
+	}
+	for _, m := range s.queue {
+		m.free()
 	}
 	s.queue = nil
 	s.mu.Unlock()
@@ -896,13 +970,15 @@ func (s *session) end() {
 // (requestStream). With no request in flight, both go to the GET stream. A ping is a request like any
 // other, unless the bridge answers it (BridgeConfig.AnswerPings). The tokens are the client's
 // own, and a session is one user's, so a token the upstream invents reaches no other user.
-func (s *session) route(msg []byte) {
-	env, err := mcpmessage.ParseEnvelope(msg)
+func (s *session) route(m *parcel) {
+	env, err := mcpmessage.ParseHead(m.msg)
 	if err != nil || env.Kind() == mcpmessage.KindInvalid {
-		s.log.Warn("upstream wrote a line that is not a JSON-RPC message", "reason", "invalid_upstream_message")
+		m.free()
+		s.lines.warn(s.log, "upstream wrote a line that is not a JSON-RPC message", "reason", "invalid_upstream_message")
 		return
 	}
 	if s.answerPings && isPing(env) {
+		m.free()
 		s.heard()
 		s.p.pong(env.ID)
 		return
@@ -912,18 +988,29 @@ func (s *session) route(msg []byte) {
 		st := s.byID[idKey(env.ID)]
 		if st != nil {
 			s.removePostLocked(st)
+			m.route(true)
+			st.final <- m // has room: a stream is found by its id once
 		}
 		s.mu.Unlock()
 		if st == nil {
-			s.log.Warn("upstream response for no waiting request", "reason", "response_unrouted")
+			m.free()
+			s.lines.warn(s.log, "upstream response for no waiting request", "reason", "response_unrouted")
+		}
+		return
+	}
+	for !m.route(false) {
+		// What waits for a GET stream that may never open gives way, but only if that makes room: beside a
+		// large answer on its way out, the whole queue would be lost for nothing.
+		if len(s.queue) == 0 || !s.p.load.roomWithout(s.queue) {
+			s.mu.Unlock()
+			s.undeliverable(m, "bytes_full")
 			return
 		}
-		st.final <- msg
-		return
+		s.dropQueuedLocked("bytes_full")
 	}
 	var st *stream
 	if env.Kind() == mcpmessage.KindNotification && env.Method == "notifications/progress" {
-		st = s.byToken[progressKey(msg, pathProgress)] // nil for "": unknown or no token
+		st = s.byToken[progressKey(m.msg, pathProgress)] // nil for "": unknown or no token
 	}
 	switch {
 	case st != nil:
@@ -936,7 +1023,7 @@ func (s *session) route(msg []byte) {
 	}
 	if st != nil {
 		select {
-		case st.out <- msg:
+		case st.out <- m:
 			// The client answers a ping by itself, so it says nothing of whose question comes next. The
 			// GET stream is no call's.
 			if env.Kind() == mcpmessage.KindRequest && !isPing(env) && st != s.getStream {
@@ -947,7 +1034,7 @@ func (s *session) route(msg []byte) {
 		default:
 		}
 		s.mu.Unlock()
-		s.undeliverable(msg, "stream_full")
+		s.undeliverable(m, "stream_full")
 		return
 	}
 	if env.Kind() == mcpmessage.KindNotification {
@@ -955,15 +1042,22 @@ func (s *session) route(msg []byte) {
 			defer s.refill(s.getStream)
 		}
 		if len(s.queue) == maxQueued {
-			s.queue = s.queue[1:]
-			s.log.Warn("upstream notification dropped", "reason", "queue_full")
+			s.dropQueuedLocked("queue_full")
 		}
-		s.queue = append(s.queue, msg)
+		s.queue = append(s.queue, m)
 		s.mu.Unlock()
 		return
 	}
 	s.mu.Unlock()
-	s.undeliverable(msg, "client_not_connected")
+	s.undeliverable(m, "client_not_connected")
+}
+
+// dropQueuedLocked drops the oldest notification that waits for a GET stream. Under s.mu, with one waiting.
+func (s *session) dropQueuedLocked(reason string) {
+	s.queue[0].free()
+	s.queue[0] = nil // the array outlives it
+	s.queue = s.queue[1:]
+	s.lines.warn(s.log, "upstream notification dropped", "reason", reason)
 }
 
 // requestStream is the in-flight request that a request of the upstream's most likely belongs to,
@@ -1007,20 +1101,21 @@ func (s *session) answered(id json.RawMessage) {
 // undeliverable handles an upstream message no stream could take. A notification is dropped; a
 // request is answered at once with an error, so the upstream never waits on it, and a ping with its
 // empty result: an error could make an upstream that sends keep-alives exit (#1272).
-func (s *session) undeliverable(msg []byte, reason string) {
-	env, err := mcpmessage.ParseEnvelope(msg)
+func (s *session) undeliverable(m *parcel, reason string) {
+	defer m.free()
+	env, err := mcpmessage.ParseHead(m.msg)
 	if err != nil {
 		return
 	}
 	if env.Kind() != mcpmessage.KindRequest {
-		s.log.Warn("upstream notification dropped", "reason", reason, "method", env.Method)
+		s.lines.warn(s.log, "upstream notification dropped", "reason", reason, "method", shortMethod(env.Method))
 		return
 	}
 	if isPing(env) {
 		s.p.pong(env.ID)
 		return
 	}
-	s.log.Warn("upstream request answered with an error: no client stream", "reason", reason, "method", env.Method)
+	s.lines.warn(s.log, "upstream request answered with an error: no client stream", "reason", reason, "method", shortMethod(env.Method))
 	s.p.answer(answer.Error(env.ID, mcpmessage.CodeInternalError, "client not connected"))
 }
 

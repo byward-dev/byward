@@ -89,6 +89,31 @@ func ParseEnvelope(msg []byte) (Envelope, error) {
 	return e, err
 }
 
+// ParseHead is ParseEnvelope without the bytes of the result or the error, which a large message would
+// otherwise be copied for: either is empty, and not nil, where msg has one, so Kind tells the same.
+func ParseHead(msg []byte) (Envelope, error) {
+	var h struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Result present         `json:"result"`
+		Error  present         `json:"error"`
+	}
+	err := json.Unmarshal(msg, &h)
+	e := Envelope{ID: h.ID, Method: h.Method}
+	if h.Result {
+		e.Result = json.RawMessage{}
+	}
+	if h.Error {
+		e.Error = json.RawMessage{}
+	}
+	return e, err
+}
+
+// present is whether a key is there, null included.
+type present bool
+
+func (p *present) UnmarshalJSON([]byte) error { *p = true; return nil }
+
 // Fault is why a POST body is refused before anything reads it further: a JSON-RPC error code and
 // its message.
 type Fault struct {

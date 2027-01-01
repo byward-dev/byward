@@ -714,10 +714,10 @@ func TestAProbeAnswerOrProcessEndAlreadyThereDecidesOverTheOtherCases(t *testing
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			for i := range 64 {
-				uc := &userConn{probe: make(chan []byte, 1), ended: make(chan struct{})}
+				uc := &userConn{probe: make(chan bool, 1), ended: make(chan struct{})}
 				deadline := make(chan struct{})
 				if c.answer != nil {
-					uc.probe <- c.answer
+					uc.probe <- answersModern(c.answer)
 				}
 				if c.ended {
 					close(uc.ended)
@@ -837,40 +837,29 @@ func TestRequestIDsAndProgressTokensMustBeStringsOrIntegers(t *testing.T) {
 	}
 }
 
-func TestARequestEndedWithoutAnAnswerGetsItsQueuedAnswerElseAnErrorOrForAListenBywardEndedACompletion(t *testing.T) {
-	const answered = `{"jsonrpc":"2.0","id":7,"result":"answered"}`
+func TestARequestEndedWithoutAnAnswerGetsAnErrorOrForAListenBywardEndedACompletion(t *testing.T) {
 	const complete = `{"jsonrpc":"2.0","id":7,"result":{"resultType":"complete","_meta":{"io.modelcontextprotocol/subscriptionId":7}}}`
 	const exited = `{"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"upstream process exited"}}`
 	cases := []struct {
-		name             string
-		listen, chosen   bool
-		queued, wantBody string
-		byward           bool   // marked as byward's own answer in the process's place (answer.WatchProxyAnswer)
-		failed           string // why the request failed (answer.WatchFailure, #1261)
+		name           string
+		listen, chosen bool
+		wantBody       string
+		byward         bool   // marked as byward's own answer in the process's place (answer.WatchProxyAnswer)
+		failed         string // why the request failed (answer.WatchFailure, #1261)
 	}{
 		{name: "a request whose process crashed", wantBody: exited, byward: true, failed: "upstream_exited"},
 		{name: "a request whose process byward stopped", chosen: true, wantBody: exited, byward: true},
 		{name: "a listen whose process crashed", listen: true, wantBody: exited, byward: true, failed: "upstream_exited"},
 		{name: "a listen byward ended (its process retired, or byward draining)", listen: true, chosen: true, wantBody: complete},
-		{name: "a queued answer goes first", listen: true, chosen: true, queued: answered, wantBody: answered},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			q := &modernRequest{id: []byte(`7`), listen: tc.listen, final: make(chan []byte, 1)}
-			if tc.queued != "" {
-				q.final <- []byte(tc.queued)
-			}
+			q := &modernRequest{id: []byte(`7`), listen: tc.listen}
 			ctx, byward := answer.WatchProxyAnswer(t.Context())
 			ctx, failure := answer.WatchFailure(ctx)
 			got := exitAnswer(ctx, q, tc.chosen)
 			if byward() != tc.byward || failure() != tc.failed {
 				t.Errorf("marked as byward's own: %v, failed as %q; want %v, %q", byward(), failure(), tc.byward, tc.failed)
-			}
-			if tc.queued != "" { // the upstream's own answer goes out unchanged, byte for byte
-				if string(got) != tc.wantBody {
-					t.Fatalf("got %s, want %s", got, tc.wantBody)
-				}
-				return
 			}
 			if !sameJSON(t, got, tc.wantBody) {
 				t.Fatalf("got %s, want %s", got, tc.wantBody)
@@ -883,13 +872,10 @@ func TestProxyIDsNeverRepeatAcrossTheUsersUpstreamProcesses(t *testing.T) {
 	// A respawned upstream process gets a new userConn; its ids must not restart where the
 	// previous one's began.
 	b := newModernBridge(t, nil)
-	key := userProcessKey(alice)
 	conn := func() *userConn {
 		t.Helper()
 		readEvents(t, b.modern(t, "alice", modernBody(`1`, "echo", "", "")))
-		b.bridge.mu.Lock()
-		defer b.bridge.mu.Unlock()
-		return b.bridge.users[key]
+		return b.userConnOf(alice)
 	}
 	first := conn()
 	a := first.register([]byte(`1`), []byte(`"t"`), false, false)
@@ -1065,9 +1051,10 @@ func TestUnroutableUpstreamMessagesAreDroppedAndLogged(t *testing.T) {
 func TestFullModernStreamDropsTheNotification(t *testing.T) {
 	h := newHarness(t, nil)
 	c := &userConn{p: h.get(t, "s1", alice), log: h.m.log}
-	q := &modernRequest{out: make(chan []byte, 1)}
-	q.out <- []byte(`{}`)
-	c.deliver(q, []byte(`{"jsonrpc":"2.0","method":"notifications/progress"}`), "notifications/progress")
+	q := &modernRequest{proxyID: `"byw-1"`, out: make(chan *parcel, 1)}
+	c.byID = map[string]*modernRequest{q.proxyID: q}
+	q.out <- &parcel{msg: []byte(`{}`)}
+	c.deliver(q, &parcel{msg: []byte(`{"jsonrpc":"2.0","method":"notifications/progress"}`)}, "notifications/progress")
 	if recs := h.log.with("upstream notification dropped"); len(recs) != 1 || recs[0].attrs["reason"] != "stream_full" {
 		t.Fatalf("records %v, want one for stream_full", recs)
 	}

@@ -159,9 +159,7 @@ func TestACallCountsAsAnsweredBeforeTheUpstreamCanReadTheAnswer(t *testing.T) {
 	a := asking{t, b, b.initialize(t, "alice")}
 	one := a.open("one", "ask")
 	a.next("the call", one, question(1))
-	b.bridge.mu.Lock()
-	s := b.bridge.sessions[a.s]
-	b.bridge.mu.Unlock()
+	s := b.sessionOf(a.s)
 	s.p.turn <- struct{}{} // white-box: nothing can be written to the upstream meanwhile
 	unlock := sync.OnceFunc(func() { <-s.p.turn })
 	defer unlock()
@@ -195,7 +193,9 @@ func TestAnErrorAnswerFreesTheCall(t *testing.T) {
 // What makes the older of two calls count as waiting for its user, by where the next question goes.
 func TestWhatCountsAsAnOpenQuestion(t *testing.T) {
 	ask := func(id, method string) func(*session) {
-		return func(s *session) { s.route([]byte(`{"jsonrpc":"2.0","id":` + id + `,"method":"` + method + `"}`)) }
+		return func(s *session) {
+			s.route(&parcel{msg: []byte(`{"jsonrpc":"2.0","id":` + id + `,"method":"` + method + `"}`)})
+		}
 	}
 	long := func(n int) string { return `"` + strings.Repeat("q", n-2) + `"` } // an ID of n bytes, quotes included
 	answer := func(id string) func(*session) { return func(s *session) { s.answered(json.RawMessage(id)) } }
@@ -209,11 +209,11 @@ func TestWhatCountsAsAnOpenQuestion(t *testing.T) {
 		{"an answered one whose ID the client wrote in another form", []func(*session){ask(`"a/b"`, "roots/list"), answer(`"a\/b"`)}, false},
 		{"an answered one whose ID the upstream wrote in another form", []func(*session){ask(`"a\/b"`, "roots/list"), answer(`"a/b"`)}, false},
 		{"one its upstream cancelled", []func(*session){ask(`"q1"`, "elicitation/create"), func(s *session) {
-			s.route([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"q1"}}`))
+			s.route(&parcel{msg: []byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"q1"}}`)})
 		}}, true},
 		{"an answered one with the longest ID kept", []func(*session){ask(long(256), "roots/list"), answer(long(256))}, false},
 		{"an answered one with an ID too long to keep", []func(*session){ask(long(257), "roots/list"), answer(long(257))}, true},
-		{"a notification", []func(*session){func(s *session) { s.route([]byte(`{"jsonrpc":"2.0","method":"notifications/message"}`)) }}, false},
+		{"a notification", []func(*session){func(s *session) { s.route(&parcel{msg: []byte(`{"jsonrpc":"2.0","method":"notifications/message"}`)}) }}, false},
 		{"one of two answered", []func(*session){
 			func(s *session) { s.posts[0].ask(json.RawMessage(`"q1"`)); s.posts[0].ask(json.RawMessage(`"q2"`)) }, answer(`"q1"`)}, true},
 	} {
@@ -240,7 +240,7 @@ func TestANotificationGoesToTheOldestCallThoughItWaitsForItsUser(t *testing.T) {
 	older, newer := newStream(json.RawMessage(`1`)), newStream(json.RawMessage(`2`))
 	s := &session{posts: []*stream{older, newer}}
 	older.ask(json.RawMessage(`"q1"`))
-	s.route([]byte(`{"jsonrpc":"2.0","method":"notifications/message"}`))
+	s.route(&parcel{msg: []byte(`{"jsonrpc":"2.0","method":"notifications/message"}`)})
 	if len(older.out) != 1 || len(newer.out) != 0 {
 		t.Errorf("the older call got %d messages and the newer %d, want 1 and 0", len(older.out), len(newer.out))
 	}
@@ -258,7 +258,7 @@ func TestAnIDTooLongToKeepIsNotStored(t *testing.T) {
 // A question on the GET stream belongs to no call, and no answer would clear it there.
 func TestAQuestionOnTheGETStreamIsNotRecorded(t *testing.T) {
 	s := &session{getStream: newStream(nil)}
-	s.route([]byte(question(1)))
+	s.route(&parcel{msg: []byte(question(1))})
 	if len(s.getStream.out) != 1 || s.getStream.hasOpenQuestion() {
 		t.Errorf("%d messages on the GET stream, recorded %t; want 1 and not recorded", len(s.getStream.out), s.getStream.hasOpenQuestion())
 	}
@@ -272,9 +272,9 @@ func TestAQuestionRefusedForAFullStreamIsNotOpen(t *testing.T) {
 	st := newStream(json.RawMessage(`1`))
 	s := &session{p: h.get(t, "s1", alice), log: slog.New(h.log), posts: []*stream{st}}
 	for range streamBuffer {
-		st.out <- []byte(`{}`)
+		st.out <- &parcel{msg: []byte(`{}`)}
 	}
-	s.route([]byte(question(1)))
+	s.route(&parcel{msg: []byte(question(1))})
 	if st.hasOpenQuestion() {
 		t.Error("the call counts as waiting for an answer to a question it never carried")
 	}

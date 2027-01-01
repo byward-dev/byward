@@ -170,7 +170,21 @@ type Edit struct {
 
 // Replace returns msg with each edit's span replaced by its value; spans must not overlap. Every
 // other byte is kept, so key order, unknown keys and spacing survive.
-func Replace(msg []byte, edits ...Edit) []byte {
+func Replace(msg []byte, edits ...Edit) []byte { return replace(make([]byte, 0, len(msg)), msg, edits) }
+
+// ReplaceOwned is Replace for a message no one else reads: it may write over msg, and copies it only where
+// an edit is longer than what it replaces. A large message is then not held twice.
+func ReplaceOwned(msg []byte, edits ...Edit) []byte {
+	for _, e := range edits {
+		if e.At != nil && len(e.Val) > e.At.End-e.At.Start {
+			return Replace(msg, edits...)
+		}
+	}
+	return replace(msg[:0], msg, edits) // what is written never passes what is read
+}
+
+// replace appends msg with its edits made to out.
+func replace(out, msg []byte, edits []Edit) []byte {
 	var es []Edit
 	for _, e := range edits {
 		if e.At != nil {
@@ -178,7 +192,6 @@ func Replace(msg []byte, edits ...Edit) []byte {
 		}
 	}
 	sort.Slice(es, func(i, j int) bool { return es[i].At.Start < es[j].At.Start })
-	out := make([]byte, 0, len(msg))
 	last := 0
 	for _, e := range es {
 		out = append(out, msg[last:e.At.Start]...)

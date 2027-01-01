@@ -196,6 +196,23 @@ For a stdio upstream only. No setting has to change.
   closed its stdin. The server may have acted on it, so check before sending it again. The session is over all the
   same: the client's next request gets `404`, and the client then starts a new session, as before.
 
+## v0.11: large answers from stdio servers, and clients that don't read them
+
+Only with a stdio upstream. Messages that wait for a client are now limited in bytes as well as in number (#1324). There is
+nothing to set, and most deployments see no difference. Look at it if your tools return answers of many MiB:
+
+- **Past 48 MiB for all stdio processes together, byward stops one:** the largest process of the user who holds the
+  most. Two large answers at the same time can do that even when both clients read, and so can a single answer
+  over 48 MiB while byward holds any other message. That user's client gets an error for the call or a stream that
+  breaks off, and its next request starts a new process. The log has a WARN line with the `reason` `messages_full`.
+- **Past 16 MiB waiting for the clients of one process,** its next notifications are dropped and its own requests get an
+  error, with the `reason` `bytes_full`. An answer is never dropped.
+
+Make such tools return less: pages, a narrower query, or a link to the data. More memory doesn't raise the limits.
+But a replica with much less than 512 MiB needs more if its tools return tens of MiB, because such answers can still get
+byward killed ([sizing](size-replicas.md)). The limits are in
+[what clients see](stdio-upstream.md#5-what-clients-see).
+
 ## v0.11: answers that no longer say "try again later"
 
 Nothing stops, and no setting has to change. A tool call that may have run is no longer answered with the advice to

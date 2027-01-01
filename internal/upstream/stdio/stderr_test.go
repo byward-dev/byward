@@ -100,7 +100,7 @@ func TestReadMessageEnforcesTheSizeLimit(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			br := bufio.NewReaderSize(strings.NewReader(tc.in), 16) // smallest buffer: forces refills
-			got, err := readMessage(br, 8)
+			got, err := readMessage(br, 8, func(int) bool { return true })
 			if !errors.Is(err, tc.err) || string(got) != tc.want {
 				t.Fatalf("got %q, %v; want %q, %v", got, err, tc.want, tc.err)
 			}

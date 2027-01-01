@@ -493,8 +493,12 @@ func TestAScriptOneProcessRewritesUnderAReadWritePathIsWhatTheNextProcessRuns(t 
 	}
 	next := h.get(t, "b1", bob)
 	select {
-	case got, ok := <-next.Messages():
-		if !ok || string(got) != "rewritten" {
+	case m, ok := <-next.messages:
+		got := ""
+		if ok {
+			got = string(m.msg)
+		}
+		if got != "rewritten" {
 			t.Fatalf("bob's next process said %q (open %v), want the line alice's script prints", got, ok)
 		}
 	case <-time.After(guard):

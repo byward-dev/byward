@@ -20,6 +20,7 @@ const (
 // only while some wait. Code that reads the process's output uses it: the process may be blocked
 // writing to us, so a write from there could deadlock.
 type outbox struct {
+	load     *load // the process's, which counts what waits; nil: not counted
 	max      int
 	maxBytes int    // 0: none
 	full     func() // called for each message refused, which is not written
@@ -35,6 +36,7 @@ type outgoing struct {
 	send func(context.Context, []byte) error
 	msg  []byte
 	by   time.Time
+	held *parcel
 }
 
 // add queues msg for send, or refuses it when max messages or maxBytes already wait. What waits is counted
@@ -46,7 +48,12 @@ func (o *outbox) add(send func(context.Context, []byte) error, msg []byte) {
 		o.full()
 		return
 	}
-	o.waiting = append(o.waiting, outgoing{send, msg, time.Now().Add(writeTimeout)})
+	var held *parcel
+	if o.load != nil {
+		held = o.load.parcel()
+		held.grow(len(msg))
+	}
+	o.waiting = append(o.waiting, outgoing{send, msg, time.Now().Add(writeTimeout), held})
 	o.bytes += len(msg)
 	if !o.writing {
 		o.writing = true
@@ -69,6 +76,7 @@ func (o *outbox) write() {
 		ctx, cancel := context.WithDeadline(context.Background(), next.by)
 		_ = next.send(ctx, next.msg)
 		cancel()
+		next.held.free()
 		o.mu.Lock()
 		o.waiting[0] = outgoing{} // the array outlives it
 		o.waiting = o.waiting[1:]
