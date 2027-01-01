@@ -243,6 +243,9 @@ Nothing stops, but look at these:
   serve 404 or 410 at its document's URL (#1308).
 - **`byward_cimd_fetches_total`** counts a 403 as `unavailable` instead of `refused`, and `rate_limited` also counts
   lookups past a site's limit (#1308).
+- **With several replicas, while v0.10 and v0.11 run together,** a v0.10 replica that gets a call's outcome from a v0.11
+  one gives its client the right answer, but records byward's own refusal as a success. No result is lost, and it ends
+  when the last v0.10 replica stops (#1307).
 
 ## v0.10: what applies to you
 
