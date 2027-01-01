@@ -18,10 +18,10 @@ import (
 
 // handled is what the layers after auditRequests learn of a request, for its mcp_request_handled
 // record: the jti of the identity assertion withAssertion minted, empty when none was (a stdio
-// upstream, or no authentication); and in a gateway resource (ADR-0036 §15) the method and name the
-// body gives, the upstream a call was routed to and the tool's or prompt's own name or the
-// resource's own URI there, whether the name was unknown, and whether
-// the request fanned out to every upstream, which mints one assertion per upstream and so records
+// upstream, or no authentication); in a gateway resource (ADR-0036 §15) and at a direct stdio upstream
+// the method and name the body gives; and in a gateway resource the upstream a call was routed to and
+// the tool's or prompt's own name or the resource's own URI there, whether the name was unknown, and
+// whether the request fanned out to every upstream, which mints one assertion per upstream and so records
 // none. Its lock lets the goroutines serving one request record theirs (#907 G4); of several jtis
 // the last one recorded is kept.
 type handled struct {
@@ -58,6 +58,11 @@ func recordMinted(ctx context.Context, jti string) {
 	withHandled(ctx, func(h *handled) { h.jti = jti })
 }
 
+// recordRead stores in r's handled record the method and the name or URI its body gives.
+func recordRead(r *http.Request, method, name string) {
+	withHandled(r.Context(), func(h *handled) { h.read, h.method, h.name = true, method, name })
+}
+
 // stateRefused marks h's request as a call of kind k whose requestState of byward's resumed nothing,
 // for reason: it reached no upstream, so the routing a relayed answer recorded before the replica
 // holding its call refused it is dropped (#1184).
@@ -80,7 +85,7 @@ func (h *handled) answered(reason string) {
 func (h *handled) fill(e *audit.Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.read { // a gateway resource: the method and name from the body, never the headers
+	if h.read { // a gateway resource or a stdio upstream: the method and name from the body, never the headers
 		e.MCPMethod, e.MCPName = h.method, audit.ShownMCPName(h.method, h.name)
 	}
 	e.Upstream = h.upstream
@@ -108,9 +113,9 @@ func (h *handled) fill(e *audit.Event) {
 	}
 }
 
-// auditedMethods is which MCP requests cfg's BYWARD_AUDIT_MCP_METHODS records, by their Mcp-Method
-// header, or nil when it records none. With all, a request without the header (a legacy client's,
-// a GET stream) is recorded too; with a list, it is not.
+// auditedMethods is which MCP requests cfg's BYWARD_AUDIT_MCP_METHODS records, by the method their
+// record gives (auditRequests), or nil when it records none. With all, a request without one (a GET
+// stream, or a legacy client's to a direct HTTP upstream) is recorded too; with a list, it is not.
 func auditedMethods(cfg *config.Config) func(method string) bool {
 	switch {
 	case cfg.AuditAllMCPMethods:
@@ -121,10 +126,11 @@ func auditedMethods(cfg *config.Config) func(method string) bool {
 	return nil
 }
 
-// auditRequests records mcp_request_handled for each request it serves whose Mcp-Method audited
+// auditRequests records mcp_request_handled for each request it serves whose method audited
 // takes, once next has answered it: who sent it (the identity Guard attached; none without
 // authentication), what its headers claim it asks (Mcp-Method, and Mcp-Name as audit.MCPName shows
-// it), the assertion's jti, the status sent and how long it took. It reads no body (ADR-0021 §1).
+// it), or its body where a gateway resource or the stdio bridge, which read it anyway, told the record,
+// the assertion's jti, the status sent and how long it took. It reads no body itself (ADR-0021 §1).
 // A response cut off after its headers is recorded with its status and why (error_type), as the
 // request line is. The outcome is a failure for a status of 400 or more, and for a request byward
 // answered in its failed upstream's place, whatever the status, with why (answer.WatchFailure); but
@@ -136,10 +142,6 @@ func auditRequests(rec *audit.Log, idp string, audited func(method string) bool,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method := r.Header.Get("Mcp-Method")
-		if !audited(method) {
-			next.ServeHTTP(w, r)
-			return
-		}
 		start := time.Now()
 		facts := &handled{}
 		ctx, failure := answer.WatchFailure(context.WithValue(r.Context(), handledKey{}, facts))
@@ -155,6 +157,9 @@ func auditRequests(rec *audit.Log, idp string, audited func(method string) bool,
 				facts.answered(failure())
 			}
 			facts.fill(&e)
+			if !audited(e.MCPMethod) { // only now: the body's method, where byward reads one (#1307)
+				return
+			}
 			if id, ok := resource.IdentityFrom(r.Context()); ok {
 				e.UserKey, e.ClientID, e.PrincipalType, e.GrantID, e.IdP = id.Subject, id.ClientID, id.PrincipalType, id.GrantID, idp
 			}

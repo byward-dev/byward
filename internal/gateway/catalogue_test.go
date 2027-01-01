@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,7 +53,7 @@ func TestAListKeptPastItsAgeIsDroppedByAPutBelowTheCap(t *testing.T) {
 // the limiter's overflow entry, so one more is warned about and then none, and a kept name is still
 // never warned about twice.
 func TestTheWarnedNamesStopGrowingAtTheirCap(t *testing.T) {
-	names := newWarnedNames(time.Now)
+	names := newWarnedNames(Config{Upstreams: []Upstream{{Name: "a"}}, Now: time.Now})["a"]
 	for i := range 1000 { // the documented cap (gateway.md, observability.md)
 		k := fmt.Sprint("name", i)
 		if !firstTime(names, k) || firstTime(names, k) {
@@ -93,6 +95,36 @@ func TestAGatewayWarnsAboutItsFirstHiddenNamesOnceForEver(t *testing.T) {
 			t.Fatalf("%d hidden-name warnings, want 1001: the first 1000 and the overflow entry's, once for ever", n)
 		}
 		clock.Advance(25 * time.Hour) // past any window, and past every list's age
+	}
+}
+
+// An upstream that uses up its 1000 names, hidden or long, silences no other upstream of the gateway
+// resource (#1307): the other's own first name is still warned about.
+func TestOneUpstreamsWarnedNamesDoNotSilenceAnothers(t *testing.T) {
+	long := strings.Repeat("n", maxGroupName)
+	noisy, quiet := []string{}, []string{"hidden name", long}
+	for i := range 1002 {
+		noisy = append(noisy, fmt.Sprint("hidden ", i), fmt.Sprint(long, i))
+	}
+	a, b := &fakeUpstream{name: "a", tools: noisy}, &fakeUpstream{name: "b"}
+	g, ev := newGateway(t, time.Now, a, b)
+	g.c.MaxListItems = len(noisy)
+	var mu sync.Mutex
+	warned := map[string]int{} // long names, by upstream
+	g.c.LongName = func(up, _ string) { mu.Lock(); warned[up]++; mu.Unlock() }
+	post(g, "tools/list", "", time.Time{}) // a's names come first, all of them
+	b.mu.Lock()
+	b.tools = quiet
+	b.mu.Unlock()
+	post(g, "tools/list", "", time.Time{})
+
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	if !slices.Contains(ev.hidden, "tool b/hidden name") {
+		t.Error("b's hidden tool was not warned about once a had used up its own names")
+	}
+	if warned["a"] != 1001 || warned["b"] != 1 {
+		t.Errorf("long-name warnings %v, want 1001 for a and 1 for b", warned)
 	}
 }
 

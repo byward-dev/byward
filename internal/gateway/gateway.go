@@ -82,8 +82,9 @@ type Config struct {
 	// RetryFirst is how long after an upstream is left out its list is first retried in the
 	// background, RetryMax the longest wait between retries, which double up to it (§5); an upstream
 	// listen is asked again the same way (§10 as amended, listenUpstream). Lifetime
-	// ends the retries; Detach drops from a retry's context what belongs to the request that found
-	// the upstream out, such as its audit record, and keeps the caller's identity.
+	// ends the retries; Detach drops from the context of a list the gateway asks for on its own account (a
+	// retry's, or one for the links in a call's answer) what belongs to the client's request, such as its
+	// audit record, and keeps the caller's identity.
 	RetryFirst, RetryMax time.Duration
 	Lifetime             context.Context
 	Detach               func(context.Context) context.Context
@@ -192,8 +193,8 @@ type Config struct {
 var ReplicaLocal = map[string]replica.Local{
 	"Gateway.lists": {Holds: "each caller's last list of each upstream, to resolve calls (§20), for listAge from its last fetch",
 		Across: "a cache: another replica fetches its own, and a call to a name an upstream no longer has is refused by that upstream"},
-	"Gateway.hidden": {Holds: "the tools, prompts and resources already warned about for their names (§6), at most maxWarnedNames", Across: "a warning once per replica"},
-	"Gateway.long":   {Holds: "the tools already warned about for prefixed names over 64 characters (§23), at most maxWarnedNames", Across: "a warning once per replica"},
+	"Gateway.hidden": {Holds: "the tools, prompts and resources already warned about for their names (§6), at most maxWarnedNames of each upstream", Across: "a warning once per replica"},
+	"Gateway.long":   {Holds: "the tools already warned about for prefixed names over 64 characters (§23), at most maxWarnedNames of each upstream", Across: "a warning once per replica"},
 	"Gateway.retries": {Holds: "the background retries of left-out upstreams' lists, and when each last answered (§5)",
 		Across: "each replica retries the upstreams its own callers found out, and serves only its own cached lists"},
 	"Gateway.parks": {Holds: "the calls parked on a legacy upstream's elicitation, waiting for their clients' answers (§3)",
@@ -212,8 +213,8 @@ var ReplicaLocal = map[string]replica.Local{
 type Gateway struct {
 	c       Config
 	lists   *listCache
-	hidden  *logging.Limiter
-	long    *logging.Limiter
+	hidden  map[string]*logging.Limiter // by upstream name, as long
+	long    map[string]*logging.Limiter
 	retries *retries
 	states  map[string]*upstreamState // by upstream name
 	parks   *parkTable
@@ -262,7 +263,7 @@ func New(c Config) *Gateway {
 	}
 	g := &Gateway{c: c, lists: newListCache(c.Now), retries: newRetries(), states: states,
 		parks: &parkTable{m: map[string]*parked{}}, replica: randomID(), relayed: &relayed{}}
-	g.hidden, g.long = newWarnedNames(c.Now), newWarnedNames(c.Now)
+	g.hidden, g.long = newWarnedNames(c), newWarnedNames(c)
 	if c.Relay != nil {
 		if c.Parks.Relay == nil {
 			panic("gateway: Config.Relay needs Parks.Relay")
@@ -341,6 +342,13 @@ func (g *Gateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, answer.Error(nil, fault.Code, fault.Message))
 		return
 	}
+	var p struct {
+		Params map[string]json.RawMessage `json:"params"`
+	}
+	_ = json.Unmarshal(msg, &p) // Parse has read it
+	if g.c.Read != nil {
+		g.c.Read(r, env.Method, mcpheader.BodyName(env.Method, p.Params))
+	}
 	if g.legacyClient(r, env.Method) { // a 2025-11-25 client: its session, then the core (§3)
 		g.legacy(w, r, env, msg)
 		return
@@ -352,13 +360,6 @@ func (g *Gateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case mcpmessage.KindResponse:
 		writeJSON(w, http.StatusBadRequest, answer.Error(nil, mcpmessage.CodeInvalidRequest, "Invalid Request: this server sent no request to answer"))
 		return
-	}
-	var p struct {
-		Params map[string]json.RawMessage `json:"params"`
-	}
-	_ = json.Unmarshal(msg, &p) // Parse has read it
-	if g.c.Read != nil {
-		g.c.Read(r, env.Method, bodyName(env.Method, p.Params))
 	}
 	if refusedAmbiguous(w, env, msg, g.modernPaths()...) {
 		return
@@ -445,18 +446,6 @@ func (g *Gateway) instructions(r *http.Request) string {
 		s += " Its upstreams: " + strings.Join(names, ", ") + "."
 	}
 	return s
-}
-
-// bodyName is the name or URI the body of a method gives (mcpheader.MirroredName); "" for any other
-// method, or when it is not a string.
-func bodyName(method string, params map[string]json.RawMessage) string {
-	field, ok := mcpheader.MirroredName(method)
-	if !ok {
-		return ""
-	}
-	var name string
-	_ = json.Unmarshal(params[field], &name)
-	return name
 }
 
 // versionOf is the protocol version at mcpmessage.PathVersion in msg, "" when there is none or it is

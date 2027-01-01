@@ -109,9 +109,13 @@ func stdioConfig(u *config.Upstream, pool *stdio.Pool, name string, log *slog.Lo
 
 // stdioBridgeConfig is the bridge that serves m's processes over MCP, with the request timeout
 // (stdio-request-timeout). It answers the pings of a gateway resource's upstream, the only kind with a
-// name.
+// name; a direct one tells the request's audit record what the body asks, as the gateway does for its own.
 func stdioBridgeConfig(cfg *config.Config, u *config.Upstream, m *stdio.Manager, log *slog.Logger) stdio.BridgeConfig {
-	return stdio.BridgeConfig{Manager: m, Identity: stdioIdentity(cfg), Log: log, RequestTimeout: u.StdioRequestTimeout, AnswerPings: u.Name != ""}
+	c := stdio.BridgeConfig{Manager: m, Identity: stdioIdentity(cfg), Log: log, RequestTimeout: u.StdioRequestTimeout, AnswerPings: u.Name != ""}
+	if u.Name == "" {
+		c.Read = recordRead
+	}
+	return c
 }
 
 // processReaper is the Reaper every stdio upstream of the process shares (#1183), once byward's

@@ -123,9 +123,7 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 			o.Hidden.add(hiddenName{Kind: k.Noun, Resource: r.Name, Upstream: upstream, Name: shown})
 		},
 		Listed: func(k *gateway.Kind, upstream string, names []string) { o.Unserved.listed(r.Name, k, upstream, names) },
-		Read: func(req *http.Request, method, name string) {
-			withHandled(req.Context(), func(h *handled) { h.read, h.method, h.name = true, method, name })
-		},
+		Read:   recordRead,
 		Routed: func(req *http.Request, k *gateway.Kind, upstream, name, rule string) { // after any fan-out to refresh the lists: the call's own jti is next
 			withHandled(req.Context(), func(h *handled) {
 				h.kind, h.upstream, h.routed, h.rule, h.jti, h.fanOut = k, upstream, name, rule, "", false
@@ -279,9 +277,10 @@ func addOns(names []string) []gateway.AddOn {
 	return out
 }
 
-// retryContext is ctx, a request's, for a gateway's background retry made after it: without the
-// request's audit record, which an identity assertion minted for the retry would otherwise mark with
-// its jti, maybe while the request's own call is still under way.
+// retryContext is ctx, a request's, for a list a gateway asks for on its own account: a background retry
+// made after the request, or one for the links in a call's answer (#1307). It lacks the request's audit
+// record, which an identity assertion minted for the list would otherwise mark with its jti, maybe while
+// the request's own call is still under way.
 func retryContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, handledKey{}, nil)
 }

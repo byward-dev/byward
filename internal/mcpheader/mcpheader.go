@@ -41,6 +41,18 @@ func MirroredName(method string) (field string, ok bool) {
 	return "", false
 }
 
+// BodyName is the name or URI the params of a request of method give, which Mcp-Name mirrors
+// (MirroredName); "" for any other method, or when it is not a string.
+func BodyName(method string, params map[string]json.RawMessage) string {
+	field, ok := MirroredName(method)
+	if !ok {
+		return ""
+	}
+	var name string
+	_ = json.Unmarshal(params[field], &name)
+	return name
+}
+
 // The request headers that mirror the body (2026-07-28 streamable-http).
 const (
 	ProtocolVersion = "MCP-Protocol-Version"

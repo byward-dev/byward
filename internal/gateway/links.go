@@ -18,6 +18,9 @@ func (g *Gateway) prefixLinks(req request, k *Kind, upstream string, res respons
 	if res.Error != nil || !hasLinks(res.Result, k) {
 		return res
 	}
+	if g.c.Detach != nil { // the lists asked for now are not the call: its audit record keeps its own assertion
+		req.r = req.r.WithContext(g.c.Detach(req.r.Context()))
+	}
 	prefixed := map[string]string{} // upstream's own URI -> the caller's prefixed one
 	for _, e := range g.catalogue(req, Resources, false).byName {
 		if e.upstream == upstream {

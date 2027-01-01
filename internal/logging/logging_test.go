@@ -42,6 +42,24 @@ func TestRedaction(t *testing.T) {
 	}
 }
 
+// A user key or client ID that reads as a credential is hidden, but keeps a fingerprint an operator who
+// knows it can work out (#1307): two of them stay apart, and no other key gets one.
+func TestARedactedIdentifierKeepsItsFingerprint(t *testing.T) {
+	const other = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ5In0.sig"
+	for _, tc := range []struct{ key, value, want string }{ // printf %s "$ID" | shasum -a 256 | cut -c1-8
+		{"user_key", token, "[REDACTED] sha256:9d21272e"},
+		{"user_key", other, "[REDACTED] sha256:152e391a"},
+		{"client_id", token, "[REDACTED] sha256:9d21272e"},
+		{"reason", token, "[REDACTED]"},
+		{"mcp_name", token, "[REDACTED]"},
+		{"user_key", "alice", "alice"},
+	} {
+		if got := loggedAs(t, tc.key, tc.value); got != tc.want {
+			t.Errorf("%s %q is logged as %q, want %q", tc.key, tc.value, got, tc.want)
+		}
+	}
+}
+
 // Only a credential is redacted: a Bearer or Basic value, or a JWT by its shape (see jwtShape),
 // not by the letters eyj: a random base64url client ID contains them about once in a thousand
 // registrations, and the operator needs it (#230).

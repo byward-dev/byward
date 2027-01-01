@@ -134,7 +134,7 @@ the reason; for `consent_required`, the line carries the admin-consent URL.
 |---|---|---|
 | `consent_required` | AADSTS65001: the API permissions are not consented | Open the admin-consent URL from the error log (`admin_consent_url`) as a tenant administrator, or grant consent in the portal |
 | `interaction_required` | Conditional Access wants a step the proxy cannot complete for the downstream API | Check the sign-in log for the policy. The proxy does not pass the policy's challenge on to the client ([ADR-0012 §9](../adr/0012-entra-specifics.md)) |
-| `unavailable` | Entra did not answer, or byward could not use its own credential (the `credential_unusable` alert, such as an unreadable key file) | Check Entra's service health, or follow the alert's fix |
+| `unavailable` | Entra did not answer, or not within byward's own time limit for the request, or byward could not use its own credential (the `credential_unusable` alert, such as an unreadable key file) | Check Entra's service health, or follow the alert's fix |
 | `failed` | Entra refused byward's own credential (`invalid_client`, such as AADSTS7000215 or 7000222), with the `credential_rejected` alert, or anything else | For a refused credential, check the client secret or certificate ([respond to the alert](respond-to-alerts.md#credential_rejected)). Otherwise the error log names the AADSTS code and Entra's trace and correlation IDs |
 
 Each refusal is in the audit stream as `downstream_token_refused`, and is counted in
@@ -295,7 +295,7 @@ Refusals reach the client as in section 4, with the same reasons. Which IdP answ
 |---|---|
 | 403 `access_denied`, `invalid_target`, `invalid_scope` | `consent_required`: the IdP does not let byward's client get a token for the audience; no admin-consent URL |
 | 401 `invalid_client`, `unauthorized_client`; Auth0's 401 `access_denied` | `failed`, with the `credential_rejected` alert: the IdP refuses byward's credential, or the exchange client's |
-| no answer, 5xx, 429 | `unavailable` |
+| no answer, or none in time, 5xx, 429 | `unavailable` |
 | anything else, `invalid_request` and `invalid_grant` included | `failed` |
 
 The error log carries the reason, the IdP's error code and a fixed hint that names every cause the

@@ -277,7 +277,7 @@ func mirrored(body string) (method, name string) {
 	if json.Unmarshal([]byte(body), &m) != nil {
 		return "", ""
 	}
-	if n := bodyName(m.Method, m.Params); n != "" {
+	if n := mcpheader.BodyName(m.Method, m.Params); n != "" {
 		name = mcpheader.HeaderValue(n)
 	}
 	return m.Method, name

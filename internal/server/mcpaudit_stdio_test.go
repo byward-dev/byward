@@ -14,16 +14,16 @@ import (
 	"github.com/byward-dev/byward/internal/mcpsession"
 )
 
-// A stdio upstream's requests are audited too, in both eras: the user's, with the method its header
-// claims, and no assertion_id, since no assertion is sent (#773).
+// A stdio upstream's requests are audited too, in both eras: the user's, with the method its body
+// gives (#1307), which a legacy client names in no header, and no assertion_id, since no assertion is sent (#773).
 func TestEveryAdmittedRequestToAStdioUpstreamIsAuditedOnceWithItsUser(t *testing.T) {
 	modernBody := `{"jsonrpc":"2.0","id":1,"method":"env","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
 	for _, tc := range []struct {
 		era, flag, body string
 		header          []string
-		method          any // nil: no mcp_method
+		method          string
 	}{
-		{"legacy", "-mcp", initializeBody, nil, nil},
+		{"legacy", "-mcp", initializeBody, nil, "initialize"},
 		{"modern", "-modern", modernBody, []string{"MCP-Protocol-Version", "2026-07-28", "Mcp-Method", "env"}, "env"},
 	} {
 		t.Run(tc.era, func(t *testing.T) {
@@ -42,6 +42,46 @@ func TestEveryAdmittedRequestToAStdioUpstreamIsAuditedOnceWithItsUser(t *testing
 			}
 			if _, ok := e["assertion_id"]; ok {
 				t.Errorf("assertion_id with no assertion sent: %v", e)
+			}
+		})
+	}
+}
+
+// The record of a request to a direct stdio upstream goes by its body, which byward reads to serve it: an
+// Mcp-Method or Mcp-Name that is false or missing neither evades a method list nor puts a false name in
+// the audit (#1307). A 2025-11-25 client's is served all the same; a 2026-07-28 client's is refused, and
+// recorded as what it asked.
+func TestAStdioRequestIsAuditedByItsBodyWhateverItsHeadersClaim(t *testing.T) {
+	const modernCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wipe","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+	version := []string{"MCP-Protocol-Version", "2026-07-28"}
+	for _, tc := range []struct {
+		name, setting, flag, body string
+		header                    []string
+		status                    int
+		method, tool              any // of the one record; a nil method: no record
+	}{
+		{"legacy, a listed method with no header", "initialize", "-mcp", initializeBody, nil, 200, "initialize", nil},
+		{"legacy, a listed method under a false header", "initialize", "-mcp", initializeBody, []string{"Mcp-Method", "ping"}, 200, "initialize", nil},
+		{"legacy, a method not listed under a listed one's header", "tools/call", "-mcp", initializeBody, []string{"Mcp-Method", "tools/call"}, 200, nil, nil},
+		{"legacy, all, under a false header", "all", "-mcp", initializeBody, []string{"Mcp-Method", "ping"}, 200, "initialize", nil},
+		{"modern, a listed method with no header", "tools/call", "-modern", modernCall, version, 400, "tools/call", "wipe"},
+		{"modern, a listed method under false headers", "tools/call", "-modern", modernCall, append(version, "Mcp-Method", "tools/list", "Mcp-Name", "read"), 400, "tools/call", "wipe"},
+		{"modern, all, a false name", "all", "-modern", modernCall, append(version, "Mcp-Method", "tools/call", "Mcp-Name", "read"), 400, "tools/call", "wipe"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, logs := stdioProxyRunning(t, []string{tc.flag}, "BYWARD_AUDIT_MCP_METHODS="+tc.setting)
+			if res, _ := mcpPost(t, srv, "tok-alice", "", tc.body, tc.header...); res.StatusCode != tc.status {
+				t.Fatalf("status %d, want %d", res.StatusCode, tc.status)
+			}
+			records := auditRecords(t, logs.String(), audit.MCPRequestHandled)
+			if tc.method == nil {
+				if len(records) != 0 {
+					t.Errorf("records %v, want none", records)
+				}
+				return
+			}
+			if len(records) != 1 || records[0]["mcp_method"] != tc.method || records[0]["mcp_name"] != tc.tool {
+				t.Errorf("records %v, want one of %v naming %v", records, tc.method, tc.tool)
 			}
 		})
 	}

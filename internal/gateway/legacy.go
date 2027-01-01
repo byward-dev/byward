@@ -125,9 +125,6 @@ func (g *Gateway) legacy(w *clientWriter, r *http.Request, env mcpmessage.Envelo
 		Params map[string]json.RawMessage `json:"params"`
 	}
 	_ = json.Unmarshal(msg, &p) // Parse has read it
-	if g.c.Read != nil {
-		g.c.Read(r, env.Method, bodyName(env.Method, p.Params))
-	}
 	if refusedAmbiguous(w, env, msg) {
 		return
 	}

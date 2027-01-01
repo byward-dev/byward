@@ -58,6 +58,13 @@ Runtime (2026-11-06):
    so a tool's arguments and result are never in it, and the header values are what the client
    claims (ADR-0004 §3). It is an audit event, not fields on the request line, because that line is
    written outside authentication.
+   _Amended 2027-01-01 (#1307):_ for a direct stdio upstream, the method and the name come from the body, as in a gateway
+   resource (ADR-0036 §15), and `BYWARD_AUDIT_MCP_METHODS` goes by the method the record gives. byward parses that body
+   anyway, to bridge it, so a false or missing header no longer evades a method list or misnames a call. Nothing else of the
+   body reaches the record. A direct HTTP upstream's requests still go by the headers, since byward relays their bodies
+   unread: there, only `all` is complete.
+   A `user_key` or `client_id` that is redacted for its shape keeps the first 8 hex digits of its SHA-256, so that who acted
+   stays answerable. _Rejected:_ showing such a key: a token given as one would be logged.
    _Amended 2026-12-29 (#1261):_ the outcome of `mcp_request_handled` no longer follows the HTTP status
    alone. A request byward answers in its upstream's place, mostly over HTTP 200 (ADR-0025, ADR-0018 §7),
    is a failure with a reason of a closed set: `upstream_refused` (401 or 403), `upstream_timeout`,

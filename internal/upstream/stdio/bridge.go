@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/resource"
@@ -61,6 +62,9 @@ type BridgeConfig struct {
 	// whose core reads no stream of a parked call (#1272). Without it, a ping goes to
 	// the client, and the bridge answers only one that no stream can take.
 	AnswerPings bool
+	// Read is told the method, and the name or URI (mcpheader.BodyName), each POST's body gives, before any
+	// other check, for the request's audit record. Nil, for a gateway resource, whose core tells its own: none.
+	Read func(r *http.Request, method, name string)
 	// TokenEnd ends a GET stream and a subscriptions/listen once it says their token has ended; any other
 	// request in flight finishes. Nil: never, for a gateway resource, whose core ends its
 	// clients' streams, and without authentication.
@@ -170,6 +174,13 @@ func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key s
 	if rpcErr != nil {
 		writeRPCError(w, nil, rpcErr.Code, rpcErr.Message)
 		return
+	}
+	if b.c.Read != nil {
+		var p struct {
+			Params map[string]json.RawMessage `json:"params"`
+		}
+		_ = json.Unmarshal(msg, &p) // parseMessage has read it; params of another shape give no name
+		b.c.Read(r, env.Method, mcpheader.BodyName(env.Method, p.Params))
 	}
 	var s *session
 	var release func()
