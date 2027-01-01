@@ -52,7 +52,7 @@ var (
 // DCRConfig configures dynamic client registration.
 type DCRConfig struct {
 	Store store.Clients
-	// KeysClient fetches jwks_uri; it must be the SSRF guard's client.
+	// KeysClient fetches jwks_uri; it must be the SSRF guard's client, held to FetchLimits.
 	KeysClient *http.Client
 	JTI        JTICache
 	Now        func() time.Time
@@ -217,7 +217,7 @@ func (r *DCRRegistry) Client(ctx context.Context, id string) (Client, error) {
 	}
 	// The key set at a jwks_uri is the registry's, shared by every lookup of the client, not a fetch
 	// per authentication.
-	keysAt := func(uri string) idp.KeySource { return r.keys.source(id, uri) }
+	keysAt := func(uri string) idp.KeySource { return r.keys.source(id, uri, !rec.UsedAt.IsZero()) }
 	return &dcrClient{metadataClient: newMetadataClient(id, m, NotVerified, r.cfg.Deny, keysAt, r.cfg.JTI), clients: r.cfg.Store}, nil
 }
 

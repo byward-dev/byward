@@ -13,6 +13,7 @@ import (
 
 	"code.dny.dev/ssrf"
 
+	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/ssrfguard"
@@ -68,7 +69,11 @@ func TestTheCIMDHostListsReachTheRegistry(t *testing.T) {
 		c.Fetch = refusingFetch{} // a document fetch reaches nothing, not even a lookup of its host (#585)
 		return origReg(c)
 	}
-	t.Cleanup(func() { newCIMDRegistry = origReg })
+	var guard *ssrfguard.Fetcher
+	origSources := clientSources
+	clientSources = []func(*wiring) (registration.Registry, broker.Registrar, error){
+		func(w *wiring) (registration.Registry, broker.Registrar, error) { guard = w.guard; return wireCIMD(w) }}
+	t.Cleanup(func() { newCIMDRegistry, clientSources = origReg, origSources })
 	cfg := loadConfig(t, "https://m.example/mcp", "BYWARD_CIMD_ALLOWED_HOSTS=apps.example.com", "BYWARD_CIMD_TRUSTED_HOSTS=trusted.example")
 	srv, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
 	if err != nil {
@@ -87,7 +92,7 @@ func TestTheCIMDHostListsReachTheRegistry(t *testing.T) {
 	}
 	// The wired guard has the timeouts and the TLS floor docs/reference/outbound-connections.md gives
 	// (#1253); which waits they end is ssrfguard's TestEachStepOfAFetchEndsAfterFiveSeconds.
-	tr := wired.KeysClient.Transport.(*http.Transport)
+	tr := guard.HTTPClient().Transport.(*http.Transport)
 	if tr.TLSHandshakeTimeout != 5*time.Second || tr.ResponseHeaderTimeout != 5*time.Second {
 		t.Fatalf("the wired guard waits %v for the TLS handshake and %v for the headers, want 5s each", tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout)
 	}

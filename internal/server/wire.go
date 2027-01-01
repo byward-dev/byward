@@ -118,7 +118,8 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		return nil, err
 	}
 	w := &wiring{cfg: cfg, log: log, o: o, parts: parts, store: oauthStore, relay: relay, resources: brokerResources(cfg, parts),
-		guard: ssrfguard.New(ssrfguard.Config{})} // every client-supplied URL (CIMD documents, jwks_uri) goes through it
+		keyFetches: registration.NewFetchLimits(time.Now),
+		guard:      ssrfguard.New(ssrfguard.Config{})} // every client-supplied URL (CIMD documents, jwks_uri) goes through it
 	clients := registration.Chain{static}
 	var registrar broker.Registrar
 	for _, source := range clientSources {
@@ -250,6 +251,8 @@ type wiring struct {
 	store store.Store // what OAuth requests wait on, each call bounded (store.Bounded, #1109)
 	relay store.Relay // the store's relay for parked calls; nil on a store one replica holds (storeRelay)
 	guard *ssrfguard.Fetcher
+	// keyFetches bounds the jwks_uri fetches of every client together, registered or CIMD.
+	keyFetches *registration.FetchLimits
 	// resources are what the broker knows of each resource.
 	resources []broker.Resource
 	broker    *broker.Broker // set once the broker is built, before any resource is

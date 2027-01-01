@@ -16,7 +16,7 @@ func wireCIMD(w *wiring) (registration.Registry, broker.Registrar, error) {
 	if !w.cfg.CIMD {
 		return nil, nil, nil
 	}
-	return newCIMDRegistry(registration.CIMDConfig{Fetch: w.guard, KeysClient: w.guard.HTTPClient(),
+	return newCIMDRegistry(registration.CIMDConfig{Fetch: w.guard, KeysClient: w.keyFetches.Client(w.guard.HTTPClient()),
 		TrustedHosts: w.cfg.CIMDTrustedHosts, AllowedHosts: w.cfg.CIMDAllowedHosts, Deny: w.parts.clientDeny, JTI: w.parts.jti, Now: time.Now, Observe: w.o.Metrics.CIMDFetch}), nil, nil
 }
 
@@ -25,7 +25,7 @@ func wireDCR(w *wiring) (registration.Registry, broker.Registrar, error) {
 	if !w.cfg.DCR {
 		return nil, nil, nil
 	}
-	dcr := registration.NewDCRRegistry(registration.DCRConfig{Store: w.store, KeysClient: w.guard.HTTPClient(), JTI: w.parts.jti, Now: time.Now,
+	dcr := registration.NewDCRRegistry(registration.DCRConfig{Store: w.store, KeysClient: w.keyFetches.Client(w.guard.HTTPClient()), JTI: w.parts.jti, Now: time.Now,
 		Scopes: broker.SupportedScopes(w.resources...), Deny: w.parts.clientDeny})
 	return dcr, dcr, nil
 }

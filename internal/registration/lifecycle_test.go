@@ -55,8 +55,11 @@ func idle(t *testing.T, r *CIMDRegistry) {
 	var n, sites int
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		r.mu.Lock()
-		n, sites = len(r.inflight), len(r.fetching)
+		n = len(r.inflight)
 		r.mu.Unlock()
+		r.limits.mu.Lock()
+		sites = len(r.limits.running)
+		r.limits.mu.Unlock()
 		if n == 0 && sites == 0 {
 			return
 		}
