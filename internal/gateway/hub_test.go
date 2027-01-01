@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"slices"
 	"sync"
 	"testing"
 )
@@ -31,6 +32,18 @@ func subscribeEach(t *testing.T, g *Gateway, callers ...string) map[string]<-cha
 		subs[who] = ch
 	}
 	return subs
+}
+
+// heardRecovery checks that ch, a subscription of the user who, heard n times that upstream b's tools changed,
+// for that user, and nothing else.
+func heardRecovery(t *testing.T, when, who string, ch <-chan ListChange, n int) {
+	t.Helper()
+	got := received(ch)
+	if len(got) != n || slices.ContainsFunc(got, func(c ListChange) bool {
+		return c != ListChange{Resource: "g", Caller: "user\x00" + who, Upstream: "b", Kind: "tools"}
+	}) {
+		t.Errorf("%s: %s's stream heard %v, want %d changes of b's tools", when, who, got, n)
+	}
 }
 
 // A caller's change reaches that caller's subscriptions at its resource only, never another

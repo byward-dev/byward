@@ -142,16 +142,22 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 // the upstream recovers) to every caller whose list of it failed on this replica, and to retried, the
 // caller whose retry it answered and cached ("" for none), whose new list stays. Each caller is told
 // of its own list only (§10, invariant 13); a caller whose list failed on another replica is told by
-// that replica, when it sees the upstream answer.
+// that replica, when it sees the upstream answer. Every caller's streams here are told before the first
+// write to the store, which may be slow (#1430).
 func (g *Gateway) recovered(retried, upstream string, k *Kind) {
 	if g.c.noticeStarts != nil {
 		g.c.noticeStarts(retried)
 	}
-	for _, c := range g.lists.failed(upstream, k) {
-		g.announce(c, upstream, k)
+	told := g.lists.failed(upstream, k)
+	for _, c := range told {
+		g.changed(c, upstream, k)
 	}
 	if retried != "" {
-		g.tell(retried, upstream, k)
+		g.toStreams(retried, upstream, k)
+		told = append(told, retried)
+	}
+	for _, c := range told {
+		g.toStore(c, upstream, k)
 	}
 }
 

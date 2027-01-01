@@ -12,7 +12,7 @@ import (
 const combineFor = time.Second
 
 // combined are the list changes the upstreams sent that wait to be told, and for a shutdown how many of all
-// changes, recoveries included, were not written (tell). The changes wait so an upstream that sends many
+// changes, recoveries included, were not written (toStore). The changes wait so an upstream that sends many
 // costs each caller concerned at most one message per stream and one store write, per kind and round
 // (ADR-0036 §10 as amended, #1312). This replica's streams don't wait for the store: a change is first in
 // streams, then in writes.
@@ -23,7 +23,7 @@ type combined struct {
 	loops   sync.WaitGroup  // the goroutines that take them, which Close waits for: each may still publish to the store
 	closing context.Context // ended by stop, once Close began: what waits is told at once
 	stop    context.CancelFunc
-	gaveUp  bool           // a write that began after Close did has failed: no change is written any more, an upstream's recovery (tell) included
+	gaveUp  bool           // a write that began after Close did has failed: no change is written any more, an upstream's recovery (recovered) included
 	dropped map[string]int // by upstream, how many changes were not written and have no log line of their own, once gaveUp; Close logs them
 }
 
@@ -94,7 +94,7 @@ func (c *combined) dropIfGivenUp(upstream string) bool {
 	return c.gaveUp
 }
 
-// combine is announce for a change upstream sent: the caller's list is fetched anew at its next use from
+// combine tells a change upstream sent: the caller's list is fetched anew at its next use from
 // now on, and the change is told to its streams here in upstream's next round, then written to the store.
 // That round is at once, or combineFor after the last one.
 func (g *Gateway) combine(caller, upstream string, k *Kind) {
@@ -103,7 +103,8 @@ func (g *Gateway) combine(caller, upstream string, k *Kind) {
 	c.mu.Lock()
 	if c.closing.Err() != nil { // no new rounds (as upstreamState.later, once shut): told here, in the upstream's listener, which Close waits for
 		c.mu.Unlock()
-		g.tell(caller, upstream, k)
+		g.toStreams(caller, upstream, k)
+		g.toStore(caller, upstream, k)
 		return
 	}
 	defer c.mu.Unlock()
