@@ -568,10 +568,11 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	s.id = w.header.Get(mcpsession.Header)
 	res, err := readAnswer(w.header.Get("Content-Type"), &w.body, id, nil)
 	if err == nil && res.Error != nil {
-		switch errorCode(res.Error) {
-		case mcpmessage.CodeMethodNotFound, mcpmessage.CodeInvalidParams: // a method or params it does not take
+		switch code := errorCode(res.Error); {
+		case code == mcpmessage.CodeMethodNotFound, code == mcpmessage.CodeInvalidParams, code == codeUnsupportedVersion, // a method, params or a version it does not take
+			c.u.stdio(): // any code: 2026-07-28 leaves it to a stdio server, and the bridge counts it so too (stdio.eras.refuted); one byward wrote itself is post's err
 			st.dropLegacyVerdict(req)
-			err = fmt.Errorf("%w: a JSON-RPC error %d", errAnsweredAsVersion, errorCode(res.Error))
+			err = fmt.Errorf("%w: a JSON-RPC error %d", errAnsweredAsVersion, code)
 		default:
 			err = errors.New("it answered initialize with an error")
 		}
@@ -608,11 +609,14 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 
 // dropLegacyVerdict drops a 2025-11-25 verdict, so the next request probes again (#1168): initialize
 // got an answer a 2026-07-28 server gives a 2025-11-25 request (HTTP 400, 404 or 405, a JSON-RPC
-// error for a method or params it does not take, or Version), so the upstream may have been taken
+// error for a method, params or a version it does not take, or Version), so the upstream may have been taken
 // for 2025-11-25 by mistake, and is not kept so for the rest of EraFor. HTTP 400 (the 2026-07-28
 // compatibility matrix) and 404 (a method it does not serve) are what a 2026-07-28 server gives; 405,
-// as probe reads it, the JSON-RPC error and the version are defensive. A failure that says nothing of the era (the caller giving up, no answer,
-// another HTTP status, another JSON-RPC error, another version, a refused initialized notification)
+// as probe reads it, the JSON-RPC error and the version are defensive. Over stdio that matrix leaves the
+// error code to the server, so any counts there (#1409): a 2025-11-25 server that refused one initialize
+// for another reason is only asked again, and found 2025-11-25 again, since a modern verdict takes a
+// DiscoverResult. A failure that says nothing of the era (the caller giving up, no answer, another HTTP
+// status, another JSON-RPC error of an HTTP upstream's, another version, a refused initialized notification)
 // keeps it: one caller's failure cannot make every caller's next request probe, and fail when that
 // probe gets no verdict. A modern verdict another request stored meanwhile is kept.
 //

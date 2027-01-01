@@ -9,8 +9,13 @@ const (
 	// legacyVerdictTTL is how long "this user's process is not modern" is kept, so one not-modern
 	// verdict does not hold for the life of the proxy. It is kept on while the user has a live
 	// legacy-era MCP session: the probe's process would count against the user's cap, and could evict
-	// one of those sessions (#1323).
+	// one of those sessions (#1323). A refused initialize ends it early (eras.refuted).
 	legacyVerdictTTL = 10 * time.Minute
+	// legacyVerdictFloor is how long a "not modern" verdict is kept whatever initialize is answered
+	// (eras.refuted): a server that refuses every initialize is probed again once per floor, not at
+	// each one, where a probe it never answers costs its user the whole probe timeout. As long as the
+	// gateway's eraDropFloor, which counts from its last drop instead.
+	legacyVerdictFloor = 30 * time.Second
 	// modernVerdictTTL is how long "this user's process is modern" outlives the probe that found it,
 	// for the user's later processes: one that is slow to start is not taken for a legacy one. A
 	// process already found modern stays so for its life (userConn.modern).
@@ -55,6 +60,21 @@ func (e *eras) of(user string) (modern, known bool) {
 func (e *eras) legacy(user string) bool {
 	modern, known := e.of(user)
 	return known && !modern
+}
+
+// refuted drops a "not modern" verdict for user that is at least legacyVerdictFloor old: a process of
+// theirs just answered initialize as a 2026-07-28 server does, so the server may have changed since,
+// as when a new version of it started (#1409). The user's next modern-era request probes again. A
+// modern verdict stays. The gateway has the same rule for its own record (gateway.dropLegacyVerdict), and
+// sends the request again as 2026-07-28. That reaches the new process only if this has dropped the
+// verdict: within the floor the bridge refuses it, and the gateway's caller too is served only after it.
+func (e *eras) refuted(user string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	v, ok := e.byUser[user]
+	if ok && !v.modern && !e.clock.Now().Before(v.until.Add(legacyVerdictFloor-legacyVerdictTTL)) {
+		delete(e.byUser, user)
+	}
 }
 
 func (e *eras) set(user string, modern bool) {

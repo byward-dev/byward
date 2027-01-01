@@ -43,13 +43,17 @@
 // never reads stdin at all; a "hold" request writes "holding" to stderr once it is held;
 // a -mcp server pings its client on each SIGUSR2, under the id "keepalive", and writes "ping answered: "
 // and the answer to stderr;
-// -init=lognerror sends a notifications/message first, then the error; -init=lognhold sends the
+// -init=lognerror sends a notifications/message first, then an error of another code (-32022); -init=lognhold sends the
 // notification and answers only on SIGUSR1. Flag -silentdiscover makes serveMCP never answer server/discover,
 // and -invaliddiscover answer it with -32602;
 // flag -exitondiscover, given before -modern, makes serveModern exit with status 3 on reading it,
 // -otherera=<text>, before -modern too, makes the processes of a principal whose "<subject> <principal type>" contains text claim
 // the other era than the server's own, and serveMCP refuse everyone else's tools requests before
 // initialize (otherEra);
+// -modernif=<path>, before -mcp, makes a process that finds a file at path as it starts serve as -modern does,
+// so a test changes the server's era between two processes;
+// -initcode=<path>, before -mcp and -modernif, makes either server answer initialize with a JSON-RPC error of the code
+// in the file at path, while there is one;
 // and -holddiscover, also before -modern, answer it only on SIGUSR1 (writing "holding discover" to
 // stderr once it has read it); with -mcp -invaliddiscover, -holddiscover holds its -32602 the same way.
 //
@@ -132,6 +136,17 @@ func main() {
 		}
 		if v, ok := strings.CutPrefix(a, "-otherera="); ok { // before -modern, as -exitondiscover
 			otherEraSet, otherEra = true, strings.Contains(os.Getenv("BYWARD_SUBJECT")+" "+os.Getenv("BYWARD_PRINCIPAL_TYPE"), v)
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "-initcode="); ok {
+			initCodePath = v
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "-modernif="); ok {
+			if _, err := os.Stat(v); err == nil { //nolint:gosec // G703: the path is the test's own flag
+				serveModern()
+				return
+			}
 			continue
 		}
 		if v, ok := strings.CutPrefix(a, "-init="); ok {
@@ -475,6 +490,18 @@ var invalidDiscover bool
 // requests before initialize, as the Python SDK does.
 var otherEra, otherEraSet bool
 
+// initCodePath (flag -initcode=<path>) is the file with the code initialize is refused with; "" for none.
+var initCodePath string
+
+// initRefusal is the error initialize is refused with now, or nil.
+func initRefusal() json.RawMessage {
+	code, err := os.ReadFile(initCodePath) //nolint:gosec // G304: the path is the test's own flag
+	if err != nil {
+		return nil
+	}
+	return json.RawMessage(`{"code":` + string(code) + `,"message":"initialize refused"}`)
+}
+
 // discoverResult is a 2026-07-28 server's answer to server/discover.
 var discoverResult = map[string]any{"resultType": "complete", "supportedVersions": []string{"2026-07-28"},
 	"capabilities": map[string]any{}, "ttlMs": 0, "cacheScope": "public"}
@@ -629,6 +656,10 @@ func serveMCP() {
 		}
 		switch m.Method {
 		case "initialize":
+			if refusal := initRefusal(); refusal != nil {
+				write(message{ID: m.ID, Error: refusal})
+				continue
+			}
 			switch initMode {
 			case "error":
 				write(message{ID: m.ID, Error: json.RawMessage(`{"code":-32602,"message":"Unsupported protocol version"}`)})
@@ -645,7 +676,7 @@ func serveMCP() {
 				continue
 			case "lognerror":
 				write(message{Method: "notifications/message", Params: json.RawMessage(`{"level":"info"}`)})
-				write(message{ID: m.ID, Error: json.RawMessage(`{"code":-32602,"message":"Unsupported protocol version"}`)})
+				write(message{ID: m.ID, Error: json.RawMessage(`{"code":-32022,"message":"Unsupported protocol version"}`)})
 				continue
 			}
 			initResult(m.ID)
@@ -943,6 +974,12 @@ func serveModern() {
 		id, k := m.ID, n
 		go func() {
 			switch m.Method {
+			case "initialize":
+				refusal := initRefusal()
+				if refusal == nil {
+					refusal = methodNotFound
+				}
+				write(message{ID: id, Error: refusal})
 			case "server/discover":
 				if exitOnDiscover {
 					os.Exit(3)

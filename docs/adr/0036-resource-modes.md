@@ -22,7 +22,8 @@
   upstream's error with HTTP 400 or 404); amended 2027-01-01 (#1307: §§15, 23, what the audit
   records of a request, and the name-length warnings' limit per upstream; §3, whose answer a
   relayed outcome is); amended 2027-01-01 (#1207: §3, an upstream's `requestState` in the form of
-  byward's)
+  byward's); amended 2027-01-02 (#1409: §3, which errors to `initialize` tell a 2026-07-28
+  upstream)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -201,6 +202,14 @@ decides something):
        _Amended 2026-12-31 (#1323):_ a stdio upstream's verdict, its drops and its running probe are each
        caller's own. An HTTP upstream's stay every caller's. _Why:_ an HTTP upstream is one server, but a
        stdio process serves one user (ADR-0003), who may decide what it answers.
+       _Amended 2027-01-02 (#1409):_ `-32022` (unsupported protocol version) to `initialize` is such an
+       answer too, and over stdio any JSON-RPC error is. _Why:_ 2026-07-28 calls the code for a stdio
+       server "implementation-defined", and the stdio bridge answers 200 whatever it is, so a server
+       updated to 2026-07-28 that used another code stayed unavailable for the rest of the 10 minutes. A
+       2025-11-25 server that refuses one `initialize` for another reason is asked again and found
+       2025-11-25, since only a `DiscoverResult` tells 2026-07-28. An HTTP upstream's other codes still
+       keep the verdict, which is every caller's. Within the stdio bridge's own 30 seconds (ADR-0003
+       decision 4, #1409) the request sent again is refused there, and is unavailable.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
        hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the

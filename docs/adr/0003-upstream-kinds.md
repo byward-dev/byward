@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183), 2026-12-28 (#1255), 2026-12-31 (#1323), 2026-12-31 (#1315) and 2027-01-01 (#1381); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165), 2026-12-27 (#1198), 2026-12-28 (#1183), 2026-12-28 (#1255), 2026-12-31 (#1323), 2026-12-31 (#1315), 2027-01-01 (#1381) and 2027-01-01 (#1409); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -75,6 +75,15 @@ entities.
    wait out its 10 seconds each time; a gateway's list, bounded by 10 seconds too, then leaves that
    upstream out once. Before, one user in 10 minutes met that. A shorter probe would take a slow
    start for a 2025-11-25 server.
+   _Amended 2027-01-01 (#1409):_ "not modern" ends early when a process of that user answers
+   `initialize` with a JSON-RPC error, or with version 2026-07-28 or later: the user's next 2026-07-28 request
+   asks their process again. _Why:_ a server updated to 2026-07-28 refuses `initialize`, so the user
+   could use it in neither version for the rest of the 10 minutes, or for as long as another session
+   of theirs lived. Any error code counts, as 2026-07-28 leaves the code to the server; a gateway
+   resource's own record follows the same rule (ADR-0036 §3). A verdict less
+   than 30 seconds old stays, so a server that refuses every `initialize` is asked again at most once
+   in 30 seconds. Rejected: ending it whenever a process exits, which would bring back the 10-second
+   wait for servers that never answer the probe.
 5. **Guardrails:** per-upstream and per-user caps on live processes with least-recently-used
    eviction of idle ones; idle timeout (default 30 min); stderr always drained and logged; a
    crash fails only the affected session or user.

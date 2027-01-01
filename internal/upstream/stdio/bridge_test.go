@@ -973,7 +973,7 @@ func TestInitializeTheUpstreamFailsGetsNoMCPSessionAndStopsTheProcess(t *testing
 		// The stream has started, with the session ID, before the error: the process still stops.
 		b := newBridge(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp", "-init=lognerror"} })
 		res := b.post(t, "alice", "", initialize)
-		if got := readEvents(t, res); len(got) != 2 || !strings.Contains(got[1], "-32602") {
+		if got := readEvents(t, res); len(got) != 2 || !strings.Contains(got[1], "-32022") {
 			t.Fatalf("events %q, want the notification then the upstream's error", got)
 		}
 		eventually(t, "no upstream process left", func() bool { return b.m.Len() == 0 })
