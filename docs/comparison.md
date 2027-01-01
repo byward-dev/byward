@@ -120,7 +120,7 @@ What others do and byward does not. The first three are out of scope by design
   mode, one server at its own URL, byward has no tool rules; to give a single server some, run it in
   gateway mode as the only upstream.
 - **A per-user OAuth connection to each server.** byward makes downstream tokens only from the
-  user's IdP token, by On-Behalf-Of or token exchange, one per user for each upstream. Pomerium,
+  user's IdP token, by On-Behalf-Of or token exchange, one per sign-in for each upstream. Pomerium,
   Obot, LiteLLM, ContextForge, Cloudflare and Azure API Management store a per-user OAuth
   connection to each server.
 - **Platform features**: admin UI, Kubernetes controller, server catalogue, LLM gateway, guardrails,

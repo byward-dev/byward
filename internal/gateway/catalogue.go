@@ -15,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -111,7 +112,8 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 		cached := g.lists.get(key)
 		// A failed list is cached too, with its last good tools: else every call, to any upstream,
 		// would wait for a down one's list again (§5: one dead server breaks no one else's).
-		if !fresh && cached != nil && g.c.Now().Sub(cached.at) < g.c.CacheFor && !g.stale(k, u.Name, cached) {
+		// One that failed for the downstream token of another of the caller's sign-ins says nothing of this one (#1310).
+		if !fresh && cached != nil && (cached.noToken == "" || cached.noToken == grantOf(req)) && g.c.Now().Sub(cached.at) < g.c.CacheFor && !g.stale(k, u.Name, cached) {
 			lists[i] = cached
 			continue
 		}
@@ -175,6 +177,9 @@ func (g *Gateway) fetch(req request, k *Kind, u Upstream, key listKey, cached *u
 	if err != nil {
 		l.items = lastGood(cached)
 		l.busy = g.omitted(req, k, u.Name, err) == OmittedBusy
+		if le, ok := errors.AsType[*listError](err); ok && le.noToken {
+			l.noToken = grantOf(req)
+		}
 		if req.r.Context().Err() == nil { // a list its client gave up on says nothing of the upstream
 			g.lists.put(key, l)
 			g.leftOut(req, k, u, l.at)
@@ -193,6 +198,12 @@ func (g *Gateway) fetch(req request, k *Kind, u Upstream, key listKey, cached *u
 		g.retries.mu.Unlock()
 	}
 	return l
+}
+
+// grantOf is the grant of req's sign-in, "" for a request with none.
+func grantOf(req request) string {
+	id, _ := resource.IdentityFrom(req.r.Context())
+	return id.GrantID
 }
 
 // lastGood is the items of the last good list cached holds, for calls only; none when cached is nil.
@@ -258,10 +269,12 @@ const (
 	OmittedBusy        = "busy"        // byward's own admission or stdio process cap refused it, before the upstream (answer.Busy)
 )
 
-// listError is why an upstream's list failed, with its reason.
+// listError is why an upstream's list failed, with its reason; noToken, that byward had no downstream token
+// for the request's sign-in (answer.FailedDownstreamToken), so the list wasn't asked for.
 type listError struct {
-	reason string
-	err    error
+	reason  string
+	err     error
+	noToken bool
 }
 
 func (e *listError) Error() string { return e.err.Error() }
@@ -280,10 +293,16 @@ func (g *Gateway) list(req request, k *Kind, u Upstream) (items []item, err erro
 
 // readList reads u's whole list of k for req's caller, page by page, within ListTimeout and the bounds
 // (#917 G7).
-func (g *Gateway) readList(req request, k *Kind, u Upstream) ([]item, error) {
+func (g *Gateway) readList(req request, k *Kind, u Upstream) (_ []item, err error) {
 	ctx, cancel := context.WithTimeoutCause(req.r.Context(), g.c.ListTimeout, fmt.Errorf("its %s timed out", k.list))
 	defer cancel()
 	ctx, busy := answer.WatchBusy(ctx)
+	ctx, noToken := answer.WatchNoToken(ctx)
+	defer func() {
+		if le, ok := errors.AsType[*listError](err); ok {
+			le.noToken = noToken()
+		}
+	}()
 	sub := req
 	sub.r = req.r.WithContext(ctx)
 	c := conn{u: u, log: g.c.Log}
@@ -374,6 +393,9 @@ type upstreamList struct {
 	ok    bool      // the upstream answered it; else items are its last good list, for calls only
 	busy  bool      // not ok, as byward's own cap refused it (OmittedBusy)
 	kept  time.Time // when the cache was given it, for listAge; expire keeps it, though it zeroes at
+	// noToken is the grant of the sign-in byward had no downstream token for, which is why it isn't ok; ""
+	// for any other list. The caller's other sign-ins fetch their own.
+	noToken string
 }
 
 // maxCachedLists bounds the cache; past it, the oldest list is dropped. listAge is how long a list its

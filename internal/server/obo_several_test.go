@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -183,5 +184,31 @@ func TestAnUnadvertisedExchangeNamesTheResourcesOwnSetting(t *testing.T) {
 	}
 	if !found {
 		t.Error("doctor reported no discovery result")
+	}
+}
+
+// #1310: a user's sign-ins share a gateway's lists (ADR-0036 §20), but not a refused downstream token. When
+// Entra refuses one sign-in's, its list leaves the upstream out, and another sign-in's call still
+// reaches it, whether that one listed before or not.
+func TestASignInsRefusedDownstreamTokenDoesNotFailTheUsersOtherSignInAtAGateway(t *testing.T) {
+	for _, listedBefore := range []bool{true, false} {
+		t.Run(fmt.Sprint("listed before: ", listedBefore), func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{gateway: true, keys: map[string]map[string]any{"b": {"obo-scopes": []string{graphUserRead}}}})
+			granted, _ := e.tokenFor(gatewayResource)
+			refused, _ := e.tokenFor(gatewayResource)
+			if listedBefore {
+				if names := readAnswer(t, e.modern(granted, "tools/list", "")).toolNames(); !slices.Contains(names, "b_y") {
+					t.Fatalf("the first list holds %v, want b_y in it", names)
+				}
+			}
+			e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.InteractionRequired))
+			if names := readAnswer(t, e.modern(refused, "tools/list", "")).toolNames(); slices.Contains(names, "b_y") {
+				t.Fatalf("the refused sign-in's list holds %v: b answered it without a downstream token", names)
+			}
+			e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, nil))
+			if out := e.modern(granted, "tools/call", "b_y").Body.String(); !strings.Contains(out, `"result"`) || strings.Contains(out, `"isError":true`) {
+				t.Errorf("the other sign-in's call got %s, want b's answer", out)
+			}
+		})
 	}
 }

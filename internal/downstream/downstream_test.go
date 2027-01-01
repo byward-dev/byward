@@ -219,6 +219,25 @@ func TestCacheIsBounded(t *testing.T) {
 	}
 }
 
+// An ended sign-in's token leaves the memory at the first exchange after its time is up, though nothing
+// asks for it again (#1310).
+func TestAnEndedSignInsTokenIsDroppedAtTheNextExchange(t *testing.T) {
+	c, _, now := newCache(time.Hour, 0)
+	for _, grant := range []string{"ended-1", "ended-2"} {
+		if _, _, err := c.Token(t.Context(), User{Key: "alice", GrantID: grant}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	*now = t0.Add(time.Hour - Margin - time.Nanosecond)
+	if _, _, err := c.Token(t.Context(), User{Key: "alice", GrantID: "current"}); err != nil || c.Len() != 3 {
+		t.Fatalf("%d cached while every token is valid, error %v; want 3", c.Len(), err)
+	}
+	*now = t0.Add(time.Hour - Margin)
+	if _, _, err := c.Token(t.Context(), User{Key: "bob", GrantID: "new"}); err != nil || c.Len() != 2 {
+		t.Fatalf("%d cached after the ended sign-ins' time, error %v; want the 2 current ones", c.Len(), err)
+	}
+}
+
 // Concurrent requests of the same sign-in share one exchange.
 func TestConcurrentRequestsShareOneExchange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

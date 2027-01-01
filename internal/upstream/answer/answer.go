@@ -124,6 +124,21 @@ func MarkProxyAnswer(ctx context.Context, reason string) {
 	if failed, ok := ctx.Value(failureKey{}).(*atomic.Value); ok && reason != "" {
 		failed.Store(reason)
 	}
+	if noToken, ok := ctx.Value(noTokenKey{}).(*atomic.Bool); ok && reason == FailedDownstreamToken {
+		noToken.Store(true)
+	}
+}
+
+// noTokenKey marks a request whose sender asked to learn whether any request made for it lacked a
+// downstream token (WatchNoToken).
+type noTokenKey struct{}
+
+// WatchNoToken returns ctx for a request that may need others first, such as a gateway's era probe;
+// noToken then reports whether one of them was refused for want of a downstream token
+// (FailedDownstreamToken), which says nothing of the upstream, nor of the user's other sign-ins (#1310).
+func WatchNoToken(ctx context.Context) (_ context.Context, noToken func() bool) {
+	none := &atomic.Bool{}
+	return context.WithValue(ctx, noTokenKey{}, none), none.Load
 }
 
 // Why byward answered a request in its upstream's place: a closed set, for the audit's reason (#1261).

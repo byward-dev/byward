@@ -180,9 +180,17 @@ func (c *Cache) Len() int {
 	return len(c.entries)
 }
 
+// add keeps t for key until until, and drops every entry past its own: once a sign-in has ended, nothing
+// looks its entry up again.
 func (c *Cache) add(key string, t Token, until time.Time) {
 	if el, ok := c.entries[key]; ok {
 		c.remove(el)
+	}
+	now := c.now()
+	for _, el := range c.entries {
+		if !now.Before(el.Value.(*entry).until) {
+			c.remove(el)
+		}
 	}
 	for c.order.Len() >= c.max {
 		c.remove(c.order.Back())

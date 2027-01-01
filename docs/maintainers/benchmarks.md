@@ -20,7 +20,7 @@ Every benchmark reports time (`sec/op`), bytes (`B/op`) and allocations (`allocs
 | `BenchmarkAllow` | `internal/logging` | the audit stream's limit on unauthenticated events (`Limiter.Allow`) | `table=one/source=known`; on a full table of 10,000 sources, none of whose minute has ended: `source=known`, `source=new` (sharing the overflow entry) and `source=new-sweep` (a sweep of the whole table is due, at most once a minute) |
 
 `BenchmarkRewrite` sets ready strings: minting the assertion is `BenchmarkMint`, and getting a
-downstream token is a call to the IdP, cached per user.
+downstream token is a call to the IdP, cached per sign-in.
 
 ## Run them
 

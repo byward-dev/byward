@@ -189,6 +189,12 @@ the second. Microsoft evaluates a Conditional Access policy on the downstream AP
 - **The grant, not the IdP token's hash:** a refresh renews the IdP token within the same sign-in, and the downstream token
   obtained before it stays in use until its own limit (§4). A condition that changes within a sign-in therefore takes
   effect at the next exchange.
-- **Cost:** one exchange per sign-in instead of per user, for a user with several clients. The cache's bound now counts
-  sign-ins, 10,000 per upstream; the least recently used goes first, and costs only a new exchange.
+- **An ended sign-in's token is never handed out:** every use reads the grant first, and a revoked or signed-out one is
+  gone from the store. Its entry leaves the memory when the next new token is cached after its time is up (§4).
+- **In a gateway resource,** a user's sign-ins share the upstreams' lists (ADR-0036 §20). A list that failed for one sign-in's
+  refused downstream token is not used for another sign-in, which fetches its own.
+- **Cost:** one exchange per sign-in instead of per user, for a user with several clients.
+- **Bound:** 10,000 entries per upstream and replica; the least recently used goes first. A user has at most 100 live
+  sign-ins (ADR-0006), but one who keeps signing in also leaves an entry for each ended one until its time is up. At worst
+  that pushes other users' entries out, and each costs one more exchange at that user's next request.
 - **Not verified against a real Conditional Access policy:** the test tenant has no licence for one.
