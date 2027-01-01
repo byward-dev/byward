@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -929,7 +931,7 @@ func TestAnUpstreamsAnswerInBywardsWordsIsStillTheUpstreams(t *testing.T) {
 
 // The outcome a waiting replica reads, as it lies in the store: this version's, which says whose it is, and
 // v0.10's, which doesn't, in a rolling upgrade (#1307). One from a version that says what this one doesn't
-// know is a failure of a call that may have run.
+// know is a failure of a call that may have run, and the log says once that it could not be read.
 func TestAWaitingReplicaReadsTheOutcomesOfEachVersion(t *testing.T) {
 	const ( // refusal and lUnavail as the code of the tag v0.10.0 writes them, never from what production compares with
 		result     = `{"id":null,"jsonrpc":"2.0","result":{"content":[{"text":"done","type":"text"}]}`
@@ -941,20 +943,21 @@ func TestAWaitingReplicaReadsTheOutcomesOfEachVersion(t *testing.T) {
 	for _, tc := range []struct {
 		name, outcome, says string
 		refused, failed     []string
+		warnings            int // that the outcome is unreadable
 	}{
-		{"the upstream's", result + `,"from":"upstream"}`, "done", nil, nil},
-		{"expired", refusal + `,"from":"expired"}`, wantIfAnswered, []string{"tool expired"}, nil},
-		{"unavailable", lUnavail + `,"from":"unavailable"}`, tryLater, nil, []string{"tool upstream_unavailable"}},
-		{"unavailable, may have run", lUnavail + `,"from":"unavailable_ran"}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}},
-		{"a later version's", result + `,"from":"elsewhere"}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}},
-		{"the upstream's, of no answer", `{"id":null,"jsonrpc":"2.0","from":"upstream"}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}},
-		{"v0.10: the upstream's", result + `}`, "done", nil, nil},
-		{"v0.10: expired", refusal + `}`, wantIfAnswered, []string{"tool expired"}, nil},
-		{"v0.10: unavailable, which it says of a call that ran too", lUnavail + `}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}},
+		{"the upstream's", result + `,"from":"upstream"}`, "done", nil, nil, 0},
+		{"expired", refusal + `,"from":"expired"}`, wantIfAnswered, []string{"tool expired"}, nil, 0},
+		{"unavailable", lUnavail + `,"from":"unavailable"}`, tryLater, nil, []string{"tool upstream_unavailable"}, 0},
+		{"unavailable, may have run", lUnavail + `,"from":"unavailable_ran"}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}, 0},
+		{"a later version's", result + `,"from":"elsewhere"}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}, 1},
+		{"the upstream's, of no answer", `{"id":null,"jsonrpc":"2.0","from":"upstream"}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}, 1},
+		{"v0.10: the upstream's", result + `}`, "done", nil, nil, 0},
+		{"v0.10: expired", refusal + `}`, wantIfAnswered, []string{"tool expired"}, nil, 0},
+		{"v0.10: unavailable, which it says of a call that ran too", lUnavail + `}`, mayHaveRun, nil, []string{"tool upstream_unavailable"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			relay := &steered{Relay: memory.New()}
-			owner, other, ev := replicasEvents(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create"}, relay)
+			relay, logs := &steered{Relay: memory.New()}, &logsink.Buffer{}
+			owner, other, ev := replicasEvents(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "elicitation/create"}, relay, func(c *Config) { c.Log = slog.New(slog.NewJSONHandler(logs, nil)) })
 			relay.read = readAs(func() []byte { sealed, _ := other.seal([]byte(tc.outcome), time.Now().Add(time.Hour)); return sealed })
 			out := served(other, "tid:oid", "tools/call", resumeParams(park(t, owner, "tid:oid"), "1"), elicits(`{}`))
 			if b, _ := json.Marshal(out); !strings.Contains(string(b), tc.says) || out["from"] != nil {
@@ -963,7 +966,31 @@ func TestAWaitingReplicaReadsTheOutcomesOfEachVersion(t *testing.T) {
 			if refused, failed := ev.takeStateRefused(), ev.recorded(&ev.failed); !slices.Equal(refused, tc.refused) || !slices.Equal(failed, tc.failed) {
 				t.Errorf("told StateRefused %q and Failed %q, want %q and %q", refused, failed, tc.refused, tc.failed)
 			}
+			if n := strings.Count(logs.String(), "an outcome unreadable"); n != tc.warnings {
+				t.Errorf("warned %d times of an unreadable outcome, want %d: %s", n, tc.warnings, logs)
+			}
 		})
+	}
+}
+
+// The largest result a call may have still fits the relay once byward has added its own members and from, and
+// sealed it, with room for the longest key ID (#1307).
+func TestTheLargestOutcomeFitsTheRelaysBound(t *testing.T) {
+	const maxCallBytes, longestKeyID = 16 << 20, 64 // internal/server's gatewayMaxCallBytes; the box writes the key's ID before what it seals
+	rows, err := token.NewBox(legacyRing(t), token.PurposeRelay, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &Gateway{c: Config{Parks: Parks{Relay: rows}}}
+	const start, end = `{"content":[{"type":"text","text":"`, `"}]}`
+	result := start + strings.Repeat("p", maxCallBytes-len(start)-len(end)) + end
+	body := response{Result: complete(Resources.call, json.RawMessage(result))}.withID(nil) // a resource's gets the most members
+	sealed, err := g.seal(withFrom(body, fromUnavailableRan), time.Now().Add(time.Hour))    // the longest from
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := len(sealed) + longestKeyID; size > store.MaxRelayOutcome {
+		t.Errorf("the outcome of a result of %d bytes takes up to %d, over the relay's bound of %d", maxCallBytes, size, store.MaxRelayOutcome)
 	}
 }
 
