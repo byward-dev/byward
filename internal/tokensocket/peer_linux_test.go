@@ -5,15 +5,21 @@ package tokensocket
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 	"github.com/byward-dev/byward/internal/testutil/rerun"
 )
 
@@ -74,20 +80,20 @@ func TestAPinnedPeerIsTheSameProcessOnlyWhileItLives(t *testing.T) {
 		t.Skipf("no pidfd_open: %v", err)
 	}
 	t.Cleanup(func() { _ = unix.Close(pidfd) })
-	if !(peerCred{pid: p.Pid, pidfd: pidfd}).stillSame() {
-		t.Fatal("a live peer is not the same process")
+	if err := (peerCred{pid: p.Pid, pidfd: pidfd}).stillSame(); err != nil {
+		t.Fatalf("a live peer is not the same process: %v", err)
 	}
-	if (peerCred{pid: p.Pid + 1, pidfd: pidfd}).stillSame() {
-		t.Fatal("a pidfd of another process passed")
+	if err := (peerCred{pid: p.Pid + 1, pidfd: pidfd}).stillSame(); !errors.Is(err, errPeerExited) {
+		t.Fatalf("a pidfd of another process: %v, want %v", err, errPeerExited)
 	}
-	if (peerCred{pid: p.Pid, pidfd: 1 << 20}).stillSame() {
+	if (peerCred{pid: p.Pid, pidfd: 1 << 20}).stillSame() == nil {
 		t.Fatal("an unreadable pidfd passed")
 	}
 	end()
-	if (peerCred{pid: p.Pid, pidfd: pidfd}).stillSame() {
-		t.Fatal("a reaped peer is still the same process")
+	if err := (peerCred{pid: p.Pid, pidfd: pidfd}).stillSame(); !errors.Is(err, errPeerExited) {
+		t.Fatalf("a reaped peer: %v, want %v", err, errPeerExited)
 	}
-	if !(peerCred{pid: 42, pidfd: -1}).stillSame() {
+	if (peerCred{pid: 42, pidfd: -1}).stillSame() != nil {
 		t.Fatal("an unpinned peer (a kernel before 6.5) has nothing to check, so it passes")
 	}
 }
@@ -122,7 +128,7 @@ func TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy(t *testin
 		t.Skipf("no pidfd_open: %v", err)
 	}
 	t.Cleanup(func() { _ = unix.Close(pidfd) })
-	if !(peerCred{pid: asker.Pid, pidfd: pidfd}).stillSame() {
+	if (peerCred{pid: asker.Pid, pidfd: pidfd}).stillSame() != nil {
 		t.Fatal("a live non-dumpable asker is not the same process")
 	}
 }
@@ -167,5 +173,120 @@ func refuseCall(t *testing.T, nr uint32) {
 	}
 	if _, _, e := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&fprog))); e != 0 { //nolint:gosec // G103: the syscall's struct
 		t.Fatalf("install the seccomp filter: %v", e)
+	}
+}
+
+// With few file descriptors left, the accept can take the last one, and the peer check then has none for the
+// peer's pidfd or to read its fdinfo. The upstream process, this one here, is told that byward is short, not
+// that it may not ask (#1289). In a child, as the limit is the whole process's.
+func TestTheUpstreamProcessIsToldToAskAgainWhenItsCheckFindsNoDescriptor(t *testing.T) {
+	const left = "TEST_DESCRIPTORS_LEFT" // when Serve starts
+	codes := map[string]string{"1": "unavailable", "2": "unavailable", "3": ""}
+	if !rerun.Child() {
+		for n := range codes {
+			t.Run(n+" left", func(t *testing.T) {
+				rerun.Run(t, "TestTheUpstreamProcessIsToldToAskAgainWhenItsCheckFindsNoDescriptor", left+"="+n)
+			})
+		}
+		return
+	}
+	free, _ := strconv.Atoi(os.Getenv(left))
+	want := codes[os.Getenv(left)]
+	log := &logsink.Buffer{}
+	s := listen(t, &tokens{}, log)
+	c, root := connect(t, s.Path), self(t)
+	send(t, c, `{}`)
+	needPeerPidfds(t, c)
+	taken := takeDescriptors(t)
+	for _, fd := range taken[:free] {
+		_ = unix.Close(fd)
+	}
+	go s.Serve(root)
+	line := answerTo(t, c)
+	for _, fd := range taken[free:] {
+		_ = unix.Close(fd)
+	}
+	if tok, _, code := answerOf(t, line); code != want || (tok != "") != (want == "") {
+		t.Fatalf("token %q, error %q, want error %q; log %s", tok, code, want, log.String())
+	}
+	var unchecked []refusal // beside them, the next accept can warn that it found no descriptor either
+	for _, r := range logsink.Records[refusal](t, log.String()) {
+		if r.Reason != "" {
+			unchecked = append(unchecked, r)
+		}
+	}
+	if want == "" && len(unchecked) != 0 {
+		t.Fatalf("log %s, want no record of the peer", log.String())
+	}
+	if want != "" && (len(unchecked) != 1 || unchecked[0].Reason != "token_peer_unchecked" || unchecked[0].PeerProcess != os.Getpid() || !strings.Contains(unchecked[0].Error, "too many open files")) {
+		t.Fatalf("log %s, want one record of the peer, naming this process and saying why", log.String())
+	}
+}
+
+// A peer that exits while it is checked is refused, though every parent link says that it may ask.
+func TestAPeerThatExitsDuringItsCheckIsRefused(t *testing.T) {
+	const path = "TEST_SOCKET"
+	if rerun.Child() { // the asker
+		send(t, connect(t, os.Getenv(path)), `{}`)
+		fmt.Println("\nASKED")
+		rerun.Hold()
+		return
+	}
+	log, k := &logsink.Buffer{}, &tokens{}
+	s := listen(t, k, log)
+	asker := rerun.Start(t, t.Name(), path+"="+s.Path)
+	asker.Line(t, "ASKED")
+	needPeerPidfds(t, connect(t, s.Path))
+	s.parentOf = func(pid int) (int, error) {
+		if pid == asker.Pid {
+			_ = unix.Kill(pid, unix.SIGKILL)
+			_, _ = unix.Wait4(pid, nil, 0, nil)
+		}
+		return os.Getpid(), nil
+	}
+	go s.Serve(self(t))
+	poll.Until(t, "the peer to be refused", guard, 10*time.Millisecond, func() bool { return strings.Contains(log.String(), errPeerExited.Error()) })
+	if k.count() != 0 {
+		t.Fatal("a peer that exited reached the token source")
+	}
+}
+
+// needPeerPidfds skips t on a kernel without SO_PEERPIDFD (before 6.5), whose check takes other descriptors.
+func needPeerPidfds(t *testing.T, c *net.UnixConn) {
+	t.Helper()
+	rc, err := c.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rc.Control(func(s uintptr) {
+		fd, got := unix.GetsockoptInt(int(s), unix.SOL_SOCKET, unix.SO_PEERPIDFD)
+		if err = got; got == nil {
+			_ = unix.Close(fd)
+		}
+	})
+	if errors.Is(err, unix.ENOPROTOOPT) {
+		t.Skip("this kernel has no SO_PEERPIDFD")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// takeDescriptors lowers this process's limit and takes every descriptor left.
+func takeDescriptors(t *testing.T) []int {
+	t.Helper()
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: 64, Max: 64}); err != nil {
+		t.Fatal(err)
+	}
+	var fds []int
+	for {
+		fd, err := unix.Dup(0)
+		if errors.Is(err, unix.EMFILE) {
+			return fds
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		fds = append(fds, fd)
 	}
 }

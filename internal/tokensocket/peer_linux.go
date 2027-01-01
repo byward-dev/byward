@@ -26,10 +26,7 @@ func readPeerCred(fd int) (peerCred, error) {
 		return peerCred{}, fmt.Errorf("SO_PEERCRED: %w", err)
 	}
 	pidfd, err := pinPeer(func() (int, error) { return unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_PEERPIDFD) })
-	if err != nil {
-		return peerCred{}, err
-	}
-	return peerCred{pid: int(u.Pid), uid: int(u.Uid), pidfd: pidfd}, nil
+	return peerCred{pid: int(u.Pid), uid: int(u.Uid), pidfd: pidfd}, err // with an error too: the log names the process
 }
 
 // pinPeer gets the peer's pidfd. Only a kernel without SO_PEERPIDFD (before 6.5: ENOPROTOOPT) goes
@@ -53,23 +50,30 @@ func (c peerCred) release() {
 	}
 }
 
-// stillSame reports whether the pinned peer is still the process with pid: a pidfd's fdinfo shows
-// "Pid: -1" once its process has exited. Without a pidfd there is nothing to check.
-func (c peerCred) stillSame() bool {
+// errPeerExited is reported when the pinned peer is no longer the process that was checked.
+var errPeerExited = errors.New("the peer exited while it was checked")
+
+// stillSame is nil when the pinned peer is still the process with pid: a pidfd's fdinfo shows
+// "Pid: -1" once its process has exited. Without a pidfd there is nothing to check. An fdinfo that cannot
+// be read is that error.
+func (c peerCred) stillSame() error {
 	if c.pidfd < 0 {
-		return true
+		return nil
 	}
 	info, err := os.ReadFile("/proc/self/fdinfo/" + strconv.Itoa(c.pidfd))
 	if err != nil {
-		return false
+		return err
 	}
 	for line := range bytes.SplitSeq(info, []byte("\n")) {
 		if v, ok := bytes.CutPrefix(line, []byte("Pid:")); ok {
 			n, err := strconv.Atoi(string(bytes.TrimSpace(v)))
-			return err == nil && n == c.pid
+			if err == nil && n == c.pid {
+				return nil
+			}
+			break
 		}
 	}
-	return false
+	return errPeerExited
 }
 
 // parentOf reads pid's parent from /proc/<pid>/stat: the field after the command name, which is
