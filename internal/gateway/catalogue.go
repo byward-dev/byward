@@ -112,8 +112,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 		cached := g.lists.get(key)
 		// A failed list is cached too, with its last good tools: else every call, to any upstream,
 		// would wait for a down one's list again (§5: one dead server breaks no one else's).
-		// One that failed for the downstream token of another of the caller's sign-ins says nothing of this one (#1310).
-		if !fresh && cached != nil && (cached.noToken == "" || cached.noToken == grantOf(req)) && g.c.Now().Sub(cached.at) < g.c.CacheFor && !g.stale(k, u.Name, cached) {
+		if at := cached.askedFor(grantOf(req)); !fresh && cached != nil && g.c.Now().Sub(at) < g.c.CacheFor && !g.stale(k, u.Name, cached.ok, at) {
 			lists[i] = cached
 			continue
 		}
@@ -177,8 +176,15 @@ func (g *Gateway) fetch(req request, k *Kind, u Upstream, key listKey, cached *u
 	if err != nil {
 		l.items = lastGood(cached)
 		l.busy = g.omitted(req, k, u.Name, err) == OmittedBusy
-		if le, ok := errors.AsType[*listError](err); ok && le.noToken {
-			l.noToken = grantOf(req)
+		if u.SignInTokens {
+			l.failedFor = map[string]time.Time{grantOf(req): l.at}
+			if cached != nil {
+				for grant, at := range cached.failedFor {
+					if grant != grantOf(req) && l.at.Sub(at) < g.c.CacheFor {
+						l.failedFor[grant] = at
+					}
+				}
+			}
 		}
 		if req.r.Context().Err() == nil { // a list its client gave up on says nothing of the upstream
 			g.lists.put(key, l)
@@ -269,12 +275,10 @@ const (
 	OmittedBusy        = "busy"        // byward's own admission or stdio process cap refused it, before the upstream (answer.Busy)
 )
 
-// listError is why an upstream's list failed, with its reason; noToken, that byward had no downstream token
-// for the request's sign-in (answer.FailedDownstreamToken), so the list wasn't asked for.
+// listError is why an upstream's list failed, with its reason.
 type listError struct {
-	reason  string
-	err     error
-	noToken bool
+	reason string
+	err    error
 }
 
 func (e *listError) Error() string { return e.err.Error() }
@@ -293,16 +297,10 @@ func (g *Gateway) list(req request, k *Kind, u Upstream) (items []item, err erro
 
 // readList reads u's whole list of k for req's caller, page by page, within ListTimeout and the bounds
 // (#917 G7).
-func (g *Gateway) readList(req request, k *Kind, u Upstream) (_ []item, err error) {
+func (g *Gateway) readList(req request, k *Kind, u Upstream) ([]item, error) {
 	ctx, cancel := context.WithTimeoutCause(req.r.Context(), g.c.ListTimeout, fmt.Errorf("its %s timed out", k.list))
 	defer cancel()
 	ctx, busy := answer.WatchBusy(ctx)
-	ctx, noToken := answer.WatchNoToken(ctx)
-	defer func() {
-		if le, ok := errors.AsType[*listError](err); ok {
-			le.noToken = noToken()
-		}
-	}()
 	sub := req
 	sub.r = req.r.WithContext(ctx)
 	c := conn{u: u, log: g.c.Log}
@@ -393,9 +391,24 @@ type upstreamList struct {
 	ok    bool      // the upstream answered it; else items are its last good list, for calls only
 	busy  bool      // not ok, as byward's own cap refused it (OmittedBusy)
 	kept  time.Time // when the cache was given it, for listAge; expire keeps it, though it zeroes at
-	// noToken is the grant of the sign-in byward had no downstream token for, which is why it isn't ok; ""
-	// for any other list. The caller's other sign-ins fetch their own.
-	noToken string
+	// failedFor is when it last failed for each of the caller's sign-ins, by grant, when the upstream gets
+	// each its own token (Upstream.SignInTokens); nil for any other list. It never changes once the cache
+	// has the list.
+	failedFor map[string]time.Time
+}
+
+// askedFor is when l was last asked for, as far as the sign-in of grant is concerned: a list that failed
+// for the tokens of the caller's other sign-ins says nothing of this one (#1310), so it is then the zero
+// time, older than any CacheFor, as for no list. Each sign-in has its own time, so two whose lists fail
+// don't ask again each time they take turns.
+func (l *upstreamList) askedFor(grant string) time.Time {
+	switch {
+	case l == nil:
+		return time.Time{}
+	case l.failedFor != nil:
+		return l.failedFor[grant]
+	}
+	return l.at
 }
 
 // maxCachedLists bounds the cache; past it, the oldest list is dropped. listAge is how long a list its

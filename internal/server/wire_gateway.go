@@ -88,7 +88,7 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 	ups := make([]gateway.Upstream, len(handlers))
 	for j, h := range handlers { // r.Gateway's order
 		u := &r.Gateway[j]
-		ups[j] = gateway.Upstream{Name: u.Name, URL: urlOf(u), Handler: admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: r.Name, Name: u.Name}, h)}
+		ups[j] = gateway.Upstream{Name: u.Name, URL: urlOf(u), SignInTokens: u.DownstreamTokens(), Handler: admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: r.Name, Name: u.Name}, h)}
 	}
 	return gateway.New(gateway.Config{Upstreams: ups, Resource: r.Name, Sessions: seals.sessions, Parks: seals.parks, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
 		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,

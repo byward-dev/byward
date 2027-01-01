@@ -471,6 +471,29 @@ func TestAListenerOpensNoGetForARevokedCaller(t *testing.T) {
 	}
 }
 
+// A session's listener that ended with one of the caller's sign-ins, revoked here, starts again with the
+// next request the upstream answers another of them, not only with the one after (#1310).
+func TestAListenerThatEndedWithOneSignInStartsAgainForAnother(t *testing.T) {
+	l := &fakelegacy.Upstream{Notices: make(chan string)}
+	var revoked atomic.Bool
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+		c.Changes, c.RetryFirst = NewHub(), time.Millisecond
+		c.Revoked = func(id resource.Identity) bool { return revoked.Load() && id.GrantID == "one" }
+	})
+	t.Cleanup(func() { _ = g.Close(context.Background()) })
+	call := func(grant string) {
+		postID(g, resource.Identity{PrincipalType: "user", Subject: "u1", GrantID: grant}, "tools/call", `"name":"l_x"`)
+	}
+	call("one")
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
+	revoked.Store(true)
+	l.Notices <- "" // the upstream ends the GET, and no other opens: the sign-in is revoked
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 0 })
+	time.Sleep(20 * time.Millisecond) // the listener is gone by now
+	call("two")
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
+}
+
 // ADR-0036 §3 as amended (P5-2, 2026-12-17), §10: a 2025-11-25 client's session with a 2025-11-25
 // upstream, sealed at its initialize, is listened in by the replica that opened it from then on. Each
 // replica that adopts it tries too, as the caller; the upstream lets one GET stream be open per

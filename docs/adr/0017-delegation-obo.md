@@ -189,12 +189,21 @@ the second. Microsoft evaluates a Conditional Access policy on the downstream AP
 - **The grant, not the IdP token's hash:** a refresh renews the IdP token within the same sign-in, and the downstream token
   obtained before it stays in use until its own limit (§4). A condition that changes within a sign-in therefore takes
   effect at the next exchange.
-- **An ended sign-in's token is never handed out:** every use reads the grant first, and a revoked or signed-out one is
-  gone from the store. Its entry leaves the memory when the next new token is cached after its time is up (§4).
-- **In a gateway resource,** a user's sign-ins share the upstreams' lists (ADR-0036 §20). A list that failed for one sign-in's
-  refused downstream token is not used for another sign-in, which fetches its own.
+- **An ended sign-in's token is never handed out:** every use reads the grant first. A revoked or signed-out one is
+  gone from the store, and no token is used past its grant's end. Its entry leaves the memory when the next new token is
+  cached after its time is up (§4).
+- **In a gateway resource,** a user's sign-ins share the upstreams' lists (ADR-0036 §20). At an upstream with downstream
+  tokens, a list that failed for one sign-in, whatever the reason, is not taken for another, which fetches its own: the
+  IdP or the upstream may refuse one and not the other. Each sign-in's own failure is kept as before. So such an upstream,
+  when it is down, is asked once per sign-in, not once per user.
+- **The GET stream of a 2025-11-25 upstream's session** (ADR-0036 §3) is the user's. It opens as the sign-in whose request
+  the upstream answered last, never as one that is only asking and may be refused.
+- **A stdio process serves all of a user's sign-ins,** and gets the token of the one it served last (ADR-0029). When two of
+  them use one process at once, a call can be served with the other's token. Both are sign-ins the access gate let in, and each
+  token was granted by the IdP, but not for that call's sign-in. _Rejected:_ a process per sign-in, which multiplies the
+  processes of every user with several clients (ADR-0003 caps them).
 - **Cost:** one exchange per sign-in instead of per user, for a user with several clients.
 - **Bound:** 10,000 entries per upstream and replica; the least recently used goes first. A user has at most 100 live
-  sign-ins (ADR-0006), but one who keeps signing in also leaves an entry for each ended one until its time is up. At worst
+  redeemed sign-ins (ADR-0006), but one who keeps signing in also leaves an entry for each ended one until its time is up. At worst
   that pushes other users' entries out, and each costs one more exchange at that user's next request.
 - **Not verified against a real Conditional Access policy:** the test tenant has no licence for one.

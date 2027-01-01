@@ -331,7 +331,7 @@ func (st *upstreamState) session(c conn, req request) (opened *legacySession, er
 	}
 	s.used = st.now()
 	s.inUse++
-	s.usedBy(req)
+	s.usedBy(req, false)
 	st.mu.Unlock()
 	defer func() {
 		if opened == nil { // it failed, or panicked
@@ -355,6 +355,9 @@ func (st *upstreamState) session(c conn, req request) (opened *legacySession, er
 		if err := st.initialize(c, req, s, nil); err != nil {
 			return nil, err
 		}
+		st.mu.Lock()
+		s.usedBy(req, true)
+		st.mu.Unlock()
 	}
 	st.listen(s, key, req.caller)
 	return s, nil
@@ -374,7 +377,7 @@ func (st *upstreamState) adopt(req request, id string) (*legacySession, error) {
 	key := adoptKey(req.caller, id)
 	s := st.sessions[key]
 	if s == nil {
-		s = &legacySession{opening: make(chan struct{}, 1), open: true, id: id, adopted: true, idPrefix: randomID() + ".",
+		s = &legacySession{opening: make(chan struct{}, 1), key: key, open: true, id: id, adopted: true, idPrefix: randomID() + ".",
 			url: req.r.URL.String(), host: req.r.Host, remote: req.r.RemoteAddr}
 		st.sessions[key] = s
 		if len(st.sessions) > st.maxSessions {
@@ -386,7 +389,7 @@ func (st *upstreamState) adopt(req request, id string) (*legacySession, error) {
 		s = nil
 	} else {
 		s.inUse++
-		s.usedBy(req)
+		s.usedBy(req, false)
 	}
 	st.mu.Unlock()
 	st.closeLater(ended)
@@ -397,9 +400,11 @@ func (st *upstreamState) adopt(req request, id string) (*legacySession, error) {
 }
 
 // usedBy keeps req's identity as s's newest, for its DELETE and its GET listener, which are sent
-// outside the caller's requests; st.mu is held, or s is not yet shared.
-func (s *legacySession) usedBy(req request) {
-	if id, ok := resource.IdentityFrom(req.r.Context()); ok {
+// outside the caller's requests; st.mu is held, or s is not yet shared. Until the upstream has answered req,
+// another of the caller's sign-ins that s already has stays: req's may be refused its downstream token,
+// and s's GET would be refused with it (#1310).
+func (s *legacySession) usedBy(req request, answered bool) {
+	if id, ok := resource.IdentityFrom(req.r.Context()); ok && (answered || s.identity == nil || s.identity.GrantID == id.GrantID) {
 		id.Audit = nil // its first-use record is the request's own, written once
 		s.identity = &id
 	}
@@ -416,7 +421,7 @@ func (st *upstreamState) open(c conn, req request, caps map[string]json.RawMessa
 		return nil, err
 	}
 	s := &legacySession{opening: make(chan struct{}, 1)}
-	s.usedBy(req) // for its DELETE, should it not be sealed
+	s.usedBy(req, false) // for its DELETE, should it not be sealed
 	if err := st.initialize(c, req, s, caps); err != nil {
 		return nil, err
 	}
@@ -663,6 +668,12 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 	case x.sw.status != http.StatusOK:
 		res, err = x.finish(event{err: fmt.Errorf("it answered HTTP %d", x.sw.status)})
 		return res, false, err
+	}
+	if failure() == "" { // the upstream's own answer: a listener that ended with an earlier sign-in starts again
+		st.mu.Lock()
+		s.usedBy(req, true)
+		st.mu.Unlock()
+		st.listen(s, s.key, req.caller)
 	}
 	go func() {
 		if err := contain(x.ctx, c.log, c.u.Name, func() { x.read(mayPark) }); err != nil {

@@ -61,7 +61,7 @@ MCP client ──► byward ─────────────────�
 
 ## Limits
 
-- **Revocation waits for the second hop's tokens to expire.** byward keeps each user's downstream
+- **Revocation waits for the second hop's tokens to expire.** byward keeps each sign-in's downstream
   token until a minute before it expires. agentgateway caches each exchanged token until 15 s
   before it expires (source: `http/auth/oauth/cache.rs`). The IdP refuses a new exchange at once
   after the user's session ends, so access lasts until the cached second-hop token expires.
