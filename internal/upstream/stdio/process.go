@@ -218,7 +218,7 @@ func (p *Process) sendOr(ctx context.Context, msg []byte, r rest) error {
 	ctxErr := ctx.Err() // read once: returned whenever the request ended, whether or not that cut the write
 	if n > 0 && errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(r.until) {
 		finishing = true
-		go p.finish(line[n:], end, r)
+		go p.finish(context.WithoutCancel(ctx), line[n:], end, r)
 		return ctxErr
 	}
 	p.writeFailed(n, err)
@@ -228,10 +228,10 @@ func (p *Process) sendOr(ctx context.Context, msg []byte, r rest) error {
 	return fmt.Errorf("%w: %v", ErrExited, err)
 }
 
-// finish writes what is left of a message, holding its turn, until r.until.
-func (p *Process) finish(line, end []byte, r rest) {
+// finish writes what is left of a message, holding its turn, until r.until; ctx must outlive the request.
+func (p *Process) finish(ctx context.Context, line, end []byte, r rest) {
 	defer func() { <-p.turn }()
-	ctx, cancel := context.WithDeadline(context.Background(), r.until)
+	ctx, cancel := context.WithDeadline(ctx, r.until)
 	defer cancel()
 	if _, err := p.writeWithin(ctx, line, end); err != nil {
 		p.writeFailed(1, err) // the part before it is written
