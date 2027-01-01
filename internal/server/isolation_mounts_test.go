@@ -92,6 +92,47 @@ func TestASecondMountShowingTheEntryAnOwnPathStepsOutOfIsRefusedForAReadWritePat
 	}
 }
 
+// A directory above an own path that is a mount of its own could be replaced, with the mount in it, where a :rw path
+// shows that directory too. The mount point itself can't be.
+func TestASecondMountShowingADirectoryAboveAMountedOwnPathIsRefusedForAReadWritePath(t *testing.T) {
+	for _, c := range []struct {
+		name, keys string
+		write, ok  bool
+	}{
+		{"in an ordinary directory", "app/mid/keys", true, false},
+		{"in an ordinary directory, read-only", "app/mid/keys", false, true},
+		{"directly in the shared directory", "app/keys", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, cfg, h := mountedKeys(t, "on")
+			h.mounts = mountTable(rootMount, "2 1 8:2 /vol/work "+inTable(d)+"/app rw - ext4 /dev/sdb1 rw", "3 1 8:2 /vol/work "+inTable(d)+"/data rw - ext4 /dev/sdb1 rw",
+				"4 2 8:3 / "+inTable(d)+"/"+c.keys+" rw - ext4 /dev/sdc1 rw")
+			cfg.KeysDir = filepath.Join(d, c.keys)
+			if err := os.MkdirAll(cfg.KeysDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			err := planned(cfg, h, filepath.Join(d, "data"), c.write)
+			want := d + "/app/mid (a directory byward passes through to the sealing keys, BYWARD_KEYS_DIR; also at " + d + "/data/mid, through the mount at " + d + "/data), which an upstream process must not change"
+			if c.ok && err != nil || !c.ok && (err == nil || !strings.Contains(err.Error(), want)) {
+				t.Errorf("%v, want it planned %v, or a refusal containing %q", err, c.ok, want)
+			}
+		})
+	}
+}
+
+// byward makes its session directories directly in the temporary directory, so what is mounted deeper in it,
+// before byward starts, holds none of them.
+func TestASecondMountOfAVolumeInsideTheTemporaryDirectoryIsPlanned(t *testing.T) {
+	d, cfg, h := mountedKeys(t, "on", "/vol/cache tmp/cache", "/vol/cache data")
+	h.tempDir = filepath.Join(d, "tmp")
+	if err := os.MkdirAll(filepath.Join(h.tempDir, "cache"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := planned(cfg, h, filepath.Join(d, "data"), true); err != nil {
+		t.Errorf("%v, want it planned", err)
+	}
+}
+
 // A path no setting's shape vouches for stays out of the message: only the mount is named.
 func TestASecondMountOfAHiddenOwnPathIsNamedByTheMountOnly(t *testing.T) {
 	d, cfg, h := mountedKeys(t, "on", "/vol/otlp otlp", "/vol/otlp data/otlp")
@@ -225,9 +266,7 @@ func TestAVolumeMountedInsideADirectoryAReadWritePathAlsoShowsIsPlanned(t *testi
 		}
 		u := &cfg.Resources[0].Upstream
 		u.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Join(d, "data"), Write: true}, {Path: own}}
-		if c.at == "app/own" { // elsewhere the file itself is in the :rw path
-			u.Command = []string{"/bin/sh", fileIn(t, own, "m.js")}
-		}
+		u.Command = []string{"/bin/sh", fileIn(t, own, "m.js")}
 		if _, _, err := planIsolation(cfg, u, h); err != nil {
 			t.Errorf("mounted at %s: %v, want it planned", c.at, err)
 		}

@@ -67,6 +67,7 @@ func TestIntegrationCheckFindsASecondMountOfBywardsKeys(t *testing.T) {
 		{"a part of the keys at a default path", "vol/keys/part:/opt", "on", "", onDefault + "part of it, /keys/part, is also mounted at /opt)", false},
 		{"another volume inside them", "vol/models:/keys/part vol/models:/data", "on", "/data", extra + "part of it, /keys/part, is also mounted at /data)", false},
 		{"at a default path itself", "vol/keys:/opt", "on", "", "remove the mount at /opt", false},
+		{"at a default path, and at another path first", "vol:/a vol:/opt", "on", "", onDefault + "also at /opt/keys, through the mount at /opt) is under /opt, which every isolated upstream process can read: remove the mount at /opt", false},
 		{"another directory of the volume", "vol/models:/models", "on", "/models:rw", "configuration OK", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

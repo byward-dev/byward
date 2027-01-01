@@ -258,7 +258,9 @@ in the issue's Evidence section.
      _Amended 2027-01-01 (#1381):_ an own path also counts at each other place a mount shows it, or a
      part of it. byward reads `/proc/self/mountinfo` at startup, turns each own path into its
      file system and the path inside it, and finds every visible mount that shows that place. What is mounted
-     inside an own directory is a part of it. The
+     inside an own directory is a part of it, except in the temporary directory, where byward makes its session
+     directories at the top only. A directory above an own path counts as an entry a `:rw` path must not hold
+     through another mount, since replacing it takes along an own path mounted in it. The
      rules above then apply to each of those names. This covers own files mounted again below an
      allowed path, and an allowed path that mounts a directory above them which byward sees only
      through a narrower mount. The rules on code inside a `:rw` path (#1198) and on an extra path nested in

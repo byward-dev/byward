@@ -96,19 +96,23 @@ whose files are links inside the volume, need no change. The rules are in the
 
 This applies with a stdio upstream on a Linux host with Landlock, and `BYWARD_STDIO_ISOLATION` `auto` or `on`.
 byward now reads its mount table at startup, and applies the isolation rules to every place its keys,
-store, secret files and temporary directory are mounted. Run v0.11's `check --offline` in the container, with its
-volumes: it names the path and the mount.
+store, secret files and temporary directory are mounted. A `:rw` path is also checked against the other mounts of the
+files byward trusts. Run v0.11's `check --offline` in the container, with its volumes: it names the path and, where
+the last column needs it, the mount.
 
 | Startup refuses | Do this |
 |---|---|
-| an extra path, or the command's directory, that overlaps a second mount of byward's own files or of a part of them, such as `/data` with the keys at `/keys` and at `/data/keys` | remove the second mount, or the extra path |
+| an extra path, or the command's directory, that overlaps a second mount of byward's own files or of a part of them, such as `/data` with the keys at `/keys` and at `/data/keys` | remove the second mount or the extra path, or move the command out |
 | an extra path that shows a volume mounted inside one of byward's directories, such as `/models` when the same volume is at `/var/lib/byward/models`, inside the store | mount that volume outside byward's directories; byward can't know that nothing of its own is in it |
-| an extra path that mounts a directory above byward's own, such as the host's `/srv` at `/data` with `/srv/keys` at `/keys` | mount and list only the directory the upstream needs |
-| with `on`: a second mount at or under `/etc`, `/opt` or `/usr` | remove it |
-| a command, a script argument or an extra path that a `:rw` path holds through another mount, such as `/app/server.js` with its volume also listed `:rw` | put code on a volume, or a part of one, that no `:rw` path shows |
+| an extra path, or the command's directory, in a mount of a directory above byward's own, such as the host's `/srv` at `/data` with `/srv/keys` at `/keys` | mount and list only the directory the upstream needs, or move the command out |
+| a `:rw` path that shows a file byward trusts through another mount: its program, a TLS or CA certificate, or a link byward follows. An example is `/data:rw` with the certificate's directory at `/tls` and at `/data/tls` | list the path without `:rw`, or remove the second mount |
+| a `:rw` path that shows a directory above byward's own files through another mount, such as a volume at `/app` and at `/data:rw`, with the keys on their own volume at `/app/conf/keys` | mount byward's files outside that volume, or list the path without `:rw` |
+| with `on`: byward's own files also visible under `/etc`, `/opt` or `/usr`, by a mount there or because the files at `/keys` are a mount of `/opt/byward/keys` | remove the mount, or move the files, as the message says |
+| a command or a script argument that a `:rw` path holds through another mount, such as `/app/server.js` with its volume also listed `:rw` | put code on a volume, or a part of one, that no `:rw` path shows |
+| an extra path that a `:rw` path holds through another mount, such as `/models/sub` with the volume at `/models` also at `/data`, listed `:rw` | remove one of them from the list |
 
-With `auto`, a second mount at or under a default path is a warning at every start and a `doctor` failure. Two separate directories of one
-volume, such as two Kubernetes `subPath` mounts, need no change.
+With `auto`, own files visible under a default path are a warning at every start and a `doctor` failure. Two
+separate directories of one volume, such as two Kubernetes `subPath` mounts, need no change.
 
 A new warning, `byward cannot tell whether its own files are mounted a second time`, means that byward could not use
 `/proc/self/mountinfo`, as in a chroot. It starts all the same. The rules are in the

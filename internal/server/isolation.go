@@ -165,16 +165,38 @@ func (o ownPath) outOf(dir string) string {
 	return "move " + what + " out of " + dir
 }
 
-// withSecondNames gives each of own its other paths by the mount table. A directory byward's path
-// leaves again is its own only as an entry, so its second names are those of the directory it is in.
-func withSecondNames(own []ownPath, m isolation.Mounts) {
+// withSecondNames is own, each with its other paths by the mount table. A directory byward's path
+// leaves again is its own only as an entry, so its second names are those of the directory it is in. So is
+// a directory above an own path that is a mount: a second name of that directory doesn't show the own path,
+// but a process that replaces it there takes the mount away with it. Those with such names are added.
+func withSecondNames(own []ownPath, m isolation.Mounts) []ownPath {
+	out := slices.Clone(own)
 	for i, o := range own {
-		if !o.passed {
-			own[i].second = m.SecondNames(o.path)
+		if o.passed {
+			out[i].second = entryNames(m, o.path)
 			continue
 		}
-		own[i].second = entryNames(m, o.path)
+		out[i].second = m.SecondNames(o.path)
+		if o.what == tempDirWhat { // session directories are made directly in it: a part of it mounted elsewhere holds none
+			out[i].second = slices.DeleteFunc(out[i].second, func(n isolation.SecondName) bool { return n.Part != "" })
+		}
+		if o.within != "" { // its directory's are added
+			continue
+		}
+		for d := filepath.Dir(o.path); d != filepath.Dir(d); d = filepath.Dir(d) {
+			if names := entryNames(m, d); len(names) > 0 {
+				above := passedThrough(o, d)
+				above.second = names
+				out = append(out, above)
+			}
+		}
 	}
+	return out
+}
+
+// passedThrough is the directory dir on byward's way to o, its own only as an entry.
+func passedThrough(o ownPath, dir string) ownPath {
+	return ownPath{what: "a directory byward passes through to " + o.what, path: dir, hidden: o.hidden, readable: true, passed: true}
 }
 
 // entryNames are the second names of p as an entry, which a process could replace: those of the
@@ -203,15 +225,17 @@ func insideSecond(dir string, names []isolation.SecondName) bool {
 }
 
 // heldBy is o as dir holds it: under its own name, a second one, or by identity alone, as a hard link. In
-// that order, so that a second mount at dir itself is named.
+// that order, and a second one by name before one by identity, so that a second mount at or in dir is named.
 func (o ownPath) heldBy(dir string) (ownPath, bool) {
 	if fspath.Within(dir, o.path) {
 		return o, true
 	}
-	for _, n := range o.second {
-		if inside(dir, n.Path) {
-			o.by = &n
-			return o, true
+	for _, holds := range []func(dir, p string) bool{fspath.Within, inside} {
+		for _, n := range o.second {
+			if holds(dir, n.Path) {
+				o.by = &n
+				return o, true
+			}
 		}
 	}
 	return o, inside(dir, o.path)
@@ -258,7 +282,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	iso := &stdio.Isolation{AllowFileMetadata: allowsMetadata}
 	var findings []isolationFinding
 	mounts, err := h.mounts()
-	withSecondNames(own, mounts) // none without a table
+	own = withSecondNames(own, mounts) // none without a table
 	if err != nil {
 		findings = append(findings, isolationFinding{status: doctor.Warn, setting: modeName,
 			message: "byward cannot tell whether its own files are mounted a second time where an isolated upstream process can reach them: " + err.Error(),
@@ -774,7 +798,7 @@ func reachedFrom(o ownPath, p string) []ownPath {
 			own.given = o.path
 			links = append(links, ownPath{what: "a symbolic link byward follows to " + o.what, path: e, hidden: o.hidden, readable: true})
 		} else if !fspath.Within(e, end) {
-			passed = append(passed, ownPath{what: "a directory byward passes through to " + o.what, path: e, hidden: o.hidden, readable: true, passed: true})
+			passed = append(passed, passedThrough(o, e))
 		}
 	}
 	return slices.Concat([]ownPath{own}, links, passed)
