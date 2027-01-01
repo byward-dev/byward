@@ -441,8 +441,10 @@ func TestDoctorFailsWhenAStdioUpstreamsSessionDirectoryCannotBeMade(t *testing.T
 			if c.Status != tc.want {
 				t.Fatalf("upstream: %+v, want %v", c, tc.want)
 			}
-			if tc.want == doctor.Fail && (!strings.Contains(c.Message, "session directory in its temporary directory "+tmp) || !strings.Contains(c.Fix, "TMPDIR")) {
-				t.Errorf("upstream: %+v, want the directory and TMPDIR named", c)
+			cause := map[os.FileMode]string{0o500: "permission denied", 0: "no such file or directory"}[tc.mode]
+			if tc.want == doctor.Fail && (!strings.Contains(c.Message, "the command was found") || !strings.Contains(c.Message, "session directory in its temporary directory "+tmp) ||
+				!strings.HasSuffix(c.Message, "fails: "+cause) || !strings.Contains(c.Fix, tmp) || !strings.Contains(c.Fix, "TMPDIR")) {
+				t.Errorf("upstream: %+v, want the command found, and the directory, its cause %q and TMPDIR named", c, cause)
 			}
 			if left, _ := os.ReadDir(tmp); len(left) != 0 {
 				t.Errorf("doctor left %v in the temporary directory", left)
