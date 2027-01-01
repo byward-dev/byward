@@ -15,6 +15,8 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
 ### Breaking
 
 - **The store's schema migrates, and with PostgreSQL there is no rolling upgrade** ([#1202](https://github.com/byward-dev/byward/pull/1202), [#1179](https://github.com/byward-dev/byward/issues/1179)).
@@ -353,7 +355,7 @@ What changed in each byward release, for the operators who run it. The format fo
     at most once per 30 seconds;
   - a session sealed for a 2025-11-25 client declares each `elicitation` mode its client declared as
     `{}`, not the client's own values, which a strict upstream could refuse.
-- **A resource read from a 2025-11-25 upstream works in a strict 2026-07-28 client** ([#1368](https://github.com/byward-dev/byward/issues/1368)).
+- **A resource read from a 2025-11-25 upstream works in a strict 2026-07-28 client** ([#1369](https://github.com/byward-dev/byward/pull/1369), [#1368](https://github.com/byward-dev/byward/issues/1368)).
   A gateway resource passed on the upstream's `resources/read` result without the `ttlMs` and `cacheScope` that
   MCP 2026-07-28 requires. The TypeScript SDK's client (2.6.0) refused every such read, and a client may take a missing
   `cacheScope` for `public`. byward now sends `ttlMs: 0` and `cacheScope: "private"`, whatever the upstream sent under
@@ -1380,7 +1382,8 @@ The first release: sign-in for any MCP server, HTTP or stdio, with Microsoft Ent
 - Log redaction matches a JWT by its shape, so a client ID that contains `eyj` is no longer redacted
   ([#241](https://github.com/byward-dev/byward/pull/241), [#230](https://github.com/byward-dev/byward/issues/230)).
 
-[Unreleased]: https://github.com/byward-dev/byward/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/byward-dev/byward/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/byward-dev/byward/releases/tag/v0.10.0
 [0.9.1]: https://github.com/byward-dev/byward/releases/tag/v0.9.1
 [0.9.0]: https://github.com/byward-dev/byward/releases/tag/v0.9.0
 [0.8.0]: https://github.com/byward-dev/byward/releases/tag/v0.8.0
