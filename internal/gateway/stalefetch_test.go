@@ -1,75 +1,21 @@
 package gateway
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
-	"io"
-	"maps"
 	"net/http"
-	"net/http/httptest"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 )
 
-// lateList is an upstream that answers a tools/list slowly: its answer is made, then what late was given runs,
-// then the answer is sent. So a change made meanwhile is not in the answer.
-type lateList struct {
-	*fakeUpstream
-	lateMu sync.Mutex
-	during func()
-	lists  int
+// serve makes b's fake serve tools from now on, and answer again if it was down.
+func serve(b *recovering, tools ...string) {
+	b.up.mu.Lock()
+	defer b.up.mu.Unlock()
+	b.up.tools, b.up.down = tools, false
 }
 
-// late has during run while the next tools/list is answered.
-func (l *lateList) late(during func()) {
-	l.lateMu.Lock()
-	defer l.lateMu.Unlock()
-	l.during = during
-}
-
-// listed is how many tools/list l got.
-func (l *lateList) listed() int {
-	l.lateMu.Lock()
-	defer l.lateMu.Unlock()
-	return l.lists
-}
-
-func (l *lateList) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	var m struct{ Method string }
-	_ = json.Unmarshal(body, &m)
-	if m.Method != "tools/list" {
-		l.fakeUpstream.ServeHTTP(w, r)
-		return
-	}
-	l.lateMu.Lock()
-	l.lists++
-	during := l.during
-	l.during = nil
-	l.lateMu.Unlock()
-	rec := httptest.NewRecorder()
-	l.fakeUpstream.ServeHTTP(rec, r)
-	if during != nil {
-		during()
-	}
-	maps.Copy(w.Header(), rec.Header())
-	w.WriteHeader(rec.Code)
-	_, _ = w.Write(rec.Body.Bytes())
-}
-
-// set makes l serve tools from now on, and answer again if it was down.
-func (l *lateList) set(tools ...string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.tools, l.down = tools, false
-}
-
-// lateGateway is a gateway over a and b, whose lists can come late.
-func lateGateway(t *testing.T, b *lateList) *Gateway {
+// lateGateway is retryGateway without its background retries.
+func lateGateway(t *testing.T, b *recovering) *Gateway {
 	t.Helper()
 	g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}) // one upstream: b, with its own handler, is set next
 	setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: b})
@@ -95,27 +41,31 @@ func TestAListAskedForBeforeAChangeIsNotServedAfterIt(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		changed func(*Gateway)
-		again   bool // the client lists again after the change
-		down    bool // the late answer is a failure
+		again   string // when the client lists again, if it does: "before" or "after" the change
+		down    bool   // the late answer is a failure
 	}{
-		{"heard here", heard, false, false},
-		{"heard here, and listed again", heard, true, false},
-		{"heard by another replica", published, false, false},
-		{"heard by another replica, and listed again", published, true, false},
-		{"every caller's", func(g *Gateway) { g.changed("", "b", Tools) }, false, false},
-		{"a late failure", heard, false, true},
-		{"a late failure, and listed again", heard, true, true},
+		{"heard here", heard, "", false},
+		{"heard here, and listed again", heard, "after", false},
+		{"heard here, with a second fetch running since before it", heard, "before", false},
+		{"heard by another replica", published, "", false},
+		{"heard by another replica, and listed again", published, "after", false},
+		{"every caller's", func(g *Gateway) { g.changed("", "b", Tools) }, "", false},
+		{"a late failure", heard, "", true},
+		{"a late failure, and listed again", heard, "after", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			b := &lateList{fakeUpstream: &fakeUpstream{name: "b", tools: []string{"old"}, down: c.down}}
+			b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}, down: c.down}}
 			g := lateGateway(t, b)
-			b.late(func() {
-				b.set("new")
-				c.changed(g)
-				if c.again {
+			b.late = func() {
+				if c.again == "before" {
 					postAs(g, "user", "alice", "tools/list", "", time.Time{})
 				}
-			})
+				serve(b, "new")
+				c.changed(g)
+				if c.again == "after" {
+					postAs(g, "user", "alice", "tools/list", "", time.Time{})
+				}
+			}
 			if got := callText(callResult(g, "alice", "b_old", time.Time{})); !c.down && got != "b:old:" {
 				t.Errorf("the call whose list came late: %q, want b's answer", got)
 			}
@@ -125,14 +75,53 @@ func TestAListAskedForBeforeAChangeIsNotServedAfterIt(t *testing.T) {
 				}
 			}
 			want := 2 // the late one, and one anew at the next call
-			if c.again {
+			if c.again != "" {
 				want = 3
 			}
-			if n := b.listed(); n != want {
+			if n := len(b.listedAt()); n != want {
 				t.Errorf("b was listed %d times, want %d", n, want)
 			}
 			checkNoFetches(t, g)
 		})
+	}
+}
+
+// The late list, or late failure, doesn't replace what the client listed after the change as the last good
+// list: when the upstream then goes down, a call to the new tool is answered unavailable, not as an unknown
+// tool (#1413, ADR-0036 §5).
+func TestAListAskedForBeforeAChangeIsNotTheLastGoodOne(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}, down: down}}
+		g := lateGateway(t, b)
+		b.late = func() {
+			serve(b, "new")
+			g.changed("user\x00alice", "b", Tools)
+			postAs(g, "user", "alice", "tools/list", "", time.Time{})
+		}
+		callResult(g, "alice", "b_old", time.Time{})
+		b.up.mu.Lock()
+		b.up.down = true
+		b.up.mu.Unlock()
+		if res := callResult(g, "alice", "b_new", time.Time{}); res == nil || res["isError"] != true {
+			t.Errorf("the late answer a failure: %v; a call to the new tool once b is down: %v, want b unavailable", down, res)
+		}
+	}
+}
+
+// A list marked while it was fetched is cached as expire leaves one: at zero, its items, ok and age kept.
+func TestAMarkedListIsCachedAsAnExpiredOne(t *testing.T) {
+	for _, ok := range []bool{true, false} {
+		c := newListCache(time.Now)
+		key := listKey{"alice", "up", Tools}
+		l := c.begin(key)
+		c.expire("alice", "up", Tools)
+		l.at, l.items, l.ok = time.Now(), []item{{name: "t"}}, ok
+		c.put(key, l)
+		c.end(l)
+		c.put(listKey{"bob", "up", Tools}, &upstreamList{ok: true}) // drops what is past its age
+		if got := c.get(key); got == nil || !got.at.IsZero() || len(got.items) != 1 || got.ok != ok || got.kept.IsZero() {
+			t.Errorf("a marked list, ok %v, is cached as %+v; want its items, ok and age, and at zero", ok, got)
+		}
 	}
 }
 
@@ -148,15 +137,15 @@ func TestAChangeToAnotherListLeavesARunningFetchCached(t *testing.T) {
 		{"another kind's", "user\x00alice", "b", Prompts},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			b := &lateList{fakeUpstream: &fakeUpstream{name: "b", tools: []string{"y"}}}
+			b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}}
 			g := lateGateway(t, b)
-			b.late(func() { g.changed(c.caller, c.upstream, c.kind) })
+			b.late = func() { g.changed(c.caller, c.upstream, c.kind) }
 			for range 2 {
 				if got := callText(callResult(g, "alice", "b_y", time.Time{})); got != "b:y:" {
 					t.Errorf("a call: %q, want b's answer", got)
 				}
 			}
-			if n := b.listed(); n != 1 {
+			if n := len(b.listedAt()); n != 1 {
 				t.Errorf("b was listed %d times, want once: the list is cached", n)
 			}
 		})
@@ -167,20 +156,17 @@ func TestAChangeToAnotherListLeavesARunningFetchCached(t *testing.T) {
 // fetched anew at the next call (#1413).
 func TestARetrysListAskedForBeforeAChangeIsNotServedAfterIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := &lateList{fakeUpstream: &fakeUpstream{name: "b", down: true}}
-		g := lateGateway(t, b)
-		lifetime, end := context.WithCancel(t.Context())
+		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}}, status: http.StatusBadGateway, fails: 1}
+		g, _, end := retryGateway(t, b)
 		defer end()
-		g.c.RetryFirst, g.c.Lifetime = time.Second, lifetime
-		postAs(g, "user", "alice", "tools/list", "", time.Time{})
-		b.set("old")
-		b.late(func() {
-			b.set("new")
+		b.late = func() { // inside the retry's list, the first b serves
+			serve(b, "new")
 			g.changed("user\x00alice", "b", Tools)
-		})
+		}
+		postAs(g, "user", "alice", "tools/list", "", time.Time{})
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if n := b.listed(); n != 2 {
+		if n := len(b.listedAt()); n != 2 {
 			t.Fatalf("b was listed %d times, want 2: the client's and the retry's", n)
 		}
 		checkNoFetches(t, g)

@@ -436,8 +436,8 @@ type listCache struct {
 	now func() time.Time
 	mu  sync.Mutex
 	m   map[listKey]*upstreamList
-	// fetching are the lists being fetched now, so a change reaches them too (expire); as many as the
-	// requests and retries that fetch them.
+	// fetching are the lists being fetched now, so a change reaches them too (expire): at most one
+	// per upstream for each running request, and one for each retry loop.
 	fetching map[*upstreamList]listKey
 }
 
@@ -453,7 +453,7 @@ func (c *listCache) get(k listKey) *upstreamList {
 
 // begin is the list a fetch for k that starts now fills in, and gives to put if it is to be cached. Until end,
 // a change to the list marks it: the upstream may have answered before the change, so put then keeps
-// it as old, and not in place of a newer one as if it were fresh (#1413).
+// it as old (#1413).
 func (c *listCache) begin(k listKey) *upstreamList {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -476,6 +476,9 @@ func (c *listCache) put(k listKey, l *upstreamList) {
 	l.kept = now
 	if l.changed {
 		l = l.old()
+		if newer := c.m[k]; newer != nil && newer.ok && !newer.at.IsZero() { // fetched after the change, which left none fresh
+			l.items = newer.items // the last good list
+		}
 	}
 	c.m[k] = l
 	var oldest listKey

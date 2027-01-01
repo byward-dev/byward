@@ -125,8 +125,8 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 	}
 }
 
-// retryOnce lists u's k once for req's caller, caches the list, and announces that u answered again. Its error is why
-// u did not.
+// retryOnce lists u's k once for req's caller. If no other list saw u answer first, it caches the list and
+// announces that u answers again. Its error is why u did not answer.
 func (g *Gateway) retryOnce(req request, k *Kind, u Upstream) error {
 	key := listKey{req.caller, u.Name, k}
 	l := g.lists.begin(key)
