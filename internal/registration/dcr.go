@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -52,10 +51,10 @@ var (
 // DCRConfig configures dynamic client registration.
 type DCRConfig struct {
 	Store store.Clients
-	// KeysClient fetches jwks_uri; it must be the SSRF guard's client, held to FetchLimits.
-	KeysClient *http.Client
-	JTI        JTICache
-	Now        func() time.Time
+	// Keys holds the key sets at clients' jwks_uris, shared with the CIMD registry.
+	Keys *KeySets
+	JTI  JTICache
+	Now  func() time.Time
 	// Scopes are the scopes a client may register; others are dropped from the registration.
 	Scopes []string
 	// Max caps live registrations; zero means MaxDCRClients.
@@ -66,8 +65,7 @@ type DCRConfig struct {
 
 // DCRRegistry registers clients (RFC 7591) and resolves them by their issued client ID.
 type DCRRegistry struct {
-	cfg  DCRConfig
-	keys *dcrKeySets
+	cfg DCRConfig
 }
 
 // NewDCRRegistry returns a DCR registry.
@@ -75,7 +73,7 @@ func NewDCRRegistry(c DCRConfig) *DCRRegistry {
 	if c.Max == 0 {
 		c.Max = MaxDCRClients
 	}
-	return &DCRRegistry{cfg: c, keys: &dcrKeySets{client: c.KeysClient, now: c.Now}}
+	return &DCRRegistry{cfg: c}
 }
 
 // Registered is a new registration: the response body (RFC 7591 §3.2.1), the redirect URIs that
@@ -215,21 +213,27 @@ func (r *DCRRegistry) Client(ctx context.Context, id string) (Client, error) {
 	if err != nil { // may be logged by callers; never shown to the client
 		return nil, fmt.Errorf("%w: stored registration: %v", ErrUnknownClient, forLog(err, d.RedirectURIs))
 	}
-	// The key set at a jwks_uri is the registry's, shared by every lookup of the client, not a fetch
-	// per authentication.
-	keysAt := func(uri string) idp.KeySource { return r.keys.source(id, uri, !rec.UsedAt.IsZero()) }
-	return &dcrClient{metadataClient: newMetadataClient(id, m, NotVerified, r.cfg.Deny, keysAt, r.cfg.JTI), clients: r.cfg.Store}, nil
+	// Once a reload is due and fails, the keys are not used (Freshness.Failed is zero): the client may have
+	// withdrawn them.
+	keysAt := func(uri string) idp.KeySource {
+		return clientKeySet{sets: r.cfg.Keys, uri: uri, rule: idp.Freshness{Reload: DCRKeysTTL}, inUse: func() bool { return !rec.UsedAt.IsZero() }}
+	}
+	return &dcrClient{metadataClient: newMetadataClient(id, m, NotVerified, r.cfg.Deny, keysAt, r.cfg.JTI), clients: r.cfg.Store, keys: r.cfg.Keys, jwksURI: m.jwksURI}, nil
 }
 
 // dcrClient is a dynamically registered client: never vouched for (ADR-0008 §8).
 type dcrClient struct {
 	metadataClient
 	clients store.Clients
+	keys    *KeySets
+	jwksURI string // "" when its keys, if any, are in the registration
 }
 
 // RecordUse renews the registration's sliding expiry and marks it used, so it is not collected as
-// never used (ADR-0008 §3). The broker calls it when the client redeems a code or refreshes.
+// never used (ADR-0008 §3), and has the key set at its jwks_uri kept as one in use. The broker calls it
+// when the client redeems a code or refreshes.
 func (c *dcrClient) RecordUse(ctx context.Context, now time.Time) error {
+	c.keys.recordUse(c.jwksURI)
 	return c.clients.UseClient(ctx, c.id, now, now.Add(DCRLifetime), DCRRenewal)
 }
 

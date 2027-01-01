@@ -146,8 +146,9 @@ token named a key byward didn't know, or until a restart. Now (`KeySet`, `intern
    Squid does, asks the IdP instead of answering with an old set. nginx and Varnish ignore it unless
    configured otherwise: behind such a cache a withdrawn key passes for as long as the cache keeps the set,
    and up to an hour more.
-8. **The same rule holds for a client's `jwks_uri`** (ADR-0008 §2, §4), where a set is also dropped with
-   the client's document or, for a DCR client, after a minute. Only a failed reload of the IdP's keys is
+8. **The same rule holds for a client's `jwks_uri`** (ADR-0008 §2, §4), where a set is also loaded again
+   once it is as old as the client's document may be cached or, for a DCR client, after a minute. One set serves
+   every client that names the `jwks_uri`, each by its own rule (#1406). Only a failed reload of the IdP's keys is
    logged: a client could fill the log with its own.
 
 Other libraries, read at their latest GitHub release on 2026-12-30:

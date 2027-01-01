@@ -46,7 +46,10 @@ func siteServer(t *testing.T, site http.HandlerFunc, logs io.Writer, shift *atom
 	}})
 	origSources, origCIMD, start := clientSources, newCIMDRegistry, time.Now()
 	clientSources = []func(*wiring) (registration.Registry, broker.Registrar, error){
-		func(w *wiring) (registration.Registry, broker.Registrar, error) { w.guard = guard; return wireCIMD(w) }, wireDCR}
+		func(w *wiring) (registration.Registry, broker.Registrar, error) {
+			w.guard, w.clientKeys = guard, newClientKeys(guard)
+			return wireCIMD(w)
+		}, wireDCR}
 	newCIMDRegistry = func(c registration.CIMDConfig) *registration.CIMDRegistry {
 		c.Now = func() time.Time { return start.Add(time.Duration(shift.Load())) }
 		return origCIMD(c)

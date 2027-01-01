@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"code.dny.dev/ssrf"
-
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/registration"
@@ -70,9 +68,13 @@ func TestTheCIMDHostListsReachTheRegistry(t *testing.T) {
 		return origReg(c)
 	}
 	var guard *ssrfguard.Fetcher
+	var keys *registration.KeySets
 	origSources := clientSources
 	clientSources = []func(*wiring) (registration.Registry, broker.Registrar, error){
-		func(w *wiring) (registration.Registry, broker.Registrar, error) { guard = w.guard; return wireCIMD(w) }}
+		func(w *wiring) (registration.Registry, broker.Registrar, error) {
+			guard, keys = w.guard, w.clientKeys
+			return wireCIMD(w)
+		}}
 	t.Cleanup(func() { newCIMDRegistry, clientSources = origReg, origSources })
 	cfg := loadConfig(t, "https://m.example/mcp", "BYWARD_CIMD_ALLOWED_HOSTS=apps.example.com", "BYWARD_CIMD_TRUSTED_HOSTS=trusted.example")
 	srv, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
@@ -83,12 +85,10 @@ func TestTheCIMDHostListsReachTheRegistry(t *testing.T) {
 	if !slices.Equal(wired.TrustedHosts, []string{"trusted.example"}) || !slices.Equal(wired.AllowedHosts, []string{"apps.example.com"}) {
 		t.Fatalf("trusted %v, allowed %v", wired.TrustedHosts, wired.AllowedHosts)
 	}
-	// jwks_uri keys are fetched with the guard's client: a loopback address is refused at dial.
-	if res, err := wired.KeysClient.Get("https://127.0.0.1/jwks"); err == nil {
-		_ = res.Body.Close()
-		t.Fatal("the jwks_uri client reached a loopback address")
-	} else if !errors.Is(err, ssrf.ErrProhibitedIP) {
-		t.Fatalf("jwks_uri client: %v, want the guard's refusal", err)
+	// The key sets are those registered clients use too, which fetch through the guard
+	// (TestARegisteredClientsKeysAreFetchedThroughTheGuard).
+	if keys == nil || wired.Keys != keys {
+		t.Fatal("the CIMD registry has key sets of its own")
 	}
 	// The wired guard has the timeouts and the TLS floor docs/reference/outbound-connections.md gives
 	// (#1253); which waits they end is ssrfguard's TestEachStepOfAFetchEndsAfterFiveSeconds.

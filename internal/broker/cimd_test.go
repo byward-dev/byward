@@ -39,7 +39,7 @@ func mustDenylist(t *testing.T, entries ...string) *registration.Denylist {
 // newCIMDFor is a CIMD registry fetching from srv; deny is the operator's denylist.
 func newCIMDFor(srv *clientdocs.Server, deny *registration.Denylist, trusted ...string) *registration.CIMDRegistry {
 	guard := ssrfguard.New(ssrfguard.Config{RootCAs: srv.RootCAs, Dial: srv.Dial})
-	return registration.NewCIMDRegistry(registration.CIMDConfig{Fetch: guard, KeysClient: guard.HTTPClient(), TrustedHosts: trusted,
+	return registration.NewCIMDRegistry(registration.CIMDConfig{Fetch: guard, Keys: registration.NewKeySets(guard.HTTPClient(), time.Now), TrustedHosts: trusted,
 		Deny: deny, JTI: registration.NewStoreJTICache(memory.New()), Now: time.Now})
 }
 
