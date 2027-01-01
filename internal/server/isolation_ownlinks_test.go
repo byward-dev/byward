@@ -108,6 +108,29 @@ func TestAnExtraPathAtEitherReadingOfATMPDIRWithDotDotIsRefused(t *testing.T) {
 	}
 }
 
+// The cleaned form is byward's own in full even where the path as given only passes through it: the
+// session directories are in it.
+func TestTheDirectoryATMPDIRWithDotDotStepsBackToIsBywardsOwn(t *testing.T) {
+	here, there := resolved(t, t.TempDir()), resolved(t, t.TempDir())
+	tmp, sub := filepath.Join(here, "tmp"), filepath.Join(there, "sub")
+	for _, d := range []string{tmp, sub} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(t, sub, filepath.Join(tmp, "link"))
+	cfg, h := isolationCfg(t, "on"), testHost(t, 9)
+	h.tempDir = tmp + "/link/.."
+	if err := planned(cfg, h, tmp, false); err == nil || !strings.Contains(err.Error(), tmp+" ("+tempDirWhat+"), which an upstream process must not reach") {
+		t.Errorf("as a read-only extra path: %v, want a refusal naming TMPDIR", err)
+	}
+	h.resolve = resolvingTo(map[string]string{"/opt": tmp})
+	cfg.Resources[0].Upstream.StdioIsolationPaths = nil
+	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.Contains(err.Error(), tempDirWhat) {
+		t.Errorf("under a default path: %v, want a refusal naming TMPDIR", err)
+	}
+}
+
 // A start refuses a :rw path that holds the running program, which only the host's plan knows.
 func TestAStartRefusesAReadWritePathHoldingTheRunningProgram(t *testing.T) {
 	withABI(t, func() (int, error) { return 9, nil })
@@ -243,6 +266,13 @@ func TestOnlyAReadWritePathIsRefusedForHoldingAFileBywardTrusts(t *testing.T) {
 			secret := link(t, fileIn(t, t.TempDir(), "real"), filepath.Join(d, "pasted-S3CRET"))
 			c.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`"}]}`, 0o600)
 		}},
+		{"a directory on the way to a file no message may name", "a directory byward passes through to static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
+			if err := os.Mkdir(filepath.Join(d, "pasted-S3CRET"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			secret := d + "/pasted-S3CRET/../../" + filepath.Base(fileIn(t, filepath.Dir(d), "real"))
+			c.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`"}]}`, 0o600)
+		}},
 		{"a link from a key that leads back to the keys", "%d/x (a symbolic link byward follows to the sealing keys, BYWARD_KEYS_DIR)", func(t *testing.T, d string, c *config.Config, _ *isolationHost) {
 			link(t, link(t, fileIn(t, c.KeysDir, ".real"), filepath.Join(d, "x")), filepath.Join(c.KeysDir, "k1"))
 		}},
@@ -292,7 +322,7 @@ func TestAReadWritePathHoldingASecretBesideAFileBywardTrustsIsToldToGo(t *testin
 }
 
 // A directory a path steps out of again is byward's only as an entry: a process that can write in that
-// directory, or beside it in another, can't change where the path leads.
+// directory, or in one inside it, can't change where the path leads.
 func TestAReadWritePathThatAnOwnPathStepsOutOfIsPlanned(t *testing.T) {
 	cfg, d := isolationCfg(t, "on"), resolved(t, t.TempDir())
 	inner := filepath.Join(d, "shared", "inner")
@@ -310,7 +340,7 @@ func TestAReadWritePathThatAnOwnPathStepsOutOfIsPlanned(t *testing.T) {
 
 // A key whose link leads under a default path is reported though it is in the keys directory too,
 // when that directory is not under the default path itself: here the default path is inside it.
-func TestAKeyUnderADefaultPathIsReportedWhenItsDirectoryIsNot(t *testing.T) {
+func TestAKeyUnderADefaultPathIsRefusedUnderOnWhenItsDirectoryIsNot(t *testing.T) {
 	cfg, h := isolationCfg(t, "on"), testHost(t, 9)
 	hop := filepath.Join(cfg.KeysDir, "opt")
 	if err := os.Mkdir(hop, 0o700); err != nil {

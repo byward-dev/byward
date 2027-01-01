@@ -112,7 +112,7 @@ func landlockCause(goos string, err error) string {
 // readable marks one a process may read but not change: byward's program, a certificate, or a
 // symbolic link byward reaches another own path through, which a process could point elsewhere (#1315).
 // passed marks a directory byward's path leaves again, with a .. or through a link: byward's own only as
-// an entry, which a process could replace with a link. Nothing in it is byward's.
+// an entry, which a process could replace with a link. The mark covers nothing in it.
 type ownPath struct {
 	what, path               string
 	hidden, readable, passed bool
@@ -646,13 +646,14 @@ func linkedFiles(dir ownPath, list func(string) ([]string, error)) []ownPath {
 // reached is o resolved, and with it each symbolic link byward follows to it: a process that can
 // write to a link's directory could point the link elsewhere (#1315). A path with a .. is resolved both
 // as the kernel takes it and cleaned, as filepath.Join and filepath.Abs leave it where byward joins a
-// file or a session directory to it: after a link, the two can lead to different places.
+// file or a session directory to it: after a link, the two can lead to different places. The one may pass
+// through the place the other leads to, which is then both.
 func reached(o ownPath) []ownPath {
 	asGiven := absolute(o.path)
 	out := reachedFrom(o, asGiven)
 	if cleaned := filepath.Clean(asGiven); cleaned != asGiven {
 		for _, c := range reachedFrom(o, cleaned) {
-			if !slices.ContainsFunc(out, func(p ownPath) bool { return p.path == c.path }) {
+			if !slices.ContainsFunc(out, func(p ownPath) bool { return p.path == c.path && p.passed == c.passed }) {
 				out = append(out, c)
 			}
 		}
