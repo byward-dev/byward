@@ -28,6 +28,8 @@
 //	kill PID      send signal 0 to PID, print "ok" or "error <reason>"
 //	connect NAME  connect to the abstract Unix socket NAME (Linux), print "ok" or "error <reason>"
 //
+// A "large" request, in both modes, gets notifications and a result of the sizes it names (writeLarge).
+//
 // Flag -joingroup=PGID moves it from the process group it was started in to PGID.
 //
 // Flag -modern makes it a 2026-07-28 server (see serveModern), whose "progresshold" request sends one
@@ -43,8 +45,8 @@
 // never reads stdin at all; a "hold" request writes "holding" to stderr once it is held;
 // a -mcp server pings its client on each SIGUSR2, under the id "keepalive", and writes "ping answered: "
 // and the answer to stderr;
-// -init=lognerror sends a notifications/message first, then an error of another code (-32022); -init=lognhold sends the
-// notification and answers only on SIGUSR1. Flag -silentdiscover makes serveMCP never answer server/discover,
+// -init=largeerror fails it with an error of 600 KiB; -init=lognerror sends a notifications/message first, then an error
+// of another code (-32022); -init=lognhold sends the notification and answers only on SIGUSR1. Flag -silentdiscover makes serveMCP never answer server/discover,
 // and -invaliddiscover answer it with -32602; flag -refusediscover=<data>, before -modern too, makes either server
 // answer it with -32022 and that data (refuseDiscover);
 // flag -exitondiscover, given before -modern, makes serveModern exit with status 3 on reading it,
@@ -185,6 +187,11 @@ func main() {
 		serveMCP()
 		if stubborn {
 			signal.Ignore(syscall.SIGTERM)
+			if writeOn != nil {
+				<-writeOn
+				_, _ = os.Stdout.Write(make([]byte, 1<<20)) // more than a pipe holds
+				fmt.Fprintln(os.Stderr, "wrote on")
+			}
 			hang()
 		}
 		return
@@ -528,6 +535,10 @@ var actEarly bool
 // when it reads server/discover, without answering it.
 var exitOnDiscover bool
 
+// writeOn, once serveMCP has had a "partial", has a -stubborn process whose stdin has closed write 1 MiB more on
+// SIGUSR1, and then "wrote on" to stderr.
+var writeOn chan os.Signal
+
 // initMode is how serveMCP answers initialize: "" (normally), error, exit, hold, or block (it never
 // reads stdin, so a write to it waits once the pipe is full). version is the
 // protocol version its InitializeResult names (flag -version=; "none" leaves it out).
@@ -678,6 +689,9 @@ func serveMCP() {
 			case "error":
 				write(message{ID: m.ID, Error: json.RawMessage(`{"code":-32602,"message":"Unsupported protocol version"}`)})
 				continue
+			case "largeerror":
+				write(message{ID: m.ID, Error: json.RawMessage(`{"code":-32602,"message":"` + strings.Repeat("e", 600<<10) + `"}`)})
+				continue
 			case "exit":
 				os.Exit(4)
 			case "hold":
@@ -811,6 +825,27 @@ func serveMCP() {
 				time.Sleep(50 * time.Millisecond)
 				write(message{ID: json.RawMessage(`"srv-later"`), Method: "sampling/createMessage", Params: json.RawMessage(`{}`)})
 			}()
+		case "large":
+			writeLarge(m, nil, write, &mu, out)
+		case "partial": // params.n bytes of a line it does not finish; with -stubborn, see writeOn
+			var p struct{ N int }
+			_ = json.Unmarshal(m.Params, &p)
+			writeOn = make(chan os.Signal, 1)
+			signal.Notify(writeOn, syscall.SIGUSR1) // before the output that tells the test to go on
+			mu.Lock()
+			_, _ = fmt.Fprint(out, strings.Repeat("y", p.N))
+			_ = out.Flush()
+			mu.Unlock()
+		case "badlines": // an empty line and lines that are no JSON-RPC messages, then the result
+			var p struct{ N int }
+			_ = json.Unmarshal(m.Params, &p)
+			mu.Lock()
+			_, _ = fmt.Fprintln(out)
+			for range p.N {
+				_, _ = fmt.Fprintln(out, "not JSON-RPC")
+			}
+			mu.Unlock()
+			result(m.ID, "ok")
 		case "floodlater":
 			var p struct{ N int }
 			_ = json.Unmarshal(m.Params, &p)
@@ -1091,6 +1126,8 @@ func serveModern() {
 				os.Exit(3)
 			case "env":
 				result(id, os.Environ())
+			case "large":
+				writeLarge(m, p.Meta.ProgressToken, write, &mu, out)
 			case "burst":
 				var b struct{ N int }
 				_ = json.Unmarshal(m.Params, &b)
@@ -1193,6 +1230,13 @@ func serveModern() {
 				_, _ = fmt.Fprintf(out, `{"jsonrpc":"2.0","id":%s,"result":"answered"}`+"\n", id)
 				_ = out.Flush()
 				os.Exit(0)
+			case "strayas": // a notification for no request, under the method params.tag, params.n times or once
+				var c struct{ N int }
+				_ = json.Unmarshal(m.Params, &c)
+				for range max(1, c.N) {
+					write(message{Method: p.Tag, Params: json.RawMessage(`{}`)})
+				}
+				result(id, "ok")
 			case "stray":
 				write(message{Method: "notifications/tools/list_changed"})
 				result(id, "ok")
@@ -1201,6 +1245,36 @@ func serveModern() {
 			}
 		}()
 	}
+}
+
+// writeLarge serves "large": params.n notifications of about params.size bytes each, for the progress token
+// if there is one, then a result of about params.answer bytes, which it never holds whole: a test may
+// limit the memory it shares with byward.
+func writeLarge(m message, token json.RawMessage, write func(message), mu *sync.Mutex, out *bufio.Writer) {
+	var p struct {
+		N, Size, Answer int
+		CR              bool // one in the answer, as white space
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	cr := ""
+	if p.CR {
+		cr = "\r"
+	}
+	if token == nil {
+		token = json.RawMessage(`null`)
+	}
+	for i := range p.N {
+		write(message{Method: "notifications/progress", Params: json.RawMessage(fmt.Sprintf(`{"progressToken":%s,"progress":%d,"message":%q}`, token, i+1, strings.Repeat("x", p.Size)))})
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	_, _ = fmt.Fprintf(out, `{"jsonrpc":"2.0","id":%s,"result":%s"`, m.ID, cr)
+	part := strings.Repeat("y", 64<<10)
+	for left := p.Answer; left > 0; left -= len(part) {
+		_, _ = out.WriteString(part[:min(left, len(part))])
+	}
+	_, _ = out.WriteString("\"}\n")
+	_ = out.Flush()
 }
 
 // askToken asks the token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) as an upstream server would and

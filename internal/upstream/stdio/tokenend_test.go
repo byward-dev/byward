@@ -188,23 +188,23 @@ func TestNotificationsGivenBackKeepTheQueuesOrderAndLimit(t *testing.T) {
 	s := &session{log: slog.New(h.log), byID: map[string]*stream{}}
 	notify := func(i int) string { return `{"jsonrpc":"2.0","method":"n","params":{"i":` + itoa(i) + `}}` }
 	for i := range streamBuffer {
-		s.route([]byte(notify(1 + i)))
+		s.route(&parcel{msg: []byte(notify(1 + i))})
 	}
 	st := newStream(nil)
 	s.setListen(st)
 	s.mu.Lock()
 	for i := range maxQueued - room {
-		s.queue = append(s.queue, []byte(notify(1+streamBuffer+i)))
+		s.queue = append(s.queue, &parcel{msg: []byte(notify(1 + streamBuffer + i))})
 	}
 	s.mu.Unlock()
-	s.clearListen(st, []byte(notify(0)), "token_ended", true)
+	s.clearListen(st, &parcel{msg: []byte(notify(0))}, "token_ended", true)
 	const over = 1 + streamBuffer - room // the oldest of those given back
 	if len(s.queue) != maxQueued {
 		t.Fatalf("%d notifications wait, want %d", len(s.queue), maxQueued)
 	}
 	for i, got := range s.queue {
-		if want := notify(over + i); string(got) != want {
-			t.Fatalf("notification %d is %s, want %s", i, got, want)
+		if want := notify(over + i); string(got.msg) != want {
+			t.Fatalf("notification %d is %s, want %s", i, got.msg, want)
 		}
 	}
 	if got := len(h.log.with("upstream notification dropped")); got != over {
@@ -224,11 +224,11 @@ func TestNoNotificationIsGivenBackByAReplacedStreamOrAnEndedSession(t *testing.T
 			s := &session{log: slog.New(h.log), byID: map[string]*stream{}}
 			st := newStream(nil)
 			s.setListen(st)
-			s.route([]byte(`{"jsonrpc":"2.0","method":"n"}`))
+			s.route(&parcel{msg: []byte(`{"jsonrpc":"2.0","method":"n"}`)})
 			over(s)
 			s.clearListen(st, nil, "token_ended", true)
 			if len(s.queue) != 0 {
-				t.Errorf("%q wait, want none", s.queue)
+				t.Errorf("%d wait, want none", len(s.queue))
 			}
 			if got := len(h.log.with("upstream notification dropped")); got != 1 {
 				t.Errorf("%d logged as dropped, want 1", got)

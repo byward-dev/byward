@@ -92,18 +92,27 @@ func AnswerIfEnded(w http.ResponseWriter, r *http.Request) bool {
 func CutsBodyReads(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		cut := make(chan struct{})
-		stop := context.AfterFunc(ctx, func() {
-			defer close(cut)
+		defer CutAtEnd(ctx, func() {
 			if ShuttingDown(ctx) {
 				_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 			}
-		})
-		defer func() {
-			if !stop() { // the cut has started: w is its until it is done
-				<-cut
-			}
-		}()
+		})()
 		next.ServeHTTP(w, r)
 	})
+}
+
+// CutAtEnd runs cut, which ends a read or a write by its deadline, once ctx ends. release, called once when that
+// read or write is over, prevents it, or waits until a cut that has started is done: it never reaches what
+// the connection or pipe is used for next (#547).
+func CutAtEnd(ctx context.Context, cut func()) (release func()) {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		cut()
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
 }

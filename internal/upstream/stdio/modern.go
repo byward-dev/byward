@@ -116,7 +116,8 @@ type userConn struct {
 	mu      sync.Mutex
 	byID    map[string]*modernRequest // by proxy id
 	byToken map[string]*modernRequest // by proxy progress token
-	probe   chan []byte               // the probe's answer
+	probe   chan bool                 // whether the probe's answer is a DiscoverResult
+	lines   outputLog                 // the lines about what the process writes
 	ended   chan struct{}
 
 	probeOnce sync.Once // concurrent first requests share one probe
@@ -132,8 +133,8 @@ type modernRequest struct {
 	proxyID   string
 	proxyTok  string
 	logs      bool // asked for notifications/message (io.modelcontextprotocol/logLevel)
-	out       chan []byte
-	final     chan []byte
+	out       chan *parcel
+	final     chan *parcel
 	listen    bool          // a subscriptions/listen: its graceful end carries the id in result._meta too
 	torn      chan struct{} // closed when the upstream tears down this subscriptions/listen
 	tornOnce  sync.Once
@@ -224,7 +225,7 @@ func (b *Bridge) connFor(key string, p *Process, id Identity) *userConn {
 		return c
 	}
 	c := &userConn{p: p, ids: &b.next, draining: b.draining, timeout: b.c.RequestTimeout, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject),
-		byID: map[string]*modernRequest{}, byToken: map[string]*modernRequest{}, probe: make(chan []byte, 1), ended: make(chan struct{})}
+		byID: map[string]*modernRequest{}, byToken: map[string]*modernRequest{}, probe: make(chan bool, 1), ended: make(chan struct{})}
 	b.users[key] = c
 	go func() {
 		c.pump()
@@ -311,8 +312,8 @@ func answersModern(m []byte) bool {
 // answering is an error: no verdict. A deadline alone is the verdict not modern.
 func (c *userConn) awaitProbe(deadline <-chan struct{}) (bool, error) {
 	select {
-	case m := <-c.probe:
-		return answersModern(m), nil
+	case modern := <-c.probe:
+		return modern, nil
 	case <-c.ended:
 	case <-deadline:
 	}
@@ -322,15 +323,15 @@ func (c *userConn) awaitProbe(deadline <-chan struct{}) (bool, error) {
 	// answer is delivered before the end is signalled, so one that came as the process ended is
 	// read here too.
 	select {
-	case m := <-c.probe:
-		return answersModern(m), nil
+	case modern := <-c.probe:
+		return modern, nil
 	default:
 	}
 	select {
 	case <-c.ended:
 		select { // only a race reaches this: an answer delivered between the two checks above
-		case m := <-c.probe:
-			return answersModern(m), nil
+		case modern := <-c.probe:
+			return modern, nil
 		default:
 			return false, fmt.Errorf("%w before answering server/discover", ErrExited)
 		}
@@ -348,7 +349,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 	}
 	began := c.p.clock.Now()
 	q := c.register(meta.id.Value(msg), token, meta.logs, listen)
-	defer c.unregister(q)
+	defer c.discard(q)
 	// timedOut logs that the upstream sent nothing in time, and is the relay's timeout answer.
 	timedOut := func(why string) []byte {
 		c.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", why+" within "+c.timeout.String())
@@ -375,19 +376,42 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 	defer silence.stop()
 	defer tok.Stop()
 	out := mcpstream.Start(r.Context(), w) // a write that fails records the stream as cut off (#533)
-	drain := func() {                      // what the upstream sent before the end goes out first
+	// relay writes m, unless the process was stopped for what byward holds: then nothing more of it goes
+	// out, so the stream can end with why.
+	relay := func(m *parcel) (dropped bool, err error) {
+		defer m.free()
+		if c.p.full.Err() != nil {
+			return true, nil
+		}
+		err = out.WriteUntil(c.p.full, m.msg)
+		if err != nil && c.p.full.Err() != nil && r.Context().Err() == nil { // cut with its process's stop: for the audit, unless net/http ended the request with the write
+			answer.MarkProxyAnswer(r.Context(), answer.FailedExited)
+		}
+		return false, err
+	}
+	drain := func() { // what the upstream sent before the end goes out first
 		for {
 			select {
 			case o := <-q.out:
-				_ = out.Write(o)
+				_, _ = relay(o)
 			default:
 				return
 			}
 		}
 	}
-	finish := func(m []byte) { drain(); _ = out.Write(m) }
+	finish := func(chosen bool) { // ends the stream with q's answer, or why it has none (exitAnswer)
+		drain()
+		select {
+		case m := <-q.final:
+			if dropped, _ := relay(m); !dropped {
+				return
+			}
+		default:
+		}
+		_ = out.Write(exitAnswer(r.Context(), q, chosen))
+	}
 	// endListen ends a listen byward chose to end with its completion result and cancels it upstream.
-	endListen := func() { finish(exitAnswer(r.Context(), q, true)); c.cancel(q) }
+	endListen := func() { finish(true); c.cancel(q) }
 	// endToken ends one whose token has ended the same way, but passes on nothing more of the upstream's.
 	endToken := func() { _ = out.Write(answer.ListenComplete(q.id)); c.cancel(q) }
 	first := awaitFirstAnswer(c.p.clock, began, c.timeout, method)
@@ -396,12 +420,13 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 		select {
 		case m := <-q.out:
 			if tok.Ended() {
+				m.free()
 				endToken()
 				return
 			}
 			first.arrived()
 			silence.writing()
-			if out.Write(m) != nil {
+			if _, err := relay(m); err != nil {
 				c.cancel(q)
 				return
 			}
@@ -417,7 +442,10 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 				return
 			}
 		case m := <-q.final:
-			finish(m)
+			drain()
+			if dropped, _ := relay(m); dropped {
+				finish(false)
+			}
 			return
 		case <-first.elapsed():
 			// The upstream sent nothing in time: it is told the request is cancelled, as when the
@@ -427,7 +455,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 			_ = out.Write(timedOut(noAnswer))
 			return
 		case <-c.ended:
-			finish(exitAnswer(r.Context(), q, c.p.endedByChoice()))
+			finish(c.p.endedByChoice())
 			return
 		case <-draining:
 			endListen()
@@ -449,18 +477,13 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 	}
 }
 
-// exitAnswer is what a request gets when it ends without a relayed answer (its process exited, or
-// byward ends the listen): its answer, if the upstream wrote it, else an error. A
+// exitAnswer is what a request gets when it ends without an answer of the upstream's (its process exited,
+// or byward ends the listen): an error. A
 // subscriptions/listen that byward ended (its process retired, or byward draining) was ended by
 // the server's choice, so it gets a completion result (2026-07-28 subscriptions: a server ending a
 // subscription on its own initiative "SHOULD respond to the original subscriptions/listen request
 // with a completion result before closing the stream").
 func exitAnswer(ctx context.Context, q *modernRequest, chosen bool) []byte {
-	select {
-	case m := <-q.final:
-		return m
-	default:
-	}
 	if q.listen && chosen {
 		return answer.ListenComplete(q.id)
 	}
@@ -482,8 +505,8 @@ func (c *userConn) register(id, token []byte, logs, listen bool) *modernRequest 
 	n := strconv.FormatUint(c.ids.Add(1), 10)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	q := &modernRequest{id: id, proxyID: `"byw-` + n + `"`, logs: logs, listen: listen, out: make(chan []byte, streamBuffer),
-		final: make(chan []byte, 1), torn: make(chan struct{})}
+	q := &modernRequest{id: id, proxyID: `"byw-` + n + `"`, logs: logs, listen: listen, out: make(chan *parcel, streamBuffer),
+		final: make(chan *parcel, 1), torn: make(chan struct{})}
 	c.byID[q.proxyID] = q
 	if token != nil {
 		q.token, q.proxyTok = token, `"byw-t`+n+`"`
@@ -503,55 +526,77 @@ func (c *userConn) unregister(q *modernRequest) {
 	}
 }
 
+// discard unregisters q and frees what it still holds: route hands it messages under c.mu only while it is
+// registered, so none comes after.
+func (c *userConn) discard(q *modernRequest) {
+	c.unregister(q)
+	for {
+		select {
+		case m := <-q.out:
+			m.free()
+		case m := <-q.final:
+			m.free()
+		default:
+			return
+		}
+	}
+}
+
 // cancel tells the upstream to stop work on q, which nobody will read any more.
 func (c *userConn) cancel(q *modernRequest) {
 	c.unregister(q)
 	c.p.cancel([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":` + q.proxyID + `}}`))
 }
 
-// pump routes every upstream message until stdout closes.
+// pump routes every upstream message until stdout closes, or the process is stopped for what byward holds.
 func (c *userConn) pump() {
-	for msg := range c.p.Messages() {
-		c.route(msg)
-	}
+	c.p.relay(c.route)
+	c.lines.flush(c.log)
 }
 
 // route sends one upstream message to the request it belongs to, under the client's own ids.
-func (c *userConn) route(msg []byte) {
-	env, err := mcpmessage.ParseEnvelope(msg)
+func (c *userConn) route(m *parcel) {
+	handed := false
+	defer func() {
+		if !handed {
+			m.free()
+		}
+	}()
+	env, err := mcpmessage.ParseHead(m.msg)
 	if err != nil || env.Kind() == mcpmessage.KindInvalid {
-		c.log.Warn("upstream wrote a line that is not a JSON-RPC message", "reason", "invalid_upstream_message")
+		c.lines.warn(c.log, "upstream wrote a line that is not a JSON-RPC message", "reason", "invalid_upstream_message")
 		return
 	}
 	switch env.Kind() {
 	case mcpmessage.KindResponse:
-		c.routeResponse(msg, string(compactID(env.ID)))
+		handed = c.routeResponse(m, string(compactID(env.ID)))
 	case mcpmessage.KindRequest: // a modern server MUST NOT write requests to stdout (2026-07-28 stdio)
-		c.log.Warn("upstream sent a request, which the modern era does not allow", "reason", "upstream_request", "method", env.Method)
+		c.lines.warn(c.log, "upstream sent a request, which the modern era does not allow", "reason", "upstream_request", "method", shortMethod(env.Method))
 		c.p.answer(answer.Error(env.ID, mcpmessage.CodeInternalError, "server-to-client requests are not part of MCP 2026-07-28"))
 	case mcpmessage.KindNotification:
-		c.routeNotification(msg, env.Method)
+		handed = c.routeNotification(m, env.Method)
 	}
 }
 
-func (c *userConn) routeResponse(msg []byte, proxyID string) {
+// routeResponse, as the other route functions, reports whether it handed m to a request.
+func (c *userConn) routeResponse(m *parcel, proxyID string) bool {
+	msg := m.msg
 	if proxyID == probeID {
 		select {
-		case c.probe <- msg:
+		case c.probe <- answersModern(msg):
 		default:
 		}
-		return
+		return false
 	}
 	q := c.byProxyID(proxyID)
 	if q == nil {
-		c.log.Warn("upstream response for no waiting request", "reason", "response_unrouted")
-		return
+		c.lines.warn(c.log, "upstream response for no waiting request", "reason", "response_unrouted")
+		return false
 	}
 	paths := []mcpmessage.Path{mcpmessage.PathID}
 	if q.listen { // a graceful end names the subscription in result._meta too
 		paths = append(paths, pathResSub)
 	}
-	var out []byte
 	if at, err := mcpmessage.Locate(msg, paths...); err == nil && at[0] != nil {
 		// This answers q by its id, so whatever a listen's _meta names is q's subscription: every
 		// located id becomes the client's, never a proxy id.
@@ -559,16 +604,29 @@ func (c *userConn) routeResponse(msg []byte, proxyID string) {
 		for i, s := range at {
 			edits[i] = mcpmessage.Edit{At: s, Val: q.id}
 		}
-		out = mcpmessage.Replace(msg, edits...)
+		if !m.edit(edits...) {
+			return false
+		}
 	} else {
 		// Routable, but its id (or a listen's subscription id) cannot be placed with certainty: the
 		// client gets an error, not silence, and never the proxy's id.
-		c.log.Warn("upstream response is ambiguous", "reason", "response_ambiguous")
-		out = answer.Error(q.id, mcpmessage.CodeInternalError, "the upstream sent an ambiguous response")
+		c.lines.warn(c.log, "upstream response is ambiguous", "reason", "response_ambiguous")
+		m.msg = answer.Error(q.id, mcpmessage.CodeInternalError, "the upstream sent an ambiguous response")
+		if !m.grow(max(0, len(m.msg)-len(msg))) {
+			return false
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.byID[proxyID] != q { // it ended meanwhile
+		return false
 	}
 	select {
-	case q.final <- out:
-	default:
+	case q.final <- m:
+		m.route(true)
+		return true
+	default: // it has an answer
+		return false
 	}
 }
 
@@ -579,22 +637,21 @@ func (c *userConn) byProxyID(id string) *modernRequest {
 	return c.byID[id]
 }
 
-func (c *userConn) routeNotification(msg []byte, method string) {
+func (c *userConn) routeNotification(m *parcel, method string) bool {
+	msg := m.msg
 	switch method {
 	case "notifications/progress":
 		at, err := mcpmessage.Locate(msg, pathProgress)
 		if err != nil || at[0] == nil {
-			c.drop(method, "progress_unrouted")
-			return
+			return c.drop(method, "progress_unrouted")
 		}
 		c.mu.Lock()
 		q := c.byToken[string(compactID(at[0].Value(msg)))]
 		c.mu.Unlock()
 		if q == nil {
-			c.drop(method, "progress_unrouted")
-			return
+			return c.drop(method, "progress_unrouted")
 		}
-		c.deliver(q, mcpmessage.Replace(msg, mcpmessage.Edit{At: at[0], Val: q.token}), method)
+		return c.deliver(q, m, method, mcpmessage.Edit{At: at[0], Val: q.token})
 	case "notifications/message":
 		// No correlation key on stdio (2026-07-28 logging): delivered only when exactly one request
 		// in flight asked for log messages; otherwise it could reach the wrong client.
@@ -608,10 +665,9 @@ func (c *userConn) routeNotification(msg []byte, method string) {
 		}
 		c.mu.Unlock()
 		if n != 1 {
-			c.drop(method, "log_unrouted")
-			return
+			return c.drop(method, "log_unrouted")
 		}
-		c.deliver(only, msg, method)
+		return c.deliver(only, m, method)
 	case "notifications/cancelled": // the upstream tearing down a subscriptions/listen
 		at, err := mcpmessage.Locate(msg, pathCancelID)
 		var q *modernRequest
@@ -619,39 +675,53 @@ func (c *userConn) routeNotification(msg []byte, method string) {
 			q = c.byProxyID(string(compactID(at[0].Value(msg))))
 		}
 		if q == nil || !q.listen { // only a subscription is the upstream's to end
-			c.drop(method, "cancel_unrouted")
-			return
+			return c.drop(method, "cancel_unrouted")
 		}
 		q.tornOnce.Do(func() { close(q.torn) })
+		return false
 	default:
-		c.routeSubscription(msg, method)
+		return c.routeSubscription(m, method)
 	}
 }
 
 // routeSubscription delivers a notification of a subscriptions/listen stream: its _meta names the
 // listen request's id, the proxy's, which is put back to the client's.
-func (c *userConn) routeSubscription(msg []byte, method string) {
+func (c *userConn) routeSubscription(m *parcel, method string) bool {
+	msg := m.msg
 	at, err := mcpmessage.Locate(msg, pathSub)
 	if err != nil || at[0] == nil {
-		c.drop(method, "notification_unrouted")
-		return
+		return c.drop(method, "notification_unrouted")
 	}
 	q := c.byProxyID(string(compactID(at[0].Value(msg))))
 	if q == nil || !q.listen {
-		c.drop(method, "subscription_unrouted")
-		return
+		return c.drop(method, "subscription_unrouted")
 	}
-	c.deliver(q, mcpmessage.Replace(msg, mcpmessage.Edit{At: at[0], Val: q.id}), method)
+	return c.deliver(q, m, method, mcpmessage.Edit{At: at[0], Val: q.id})
 }
 
-func (c *userConn) deliver(q *modernRequest, msg []byte, method string) {
-	select {
-	case q.out <- msg:
-	default:
-		c.drop(method, "stream_full")
+// deliver hands m to q with edits made, which put q's own id or token back. They come after the checks for
+// room, so that a flood makes no copies only to drop them.
+func (c *userConn) deliver(q *modernRequest, m *parcel, method string, edits ...mcpmessage.Edit) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.byID[q.proxyID] != q { // it ended meanwhile
+		return false
 	}
+	if !m.route(false) {
+		return c.drop(method, "bytes_full")
+	}
+	if len(q.out) == cap(q.out) {
+		return c.drop(method, "stream_full")
+	}
+	if !m.edit(edits...) {
+		return c.drop(method, string(stopMessagesFull))
+	}
+	q.out <- m // has room: only this sends, under c.mu
+	return true
 }
 
-func (c *userConn) drop(method, reason string) {
-	c.log.Warn("upstream notification dropped", "reason", reason, "method", method)
+// drop logs a notification no request gets; it reports false, as m was handed to none.
+func (c *userConn) drop(method, reason string) bool {
+	c.lines.warn(c.log, "upstream notification dropped", "reason", reason, "method", shortMethod(method))
+	return false
 }

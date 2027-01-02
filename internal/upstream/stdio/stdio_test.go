@@ -449,9 +449,9 @@ func TestStopEscalatesToKillingTheWholeProcessGroup(t *testing.T) {
 	next := func(want string) {
 		t.Helper()
 		select {
-		case got := <-p.Messages():
-			if string(got) != want {
-				t.Fatalf("got %q, want %q", got, want)
+		case got, open := <-p.messages:
+			if !open || string(got.msg) != want {
+				t.Fatalf("got %v, open %v, want %q", got, open, want)
 			}
 		case <-time.After(guard):
 			t.Fatalf("no %q", want)
@@ -626,8 +626,8 @@ func TestOversizeStdoutMessageStopsTheProcess(t *testing.T) {
 	if err := p.Send(context.Background(), []byte("123456789")); err != nil {
 		t.Fatal(err)
 	}
-	for msg := range p.Messages() { // closed once the process is gone
-		t.Fatalf("over-limit output delivered: %q", msg)
+	for msg := range p.messages { // closed once the process is gone
+		t.Fatalf("over-limit output delivered: %q", msg.msg)
 	}
 	waitDone(t, p)
 	if stops := h.log.with("stopping upstream process"); len(stops) != 1 || stops[0].attrs["reason"] != "message_too_large" {
@@ -652,6 +652,7 @@ func TestAnIdleTimeoutStopOrShutdownCountsAsBywardsChoiceButAFaultNeverDoes(t *t
 		}, true},
 		{"a crash", func(_ *testing.T, _ *harness, p *Process) { _ = p.Send(context.Background(), []byte("crash")) }, false},
 		{"a message over the size limit", func(_ *testing.T, _ *harness, p *Process) { _ = p.Send(context.Background(), []byte("123456789")) }, false},
+		{"messages over the limit for all processes", func(_ *testing.T, _ *harness, p *Process) { p.load.stop() }, false},
 		{"a fault, then a stop byward chose", func(_ *testing.T, _ *harness, p *Process) { p.stop(stopPartialWrite); p.retire(stopShutdown) }, false},
 		{"a partial write", func(t *testing.T, h *harness, p *Process) { // #573
 			if got := call(t, p, "block"); got != "blocking" {
@@ -1177,7 +1178,7 @@ func TestProcessThatClosesStdoutButKeepsRunningIsStoppedAfterTheGrace(t *testing
 		t.Fatal(err)
 	}
 	select {
-	case _, ok := <-p.Messages():
+	case _, ok := <-p.messages:
 		if ok {
 			t.Fatal("got a message, want stdout closed")
 		}

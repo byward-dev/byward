@@ -19,6 +19,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -36,6 +37,7 @@ var (
 	ErrInvalidMessage = errors.New("stdio: message is empty or contains a newline")
 
 	errMessageTooLarge = errors.New("stdio: upstream message over the size limit")
+	errBacklogFull     = errors.New("stdio: byward holds too many bytes of upstream messages")
 )
 
 var newline = []byte{'\n'}
@@ -59,6 +61,7 @@ const (
 	stopStdinClosed        stopReason = "stdin_closed"
 	stopStdinUnread        stopReason = "stdin_unread"
 	stopMessageTooLarge    stopReason = "message_too_large"
+	stopMessagesFull       stopReason = "messages_full"
 	stopStdoutClosed       stopReason = "stdout_closed"
 )
 
@@ -72,11 +75,16 @@ type Process struct {
 	grace    time.Duration
 	maxMsg   int
 	stdin    *os.File
-	messages chan []byte
+	messages chan *parcel
 	abandon  chan struct{} // closed when the stdout reader must give up delivering
 	done     chan struct{}
 	readers  sync.WaitGroup
 	turn     chan struct{} // holds a token while a message is written to stdin: a wait for it can be given up
+
+	load *load // what byward holds of its messages
+	// full ends when the process is stopped for what byward holds (backlog): its streams end and
+	// nothing more of it is relayed, so that is released at once, not when the process has exited.
+	full context.Context
 
 	answers       *outbox // to the process's own requests
 	cancellations *outbox // of requests whose client is gone, or that byward gave up
@@ -102,6 +110,8 @@ type processOptions struct {
 	idleFor time.Duration
 	grace   time.Duration
 	maxMsg  int
+	backlog *backlog // the pool's
+	user    string   // Identity.user
 	// reaped, if set, runs as soon as the process has been reaped, before its pipes drain: what
 	// must not outlive the process itself (its token socket) closes there.
 	reaped func()
@@ -112,10 +122,18 @@ type processOptions struct {
 func startProcess(cmd *exec.Cmd, stdin, stdout, stderr *os.File, sessionDir string, o processOptions, onExit func()) *Process {
 	p := &Process{
 		pid: cmd.Process.Pid, log: o.log, clock: o.clock, idleFor: o.idleFor, grace: o.grace, maxMsg: o.maxMsg,
-		stdin: stdin, messages: make(chan []byte, 16), abandon: make(chan struct{}), done: make(chan struct{}), turn: make(chan struct{}, 1),
+		stdin: stdin, messages: make(chan *parcel, 16), abandon: make(chan struct{}), done: make(chan struct{}), turn: make(chan struct{}, 1),
 		traffic: o.clock.Now(), reaped: o.reaped,
 	}
-	p.answers = &outbox{max: maxAnswers, maxBytes: maxAnswerBytes, full: func() { p.stop(stopStdinUnread) }}
+	full, overfull := context.WithCancel(context.Background())
+	p.full = full
+	p.load = o.backlog.join(o.user, func() {
+		o.log.Warn("stdio messages over byward's memory limit: stopping the largest process of the user who holds the most", "reason", string(stopMessagesFull))
+		p.stop(stopMessagesFull)
+		_ = stdout.SetReadDeadline(time.Unix(1, 0)) // frees what is read of a line the process may never finish
+		overfull()
+	})
+	p.answers = &outbox{load: p.load, max: maxAnswers, maxBytes: maxAnswerBytes, full: func() { p.stop(stopStdinUnread) }}
 	dropped := logging.NewLimiter(1, time.Minute, 1, o.clock.Now) // a client can cause these at will
 	p.cancellations = &outbox{max: maxCancellations, full: func() {
 		if ok, suppressed := dropped.Allow(""); ok {
@@ -145,9 +163,31 @@ func startProcess(cmd *exec.Cmd, stdin, stdout, stderr *os.File, sessionDir stri
 // PID is the upstream process ID, which is also the ID of the process group byward started it in.
 func (p *Process) PID() int { return p.pid }
 
-// Messages delivers each stdout line, without its line ending, exactly as the upstream wrote it.
-// It is closed when stdout is closed.
-func (p *Process) Messages() <-chan []byte { return p.messages }
+// relay hands each stdout line, without its line ending and exactly as the upstream wrote it, to
+// route, which must free it or pass it on. It returns when stdout is closed, or the process is stopped
+// for what byward holds: what it writes after that is dropped.
+func (p *Process) relay(route func(*parcel)) {
+	for {
+		select {
+		case m, ok := <-p.messages:
+			if !ok {
+				return
+			}
+			if p.full.Err() != nil {
+				m.free()
+				continue
+			}
+			route(m)
+		case <-p.full.Done():
+			go func() {
+				for m := range p.messages {
+					m.free()
+				}
+			}()
+			return
+		}
+	}
+}
 
 // Done is closed after the process has exited, its process group is killed (unless its exit could not be
 // waited for: wait), its pipes are closed and its session directory is removed.
@@ -251,17 +291,14 @@ func (p *Process) finish(ctx context.Context, line, end []byte, r rest) {
 
 // writeWithin writes line, then end, to stdin until ctx ends, and returns how much of line it wrote.
 func (p *Process) writeWithin(ctx context.Context, line, end []byte) (n int, err error) {
-	ended := make(chan struct{}) // closed once ctx's end has set its deadline
-	stop := context.AfterFunc(ctx, func() { _ = p.stdin.SetWriteDeadline(time.Unix(1, 0)); close(ended) })
+	release := shutdown.CutAtEnd(ctx, func() { _ = p.stdin.SetWriteDeadline(time.Unix(1, 0)) })
 	if len(line) > 0 {
 		n, err = p.stdin.Write(line)
 	}
 	if err == nil && len(end) > 0 {
 		_, err = p.stdin.Write(end)
 	}
-	if !stop() {
-		<-ended // the end may come as the write finishes: its deadline must not outlive this write (#547)
-	}
+	release() // before the deadline is cleared: the end may come as the write finishes
 	_ = p.stdin.SetWriteDeadline(time.Time{})
 	return n, err
 }
@@ -413,7 +450,7 @@ func countsAsTraffic(msg []byte) bool {
 	if !bytes.Contains(msg, []byte(`"ping"`)) {
 		return true
 	}
-	env, err := mcpmessage.ParseEnvelope(msg)
+	env, err := mcpmessage.ParseHead(msg)
 	return err != nil || !isPing(env)
 }
 
@@ -457,27 +494,38 @@ func (p *Process) giveUp() { p.abandonOnce.Do(func() { close(p.abandon) }) }
 // rest of the output is drained so the process never blocks on a full pipe. A process that closes
 // stdout but has not exited a grace period later is stopped: it can answer no one. The grace keeps
 // a process that is exiting anyway logged as having exited by itself.
-func (p *Process) readStdout(r io.Reader) {
+func (p *Process) readStdout(r *os.File) {
 	defer p.readers.Done()
 	defer close(p.messages)
 	br := bufio.NewReaderSize(r, 64<<10)
 	for {
-		msg, err := readMessage(br, p.maxMsg)
+		m := p.load.parcel()
+		msg, err := readMessage(br, p.maxMsg, m.grow)
+		if errors.Is(err, errBacklogFull) { // stopped already
+			m.free()
+			p.discardStdout(r)
+			return
+		}
 		if errors.Is(err, errMessageTooLarge) {
+			m.free()
 			p.log.Warn("upstream message over the size limit", "reason", "message_too_large")
 			p.stop(stopMessageTooLarge)
-			_, _ = io.Copy(io.Discard, br)
+			p.discardStdout(r)
 			return
 		}
 		if len(msg) > 0 {
+			m.msg = msg
 			if countsAsTraffic(msg) {
 				p.touch()
 			}
 			select {
-			case p.messages <- msg:
+			case p.messages <- m:
 			case <-p.abandon:
+				m.free()
 				return
 			}
+		} else {
+			m.free()
 		}
 		if err != nil {
 			p.mu.Lock() // before Messages closes, so whoever sees it closed sees the timer armed
@@ -490,24 +538,45 @@ func (p *Process) readStdout(r io.Reader) {
 	}
 }
 
-// readMessage returns the next line without "\n" or "\r\n"; empty lines come back empty.
-func readMessage(br *bufio.Reader, maxLen int) ([]byte, error) {
-	var buf []byte
+// discardStdout reads stdout to its end. The stop for what byward holds ends one read with a deadline,
+// which is set before p.full is done, and only then.
+func (p *Process) discardStdout(r *os.File) {
+	for {
+		if _, err := io.Copy(io.Discard, r); !errors.Is(err, os.ErrDeadlineExceeded) {
+			return
+		}
+		<-p.full.Done()
+		_ = r.SetReadDeadline(time.Time{})
+	}
+}
+
+// readMessage returns the next line without "\n" or "\r\n"; empty lines come back empty. It asks grow
+// before it keeps each part of the line.
+func readMessage(br *bufio.Reader, maxLen int, grow func(int) bool) ([]byte, error) {
+	var parts [][]byte // joined once: a buffer that grew with the line would leave several times its size behind
+	size := 0
 	for {
 		b, err := br.ReadSlice('\n')
-		if len(buf)+len(b) > maxLen+2 { // +2 for "\r\n"
+		if size += len(b); size > maxLen+2 { // +2 for "\r\n"
 			return nil, errMessageTooLarge
 		}
-		buf = append(buf, b...)
+		if !grow(len(b)) { // also after a read that its stop ended: the process is chosen by then
+			return nil, errBacklogFull
+		}
+		parts = append(parts, bytes.Clone(b))
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		buf = bytes.TrimSuffix(buf, []byte("\n"))
-		buf = bytes.TrimSuffix(buf, []byte("\r"))
-		if len(buf) > maxLen {
+		msg := parts[0]
+		if len(parts) > 1 {
+			msg = bytes.Join(parts, nil)
+		}
+		msg = bytes.TrimSuffix(msg, []byte("\n"))
+		msg = bytes.TrimSuffix(msg, []byte("\r"))
+		if len(msg) > maxLen {
 			return nil, errMessageTooLarge
 		}
-		return buf, err
+		return msg, err
 	}
 }
 
@@ -542,6 +611,7 @@ func (p *Process) wait(cmd *exec.Cmd, stdout, stderr *os.File, sessionDir string
 	})
 	<-readersDone
 	fallback.Stop()
+	p.load.leave()
 	_ = stdout.Close()
 	_ = stderr.Close()
 	if sessionDir != "" {

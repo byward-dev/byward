@@ -80,12 +80,12 @@ func TestBywardAnswersAPingTheClientsStreamCannotDeliver(t *testing.T) {
 	for name, lose := range map[string]func(*session, *stream){
 		"its buffer is full": func(s *session, st *stream) {
 			for range streamBuffer {
-				st.out <- []byte(`{}`)
+				st.out <- &parcel{msg: []byte(`{}`)}
 			}
-			s.route([]byte(keepalive))
+			s.route(&parcel{msg: []byte(keepalive)})
 		},
 		"the client left before it was written": func(s *session, st *stream) {
-			s.route([]byte(keepalive))
+			s.route(&parcel{msg: []byte(keepalive)})
 			s.clearListen(st, nil, "client_disconnected", false)
 		},
 	} {
@@ -155,7 +155,7 @@ func TestPingsNoCallHasReadYetDoNotBlockTheSession(t *testing.T) {
 	go func() {
 		defer close(routed)
 		for range 2 {
-			s.route([]byte(keepalive))
+			s.route(&parcel{msg: []byte(keepalive)})
 		}
 	}()
 	select {

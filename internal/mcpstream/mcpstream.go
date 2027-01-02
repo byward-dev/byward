@@ -3,13 +3,15 @@
 package mcpstream
 
 import (
+	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/shutdown"
 )
 
 var (
@@ -66,28 +68,50 @@ func (s Writer) KeepAlive() error { return s.send(comment) }
 // Prime writes a priming event (PrimingEvent) that resumes no other stream.
 func (s Writer) Prime() error { return s.send(PrimingEvent("")) }
 
-// Write sends msg, one JSON-RPC message, as one event. A bare CR ends an SSE line, and in JSON it
-// can only be whitespace, so a message holding one is compacted first.
-func (s Writer) Write(msg []byte) error {
-	if bytes.IndexByte(msg, '\r') >= 0 {
-		var b bytes.Buffer
-		if json.Compact(&b, msg) == nil {
-			msg = b.Bytes()
+// Write sends msg, one JSON-RPC message, as one event. A bare CR or LF ends an SSE line, and in JSON it
+// can only be whitespace, so it is left out.
+func (s Writer) Write(msg []byte) error { return s.WriteUntil(context.Background(), msg) }
+
+// WriteUntil is Write, cut short when ctx ends: a client that does not read then holds msg no longer.
+func (s Writer) WriteUntil(ctx context.Context, msg []byte) error {
+	return s.cutOff(within(ctx, s.rc, func() error {
+		// In pieces: a copy of msg would be held, uncounted, as long as the write takes (#1324). Small pieces are
+		// gathered, because a gateway's legacy upstream hands each write over through a pipe.
+		w := bufio.NewWriter(s.w)
+		_, _ = w.Write(eventPrefix) // a failed write fails all later ones, the Flush included
+		for line := range bytes.SplitSeq(msg, []byte("\r")) {
+			for part := range bytes.SplitSeq(line, []byte("\n")) {
+				if _, err := w.Write(part); err != nil {
+					return err
+				}
+			}
 		}
-	}
-	return s.send(eventPrefix, msg, eventEnd)
+		_, _ = w.Write(eventEnd)
+		return w.Flush()
+	}))
 }
 
-// send writes parts and flushes them, within WriteTimeout.
-func (s Writer) send(parts ...[]byte) error {
-	_ = s.rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
-	defer LiftWriteDeadline(s.rc)
-	for _, part := range parts { // buffered by net/http; no copy of a message
-		if _, err := s.w.Write(part); err != nil {
-			return s.cutOff(err)
-		}
+// send writes b and flushes it, within WriteTimeout.
+func (s Writer) send(b []byte) error {
+	return s.cutOff(within(context.Background(), s.rc, func() error { _, err := s.w.Write(b); return err }))
+}
+
+// WriteWhole writes b, an answer that is no stream, as WriteUntil writes an event: within WriteTimeout and
+// until ctx ends.
+func WriteWhole(ctx context.Context, w http.ResponseWriter, b []byte) error {
+	w.Header().Set("Content-Length", strconv.Itoa(len(b))) // the flush would otherwise leave it out
+	return within(ctx, http.NewResponseController(w), func() error { _, err := w.Write(b); return err })
+}
+
+// within runs write, whose writes net/http buffers, and flushes them, within WriteTimeout and until ctx ends.
+func within(ctx context.Context, rc *http.ResponseController, write func() error) error {
+	_ = rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
+	defer LiftWriteDeadline(rc)
+	defer shutdown.CutAtEnd(ctx, func() { _ = rc.SetWriteDeadline(time.Unix(1, 0)) })() // released before the lift
+	if err := write(); err != nil {
+		return err
 	}
-	return s.cutOff(s.rc.Flush())
+	return rc.Flush()
 }
 
 // cutOff records the stream as cut off when err, a write's, is not nil, and returns err.

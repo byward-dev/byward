@@ -80,9 +80,7 @@ func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *te
 	// markEnded stands in for an exit seen by session.end that has not ended the streams yet: after a
 	// real one, whether the request sees its stream's end or its context's first is chance.
 	markEnded := func(_ *testing.T, b *bridgeHarness, sid string) {
-		b.bridge.mu.Lock()
-		s := b.bridge.sessions[sid]
-		b.bridge.mu.Unlock()
+		s := b.sessionOf(sid)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.ended = true
@@ -128,5 +126,18 @@ func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *te
 				t.Error("marked as not run, though its process got it")
 			}
 		})
+	}
+}
+
+// A 2026-07-28 client that stops reading while its process runs is no exit either.
+func TestAModernWriteThatFailsWhileItsProcessRunsIsNoExit(t *testing.T) {
+	b := newModernBridge(t, nil)
+	ctx, failure := answer.WatchFailure(t.Context())
+	w := newGatedWriter(2) // the headers, then the answer
+	w.fail = errBrokenPipe
+	w.open()
+	b.bridge.ServeHTTP(w, b.modernRequest(ctx, modernBody(`5`, "echo", "", "")))
+	if got := failure(); got != "" {
+		t.Errorf("failed as %q, want none", got)
 	}
 }

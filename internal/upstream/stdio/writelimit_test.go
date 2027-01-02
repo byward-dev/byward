@@ -31,24 +31,26 @@ type writeEra struct {
 
 var writeEras = []writeEra{{"legacy", newBridge}, {"modern", newModernBridge}}
 
+// request is the body and headers of a request in the era, with meta's extra _meta members for 2026-07-28.
+func (e writeEra) request(id, method, meta, params string) (body string, headers []string) {
+	if e.name == "legacy" {
+		return `{"jsonrpc":"2.0","id":` + id + `,"method":"` + method + `","params":{` + params + `}}`, nil
+	}
+	body = modernBody(id, method, meta, params)
+	return body, modernHeaders(body)
+}
+
 // start starts the era's process with limit as its request timeout, and returns how to send it a
 // request.
 func (e writeEra) start(t *testing.T, limit time.Duration) (*bridgeHarness, sender) {
 	t.Helper()
 	b := e.new(t, nil)
 	b.bridge.c.RequestTimeout = limit
-	if e.name == "legacy" {
-		sid := b.initialize(t, "alice")
-		return b, func(id, method, params string) *httptest.ResponseRecorder {
-			return b.serveInTime("alice", sid, `{"jsonrpc":"2.0","id":`+id+`,"method":"`+method+`","params":{`+params+`}}`)
-		}
+	sid := e.join(t, b, "alice")
+	return b, func(id, method, params string) *httptest.ResponseRecorder {
+		body, headers := e.request(id, method, "", params)
+		return b.serveInTime("alice", sid, body, headers...)
 	}
-	send := func(id, method, params string) *httptest.ResponseRecorder {
-		body := modernBody(id, method, "", params)
-		return b.serveInTime("alice", "", body, modernHeaders(body)...)
-	}
-	send(`0`, "echo", "") // starts the process
-	return b, send
 }
 
 // sender sends a request of alice's with an id, a method and extra params.
@@ -309,13 +311,11 @@ func TestAMessageTheProcessHadAPartOfWhenItExitedIsNotAnsweredAsAnEndedSession(t
 // leave sends a request whose client leaves once when returns. It returns once the bridge has let the client go.
 func (b *bridgeHarness) leave(t *testing.T, era writeEra, method, params string, when func()) {
 	t.Helper()
-	body, session, headers := `{"jsonrpc":"2.0","id":5,"method":"`+method+`","params":{`+params+`}}`, "", []string(nil)
-	if era.name == "modern" {
-		body = modernBody(`5`, method, "", params)
-		headers = modernHeaders(body)
-	} else {
+	session := ""
+	if era.name == "legacy" {
 		session = b.session()
 	}
+	body, headers := era.request(`5`, method, "", params)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	left := make(chan struct{})
@@ -477,8 +477,8 @@ func TestEveryKindOfAnswerCountsTowardsTheLimit(t *testing.T) {
 		n    int // as many as may wait
 		add  func(*session)
 	}{
-		{"pongs", maxAnswers, func(s *session) { s.route(ping) }},
-		{"errors for questions no client takes", maxAnswers, func(s *session) { s.route(roots) }},
+		{"pongs", maxAnswers, func(s *session) { s.route(&parcel{msg: ping}) }},
+		{"errors for questions no client takes", maxAnswers, func(s *session) { s.route(&parcel{msg: roots}) }},
 		{"bytes", 1, func(s *session) { s.p.answer(bytes.Repeat([]byte("m"), maxAnswerBytes)) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {

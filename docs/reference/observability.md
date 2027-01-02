@@ -372,6 +372,7 @@ those lines can count the same descendant again: don't add them up.
 | `stdin_closed` | A write to it failed, and not because the request's end cut it, and it was still running 5 s later: it closed its stdin, so it can take no more messages. One that exits within the 5 s is logged as exited unexpectedly, not stopped |
 | `stdin_unread` | It sent requests and did not read byward's answers: 1024 of them, or 1 MiB, were waiting |
 | `message_too_large` | It wrote a stdout line over the 64 MiB message limit |
+| `messages_full` | byward held more than 48 MiB of all stdio processes' messages together, most often because clients did not read their answers. Of the user whose processes held the most, this one held the most. A WARN line comes first, with the same `reason` ([what you can do](../how-to/stdio-upstream.md#5-what-clients-see)) |
 | `stdout_closed` | It closed its stdout but kept running, for 5 s |
 
 ### A stream cut off after its headers
@@ -401,3 +402,9 @@ its client went away or stopped reading, so that a write failed, and `shutdown` 
 `subscriptions/listen` that the proxy ends at shutdown with its completion result has completed, so it has no
 `error_type`. So has a [gateway resource](../how-to/gateway.md)'s listen that it ends with its completion result at
 shutdown, or once the caller's token has expired or is revoked; one its client closes is `client_closed`.
+
+One that byward cuts as it stops the process for `messages_full` is `client_closed` here too. The audit event of a call
+cut so is a failure with the reason `upstream_exited`, but at a direct resource it can also be a success with the
+`error_type` `client_closed`, because the cut write ends the request as a client that leaves does ([#1438](https://github.com/byward-dev/byward/issues/1438)). A session's `GET`
+stream and an `initialize` are always recorded as such a success. The WARN line for `messages_full`
+tells the two apart: it names the user.
