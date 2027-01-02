@@ -201,6 +201,16 @@ func TestARetryOfAGrantThatIsGoneIsDoneWithoutASuccessRecord(t *testing.T) {
 	}
 }
 
+// A grant that is already gone when a request decides to revoke it, as when another replica was first,
+// is no failed revocation: nothing is held for a retry.
+func TestRevokingAGrantThatIsGoneIsNoFailure(t *testing.T) {
+	e := newEnv(t)
+	e.b.revoke(formRequest("/token", nil), clientID, "gone", e.now, reasonRefreshReused)
+	if got, list := e.outcomes(t), e.b.unsaved.list(); slices.Contains(got, "failure") || len(list) != 0 {
+		t.Fatalf("outcomes %v, held %v; want no failure and nothing held", got, list)
+	}
+}
+
 // A pass stops at its first failure and puts that grant last, so the next pass starts with another.
 func TestAFailedRetryGoesBehindTheOthers(t *testing.T) {
 	e := newEnv(t)
