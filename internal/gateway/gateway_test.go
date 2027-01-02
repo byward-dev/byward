@@ -785,6 +785,7 @@ func endedList(t *testing.T, ending lifecycle.Ended) {
 	if res, _ := call["result"].(map[string]any); res == nil || res["isError"] == true {
 		t.Errorf("a call to b_y after a list its client gave up on: %v, want b's answer", call)
 	}
+	checkNoFetches(t, g)
 }
 
 // A body read that fails as the proxy shuts down is answered 503 on a closing connection, so the

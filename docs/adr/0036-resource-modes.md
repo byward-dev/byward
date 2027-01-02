@@ -23,7 +23,8 @@
   records of a request, and the name-length warnings' limit per upstream; §3, whose answer a
   relayed outcome is); amended 2027-01-01 (#1207: §3, an upstream's `requestState` in the form of
   byward's); amended 2027-01-02 (#1409: §3, which errors to `initialize` tell a 2026-07-28
-  upstream); amended 2027-01-02 (#1204: §3, a probe refused with an unsupported version)
+  upstream); amended 2027-01-02 (#1204: §3, a probe refused with an unsupported version);
+  amended 2027-01-02 (#1413: §10, a list that changes while it is fetched)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -787,6 +788,19 @@ decides something):
         lists that are not theirs (invariant 13); rounds per caller, where an upstream with many
         callers could still fill the store with writes at once; writing within the round, where
         one caller's stream waits for the writes of the others.
+      - _Amended 2027-01-02 (#1413):_ **a change also reaches a list that is being fetched.** The upstream may
+        have answered that fetch before the change. The list still serves the request that fetched it, but
+        is cached as stale, so the caller's next call or list fetches it anew. _Why:_ it was cached as fresh,
+        even over a newer one, and calls were decided from it for up to a minute. Only the lists the change
+        concerns are fetched again: a caller's change doesn't cost another caller's fetch.
+        **byward may also hear of no change.** Two answers whose fetches overlapped and that hold other names show
+        that there was one, but not which of them is newer: neither the order the fetches began in nor the one
+        they ended in tells. So the cached list is then stale too, and the last good list is that of the
+        fetch that began last. A late failure makes a newer good list stale, and its caller is told when the
+        upstream is back. _Cost:_ a list with other names at every fetch is fetched at each call of a client whose
+        fetches keep overlapping, as it calls in parallel or the upstream is slow. _Rejected:_ one counter per upstream and kind, with
+        which an upstream that keeps sending changes for one caller would turn off the cache for all;
+        trusting the order the fetches began in, as the client may have been shown the other list.
       - **The events cursor** (the structure review at acceptance): events are read so that one
         committed out of order is not missed (§17's requirements, P5-7), and a replica whose events
         went back (its cursor above the newest event's number, or a number it read now holding

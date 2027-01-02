@@ -22,13 +22,15 @@ import (
 
 // recovering is an upstream that refuses its first fails lists by method (tools/list when unset)
 // with status, then serves as up does, and records when each of those lists came, since start.
-// during, when set, runs once inside the first of those lists it serves, before it answers. up is the
+// during, when set, runs once inside the first of those lists it serves, before it answers; late, once
+// its answer is made and before it is sent, so a change made in it is not in the answer. up is the
 // fake, not an http.Handler, as recorder's (fuzz_test.go): gosec would take the request for tainted.
 type recovering struct {
 	up     *fakeUpstream
 	status int
 	method string
 	during func()
+	late   func()
 	mu     sync.Mutex
 	fails  int
 	lists  []time.Duration // since start
@@ -45,7 +47,7 @@ func (r *recovering) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	r.mu.Lock()
 	refuse := false
-	var during func()
+	var during, late func()
 	if m.Method == cmp.Or(r.method, "tools/list") {
 		r.lists = append(r.lists, time.Since(r.start))
 		if r.fails > 0 {
@@ -53,6 +55,7 @@ func (r *recovering) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			refuse = true
 		} else {
 			during, r.during = r.during, nil
+			late, r.late = r.late, nil
 		}
 	}
 	r.mu.Unlock()
@@ -68,6 +71,9 @@ func (r *recovering) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	req.Body = io.NopCloser(strings.NewReader(string(body)))
 	r.up.ServeHTTP(w, req)
+	if late != nil { // the gateway reads the answer once the handler returns (conn.captured)
+		late()
+	}
 }
 
 // failNext makes r refuse its next n lists by its method.
@@ -140,6 +146,7 @@ func TestALeftOutUpstreamIsRetriedWithBackoffUntilItAnswers(t *testing.T) {
 		if !slices.Equal(ev.omitted, []string{"b: unavailable"}) {
 			t.Errorf("omitted %v, want only the list a client was served", ev.omitted)
 		}
+		checkNoFetches(t, g)
 	})
 }
 

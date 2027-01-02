@@ -457,6 +457,7 @@ func TestAPanicInAListKeepsTheUpstreamsLastToolsKnown(t *testing.T) {
 	if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + FailedUnavailable}) {
 		t.Errorf("the call is audited as failed for %q, want tool %s once", failed, FailedUnavailable)
 	}
+	checkNoFetches(t, g)
 }
 
 // A list that panics is retried in the background, as one the upstream failed.
