@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"net/url"
+	"reflect"
 	"regexp"
 	"sync"
 	"time"
@@ -403,16 +404,15 @@ type upstreamList struct {
 	// changed, guarded by listCache.mu, is whether a change to the list came while it was fetched: it may
 	// be the list from before (begin).
 	changed bool
-	// began is the number of the fetch that made it, in the order they began (begin), and good that of the
-	// fetch its items came from: its own, or for a failed list the one that got its last good list. put
-	// sets good for a list its upstream answered.
-	began, good uint64
+	// began is the number of the fetch that made it, and good that of the fetch its items came from, in the
+	// order they began. came is when the last answer for its key came, in the same count (listCache.count).
+	began, good, came uint64
 }
 
 // old is l as the cache keeps it once it must be fetched anew at its next use. Its items stay, so a call
 // still resolves through a left-out upstream's last good list (§5 as amended) until a list is fetched.
 func (l *upstreamList) old() *upstreamList {
-	return &upstreamList{items: l.items, ok: l.ok, kept: l.kept, began: l.began, good: l.good} // at zero: older than any CacheFor
+	return &upstreamList{items: l.items, ok: l.ok, kept: l.kept, began: l.began, good: l.good, came: l.came} // at zero: older than any CacheFor
 }
 
 // askedFor is when l was last asked for, as far as the sign-in of grant is concerned: a list that failed
@@ -446,7 +446,7 @@ type listCache struct {
 	// fetching are the lists being fetched now, so a change reaches them too (expire): at most one
 	// per upstream for each running request, and one for each retry loop.
 	fetching map[*upstreamList]listKey
-	begun    uint64 // how many fetches began: the last one's number
+	count    uint64 // of fetches begun and answers come, which orders them
 }
 
 func newListCache(now func() time.Time) *listCache {
@@ -461,12 +461,12 @@ func (c *listCache) get(k listKey) *upstreamList {
 
 // begin is the list a fetch for k that starts now fills in, and gives to put if it is to be cached. Until end,
 // a change to the list marks it: the upstream may have answered before the change, so put then keeps
-// it as old (#1413). Its number has put order it among the other fetches for k, also when no change was heard.
+// it as old (#1413).
 func (c *listCache) begin(k listKey) *upstreamList {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.begun++
-	l := &upstreamList{began: c.begun}
+	c.count++
+	l := &upstreamList{began: c.count}
 	c.fetching[l] = k
 	return l
 }
@@ -478,24 +478,42 @@ func (c *listCache) end(l *upstreamList) {
 	delete(c.fetching, l)
 }
 
-// put caches l under k, unless a fetch that began later left what l would undo (#1413): a failed l gives way to
-// any later list, an answered one only to later items. So an answered list still replaces a later failure
-// that holds none, and calls need not wait for the upstream again.
+// put caches l under k. Fetches for k may overlap, and then neither the order they began in nor the one they
+// end in says which answer is newer (#1413). So:
+//   - an answer that differs from one that came while it was fetched is cached as old, and so is any other
+//     fetch for k still running: a change came that nobody told byward of;
+//   - the last good list is that of the answer whose fetch began last;
+//   - a failure is cached as old over an answer whose fetch began later, and not at all over such a failure.
 func (c *listCache) put(k listKey, l *upstreamList) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if l.ok {
-		l.good = l.began
-	}
-	if cached := c.m[k]; cached != nil && (cached.good > l.began || !l.ok && cached.began > l.began) {
-		return
-	}
 	now := c.now()
-	l.kept = now
-	if l.changed {
-		l = l.old()
+	e, old := *l, l.changed // l itself stays as its own request uses it
+	e.kept = now
+	if l.ok {
+		c.count++
+		e.good, e.came = l.began, c.count
 	}
-	c.m[k] = l
+	if cached := c.m[k]; cached != nil {
+		switch {
+		case l.ok && cached.came > l.began && !reflect.DeepEqual(l.items, cached.items):
+			old = true
+			c.mark(func(key listKey) bool { return key == k })
+		case l.ok:
+		case !cached.ok && cached.began > l.began:
+			return
+		case cached.good > l.began:
+			old = true
+		}
+		if cached.good > e.good {
+			e.items, e.good = cached.items, cached.good
+		}
+		e.came = max(e.came, cached.came)
+	}
+	if old {
+		e = *e.old()
+	}
+	c.m[k] = &e
 	var oldest listKey
 	for key, v := range c.m {
 		if v.ok && now.Sub(v.kept) > listAge { // a failed list stays: failed names its caller for the recovery notice (§5)
@@ -522,6 +540,11 @@ func (c *listCache) expire(caller, upstream string, k *Kind) {
 			c.m[key] = l.old()
 		}
 	}
+	c.mark(concerned)
+}
+
+// mark has each list that is being fetched and is concerned cached as old. The caller holds c.mu.
+func (c *listCache) mark(concerned func(listKey) bool) {
 	for l, key := range c.fetching {
 		if concerned(key) {
 			l.changed = true

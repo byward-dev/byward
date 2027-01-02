@@ -782,11 +782,15 @@ decides something):
         have answered that fetch before the change. The list still serves the request that fetched it, but
         is cached as stale, so the caller's next call or list fetches it anew. _Why:_ it was cached as fresh,
         even over a newer one, and calls were decided from it for up to a minute. Only the lists the change
-        concerns are fetched again: a caller's change doesn't cost another caller's fetch. byward may hear of no change
-        at all, so a list also never replaces one whose fetch began later, except that an answer replaces a
-        later failure that holds no later items. _Rejected:_ one
-        counter per upstream and kind, with which an upstream that keeps sending changes for one caller
-        would turn off the cache for all.
+        concerns are fetched again: a caller's change doesn't cost another caller's fetch.
+        **byward may also hear of no change.** Two answers whose fetches overlapped and that differ show that
+        there was one, but not which of them is newer: neither the order the fetches began in nor the one
+        they ended in tells. So the cached list is then stale too, and the last good list is that of the
+        fetch that began last. A late failure makes a newer good list stale, and its caller is told when the
+        upstream is back. _Cost:_ a list that differs at every fetch, from an upstream so slow that a caller's
+        fetches always overlap, is fetched at each call. _Rejected:_ one counter per upstream and kind, with
+        which an upstream that keeps sending changes for one caller would turn off the cache for all;
+        trusting the order the fetches began in, as the client may have been shown the other list.
       - **The events cursor** (the structure review at acceptance): events are read so that one
         committed out of order is not missed (§17's requirements, P5-7), and a replica whose events
         went back (its cursor above the newest event's number, or a number it read now holding

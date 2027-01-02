@@ -76,8 +76,8 @@ func TestAListAskedForBeforeAChangeIsNotServedAfterIt(t *testing.T) {
 					t.Errorf("a call to the new tool after the change: %q, want b's answer", got)
 				}
 			}
-			want := 2                // the late one, and the client's after the change or one anew at the next call
-			if c.again == "before" { // the change expired that one too
+			want := 2          // the late one, and the client's after the change or one anew at the next call
+			if c.again != "" { // nobody knows which of the two is newer
 				want = 3
 			}
 			if n := len(b.listedAt()); n != want {
@@ -88,90 +88,66 @@ func TestAListAskedForBeforeAChangeIsNotServedAfterIt(t *testing.T) {
 	}
 }
 
-// The late list, or late failure, doesn't replace what the client listed after the change as the last good
-// list: when the upstream then goes down, a call to the new tool is answered unavailable, not as an unknown
-// tool (#1413, ADR-0036 §5).
-func TestAListAskedForBeforeAChangeIsNotTheLastGoodOne(t *testing.T) {
-	for _, down := range []bool{false, true} {
-		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}, down: down}}
-		g := lateGateway(t, b)
-		b.late = func() {
-			serve(b, "new")
-			g.changed("user\x00alice", "b", Tools)
-			postAs(g, "user", "alice", "tools/list", "", time.Time{})
-		}
-		callResult(g, "alice", "b_old", time.Time{})
-		b.up.mu.Lock()
-		b.up.down = true
-		b.up.mu.Unlock()
-		if res := callResult(g, "alice", "b_new", time.Time{}); res == nil || res["isError"] != true {
-			t.Errorf("the late answer a failure: %v; a call to the new tool once b is down: %v, want b unavailable", down, res)
-		}
-	}
-}
-
-// A list marked while it was fetched is cached as expire leaves one: at zero, its items, ok and age kept.
-func TestAMarkedListIsCachedAsAnExpiredOne(t *testing.T) {
-	for _, ok := range []bool{true, false} {
-		c := newListCache(time.Now)
-		key := listKey{"alice", "up", Tools}
-		l := c.begin(key)
-		c.expire("alice", "up", Tools)
-		l.at, l.items, l.ok = time.Now(), []item{{name: "t"}}, ok
-		c.put(key, l)
-		c.end(l)
-		c.put(listKey{"bob", "up", Tools}, &upstreamList{ok: true}) // drops what is past its age
-		if got := c.get(key); got == nil || !got.at.IsZero() || len(got.items) != 1 || got.ok != ok || got.kept.IsZero() {
-			t.Errorf("a marked list, ok %v, is cached as %+v; want its items, ok and age, and at zero", ok, got)
-		}
-	}
-}
-
-// What the cache holds once a list arrives, for each list it may hold by then (put, #1413). The list that
+// What the cache holds once a list arrives, for each state it may be in by then (put, #1413). The list that
 // arrives is always fetch 2, and a marked one had a change come while it was fetched. Each entry is written as
 // the fetch it is from, whether it answered or failed, "old" if it is fetched anew at its next use, and the
 // fetch its items are from, 0 for none.
 func TestWhatTheCacheHoldsOnceAListArrives(t *testing.T) {
 	const (
 		good, markedGood, failed, markedFailed = "good", "marked good", "failed", "marked failed"
-		none, earlier, laterGood, laterExpired = "none", "earlier good", "later good", "later good, changed since"
-		laterFailed, laterBoth                 = "later failed", "later failed, with later items"
+
+		none         = "none"
+		earlier      = "earlier good"
+		during       = "earlier good, come while 2 was fetched"
+		laterGood    = "later good"
+		laterSame    = "later good, with the same items"
+		laterExpired = "later good, changed since"
+		laterFailed  = "later failed"
+		laterBoth    = "later failed, after a later good"
 	)
 	key := listKey{"alice", "up", Tools}
 	for _, c := range []struct{ arrives, cached, want string }{
 		{good, none, "2 good, items 2"},
 		{good, earlier, "2 good, items 2"},
-		{good, laterGood, "3 good, items 3"},
+		{good, during, "2 good old, items 2"},
+		{good, laterGood, "2 good old, items 3"},
+		{good, laterSame, "2 good, items 3"},
 		{good, laterFailed, "2 good, items 2"},
-		{good, laterBoth, "4 failed, items 3"},
+		{good, laterBoth, "2 good old, items 3"},
 
 		{markedGood, none, "2 good old, items 2"},
 		{markedGood, earlier, "2 good old, items 2"},
-		{markedGood, laterGood, "3 good, items 3"},
-		{markedGood, laterExpired, "3 good old, items 3"},
+		{markedGood, during, "2 good old, items 2"},
+		{markedGood, laterGood, "2 good old, items 3"},
+		{markedGood, laterSame, "2 good old, items 3"},
+		{markedGood, laterExpired, "2 good old, items 3"},
 		{markedGood, laterFailed, "2 good old, items 2"},
-		{markedGood, laterBoth, "4 failed, items 3"},
+		{markedGood, laterBoth, "2 good old, items 3"},
 
 		{failed, none, "2 failed, items 0"},
 		{failed, earlier, "2 failed, items 1"},
-		{failed, laterGood, "3 good, items 3"},
+		{failed, during, "2 failed, items 1"},
+		{failed, laterGood, "2 failed old, items 3"},
 		{failed, laterFailed, "3 failed, items 1"},
 		{failed, laterBoth, "4 failed, items 3"},
 
 		{markedFailed, none, "2 failed old, items 0"},
 		{markedFailed, earlier, "2 failed old, items 1"},
-		{markedFailed, laterGood, "3 good, items 3"},
-		{markedFailed, laterExpired, "3 good old, items 3"},
+		{markedFailed, during, "2 failed old, items 1"},
+		{markedFailed, laterGood, "2 failed old, items 3"},
+		{markedFailed, laterExpired, "2 failed old, items 3"},
 		{markedFailed, laterFailed, "3 failed, items 1"},
 		{markedFailed, laterBoth, "4 failed, items 3"},
 	} {
 		t.Run(c.arrives+" over "+c.cached, func(t *testing.T) {
 			lists := newListCache(time.Now)
 			change := func() { lists.expire("alice", "up", Tools) }
+			fetches := map[uint64]int{}            // by their number in the cache, 1 for the first
 			begin := func(ok bool) *upstreamList { // as fetch: a failed list holds the last good one's items
 				l := lists.begin(key)
+				fetches[l.began] = len(fetches) + 1
 				if cached := lists.get(key); ok {
-					l.items = []item{{name: strconv.FormatUint(l.began, 10)}}
+					l.items = []item{{name: strconv.Itoa(len(fetches))}}
 				} else if cached != nil {
 					l.items, l.good = cached.items, cached.good
 				}
@@ -183,14 +159,22 @@ func TestWhatTheCacheHoldsOnceAListArrives(t *testing.T) {
 				lists.put(key, l)
 				lists.end(l)
 			}
-			if first := begin(true); c.cached == earlier || c.cached == laterFailed || c.cached == laterBoth {
+			first := begin(true)
+			if c.cached == earlier || c.cached == laterFailed || c.cached == laterBoth {
 				end(first)
 			}
 			l := begin(c.arrives == good || c.arrives == markedGood)
 			if c.arrives == markedGood || c.arrives == markedFailed {
 				change()
 			}
-			if c.cached == laterGood || c.cached == laterExpired || c.cached == laterBoth {
+			switch c.cached {
+			case during:
+				end(first)
+			case laterSame:
+				later := begin(true)
+				later.items = []item{{name: l.items[0].name}}
+				end(later)
+			case laterGood, laterExpired, laterBoth:
 				end(begin(true))
 			}
 			if c.cached == laterFailed || c.cached == laterBoth {
@@ -206,32 +190,16 @@ func TestWhatTheCacheHoldsOnceAListArrives(t *testing.T) {
 			if e.at.IsZero() {
 				state += " old"
 			}
-			items := "0"
-			if len(e.items) == 1 {
-				items = e.items[0].name
+			if got := fmt.Sprintf("%d %s, items %d", fetches[e.began], state, fetches[e.good]); got != c.want {
+				t.Errorf("the cache holds %q, want %q", got, c.want)
 			}
-			if got := fmt.Sprintf("%d %s, items %s", e.began, state, items); got != c.want || strconv.FormatUint(e.good, 10) != items {
-				t.Errorf("the cache holds %q, its items' number %d; want %q", got, e.good, c.want)
+			if c.cached != laterSame && (e.good == 0) != (len(e.items) == 0) || len(e.items) == 1 && c.cached != laterSame && e.items[0].name != strconv.Itoa(fetches[e.good]) {
+				t.Errorf("the items are %v, want fetch %d's", e.items, fetches[e.good])
+			}
+			if e.kept.IsZero() {
+				t.Error("the entry has no age")
 			}
 		})
-	}
-}
-
-// A client that listed again while an earlier list was still being fetched can call what it was shown, also
-// when byward hears of no change: the upstream sends none, or no stream of the caller is open (#1413).
-func TestAListFetchedLaterIsServedWithoutAChangeNotice(t *testing.T) {
-	b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}}}
-	g := lateGateway(t, b)
-	b.late = func() {
-		serve(b, "new")
-		postAs(g, "user", "alice", "tools/list", "", time.Time{})
-	}
-	callResult(g, "alice", "b_old", time.Time{})
-	if got := callText(callResult(g, "alice", "b_new", time.Time{})); got != "b:new:" {
-		t.Errorf("a call to the tool the client has just listed: %q, want b's answer", got)
-	}
-	if n := len(b.listedAt()); n != 2 {
-		t.Errorf("b was listed %d times, want 2: the late one and the client's", n)
 	}
 }
 
@@ -253,54 +221,6 @@ func TestAMarkedAnswerOverALaterFailureCostsOneFetch(t *testing.T) {
 			t.Errorf("after call %d to another upstream, b was listed %d times, want %d", i+1, n, want)
 		}
 	}
-}
-
-// A failed list keeps the number of the last good list it holds the items of: an answer from before that one
-// does not replace it (#1413).
-func TestAnAnswerFromBeforeTheLastGoodListIsNotCached(t *testing.T) {
-	b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}}, status: http.StatusBadGateway}
-	g := lateGateway(t, b)
-	b.late = func() {
-		serve(b, "new")
-		postAs(g, "user", "alice", "tools/list", "", time.Time{})
-		b.failNext(1)
-		postAs(g, "user", "alice", "tools/list", "", time.Time{})
-	}
-	callResult(g, "alice", "b_old", time.Time{})
-	l := g.lists.get(listKey{"user\x00alice", "b", Tools})
-	if len(l.items) != 1 || l.items[0].name != "new" {
-		t.Errorf("the last good list is %+v, want the later one", l.items)
-	}
-}
-
-// A retry whose list is not cached, as a later fetch of its caller's failed and holds later items, tells that
-// caller of the recovery once, and its failed list is fetched anew (#1413).
-func TestARetryWhoseListIsNotCachedTellsItsCallerOnce(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}}, status: http.StatusBadGateway, fails: 1}
-		g, _, end := retryGateway(t, b)
-		defer end()
-		g.c.Resource, g.c.Changes = "g", NewHub()
-		ch := subscribeEach(t, g, "alice")["alice"]
-		b.late = func() { // inside the retry's list
-			key := listKey{"user\x00alice", "b", Tools}
-			good := g.lists.begin(key)
-			good.at, good.items, good.ok = time.Now(), []item{{name: "new"}}, true
-			g.lists.put(key, good)
-			g.lists.end(good)
-			failed := g.lists.begin(key)
-			failed.at, failed.items, failed.good = time.Now(), good.items, good.good
-			g.lists.put(key, failed)
-			g.lists.end(failed)
-		}
-		postAs(g, "user", "alice", "tools/list", "", time.Time{})
-		time.Sleep(time.Second)
-		synctest.Wait()
-		heardRecovery(t, "after the retry", "alice", ch, 1)
-		if l := g.lists.get(listKey{"user\x00alice", "b", Tools}); l.ok || !l.at.IsZero() || l.items[0].name != "new" {
-			t.Errorf("cached after the retry: %+v, want the later failure, fetched anew at its next use", l)
-		}
-	})
 }
 
 // A change to another list does not have a list that is being fetched fetched again: another caller's change

@@ -1,0 +1,184 @@
+package gateway
+
+import (
+	"bytes"
+	"cmp"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// slowGateway is a gateway over a and b, which reads its list only once before has passed since byward asked,
+// and answers once after has passed since. plan gives both for its nth list, from 0, and whether that list
+// fails. changed has b's list be version v from now on: one tool, named for it.
+func slowGateway(t *testing.T, plan func(n int) (before, after time.Duration, fails bool)) (g *Gateway, changed func(v int), lists *atomic.Int32) {
+	t.Helper()
+	b := &fakeUpstream{name: "b", tools: []string{"v0"}}
+	lists = &atomic.Int32{}
+	g, _ = newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}) // one upstream: b, with its own handler, is set next
+	setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if !bytes.Contains(body, []byte(`"tools/list"`)) {
+			b.ServeHTTP(w, r)
+			return
+		}
+		before, after, fails := plan(int(lists.Add(1)) - 1)
+		time.Sleep(before)
+		if fails {
+			w.WriteHeader(http.StatusBadGateway)
+		} else {
+			b.ServeHTTP(w, r)
+		}
+		time.Sleep(after) // the gateway reads the answer once the handler returns (conn.captured)
+	})})
+	g.c.Resource, g.c.Changes = "g", NewHub()
+	return g, func(v int) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.tools = []string{"v" + strconv.Itoa(v)}
+	}, lists
+}
+
+// A caller's fetches of one list overlap in random ways, while the list changes, heard of or not (#1413). What
+// the cache then holds is used without asking again only if no answer byward got could be newer; its items are
+// those of the answer asked for last; and a client whose last list left the upstream out is told once it is back.
+func TestOverlappingFetchesInRandomOrders(t *testing.T) {
+	type fetch struct {
+		began, read, came int // when, in milliseconds
+		fails             bool
+		version           int // of the list, when read
+	}
+	type change struct {
+		at    int
+		heard bool
+	}
+	for seed := range uint64(400) {
+		rng := rand.New(rand.NewPCG(1413, seed)) //nolint:gosec // a schedule, not a secret
+		fetches, changes := make([]fetch, 2+rng.IntN(4)), make([]change, rng.IntN(4))
+		at := rng.Perm(3*len(fetches) + len(changes)) // no two at one time
+		for i := range fetches {
+			s := at[3*i : 3*i+3]
+			slices.Sort(s)
+			fetches[i] = fetch{began: s[0], read: s[1], came: s[2], fails: len(changes) > 0 && rng.IntN(4) == 0}
+		}
+		for i := range changes {
+			changes[i] = change{at[3*len(fetches)+i], rng.IntN(2) == 0}
+		}
+		slices.SortFunc(fetches, func(a, b fetch) int { return cmp.Compare(a.began, b.began) })
+		slices.SortFunc(changes, func(a, b change) int { return cmp.Compare(a.at, b.at) })
+
+		newest, heard, items := 0, 0, "none" // the newest version answered, that of the last change heard, and the last good list's
+		last := fetches[0]                   // to come
+		for i, f := range fetches {
+			for _, c := range changes {
+				if c.at < f.read {
+					fetches[i].version++
+				}
+			}
+			if !f.fails {
+				newest, items = max(newest, fetches[i].version), "v"+strconv.Itoa(fetches[i].version)
+			}
+			if f.came > last.came {
+				last = f
+			}
+		}
+		for i, c := range changes {
+			if c.heard {
+				heard = i + 1
+			}
+		}
+
+		t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g, changed, _ := slowGateway(t, func(n int) (before, after time.Duration, fails bool) {
+					if n >= len(fetches) {
+						return 0, 0, false
+					}
+					f := fetches[n]
+					return time.Duration(f.read-f.began) * time.Millisecond, time.Duration(f.came-f.read) * time.Millisecond, f.fails
+				})
+				told := subscribeEach(t, g, "alice")["alice"]
+				for _, f := range fetches {
+					time.AfterFunc(time.Duration(f.began)*time.Millisecond, func() { postAs(g, "user", "alice", "tools/list", "", time.Time{}) })
+				}
+				for i, c := range changes {
+					time.AfterFunc(time.Duration(c.at)*time.Millisecond, func() {
+						changed(i + 1)
+						if c.heard {
+							g.lists.expire("user\x00alice", "b", Tools)
+						}
+					})
+				}
+				time.Sleep(time.Duration(len(at)) * time.Millisecond)
+				synctest.Wait()
+
+				failf := func(format string, args ...any) {
+					t.Errorf("%s\nfetches %+v\nchanges %+v", fmt.Sprintf(format, args...), fetches, changes)
+				}
+				l := g.lists.get(listKey{"user\x00alice", "b", Tools})
+				holds := "none"
+				if len(l.items) == 1 {
+					holds = l.items[0].name
+				}
+				if holds != items {
+					failf("the last good list is %s, want %s, asked for last", holds, items)
+				}
+				if fresh := l.ok && !l.at.IsZero(); fresh && holds != "v"+strconv.Itoa(max(newest, heard)) {
+					failf("%s is used without asking again, though version %d was answered and %d heard of", holds, newest, heard)
+				} else if !fresh && len(changes) == 0 {
+					failf("the list never changed and is fetched anew")
+				}
+				if got := received(told); len(got) != 0 {
+					failf("told %v before the upstream was back", got)
+				}
+				postAs(g, "user", "bob", "tools/list", "", time.Time{}) // sees b answer
+				synctest.Wait()
+				want := 0
+				if last.fails {
+					want = 1
+				}
+				if got := received(told); len(got) != want {
+					failf("once the upstream was back, its client was told %d times, want %d", len(got), want)
+				}
+			})
+		})
+	}
+}
+
+// An upstream so slow that a caller's fetches always overlap, and whose list differs each time, is listed at
+// most once for each call, as with an expired list; once it is quick, its list is cached again (#1413).
+func TestFetchesThatAlwaysOverlapCostOneListForEachCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const calls = 20
+		g, changed, lists := slowGateway(t, func(n int) (before, after time.Duration, fails bool) {
+			if n >= calls-1 { // the first answer serves one call
+				return 0, 0, false
+			}
+			return 15 * time.Millisecond, 20 * time.Millisecond, false
+		})
+		for i := range calls {
+			go callResult(g, "alice", "a_x", time.Time{})
+			time.Sleep(10 * time.Millisecond)
+			changed(i + 1)
+		}
+		time.Sleep(time.Second)
+		n := lists.Load()
+		if n > calls || n < calls/2 {
+			t.Errorf("%d calls had b listed %d times, want at most once each, and seldom less", calls, n)
+		}
+		for range 3 {
+			callResult(g, "alice", "a_x", time.Time{})
+		}
+		if more := lists.Load() - n; more != 1 {
+			t.Errorf("3 more calls, one after another, had b listed %d times, want once", more)
+		}
+	})
+}
