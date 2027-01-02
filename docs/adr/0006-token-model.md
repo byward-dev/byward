@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179), 2026-12-28 (#1242), 2026-12-29 (#1247), 2026-12-29 (#1243), 2026-12-30 (#1295), 2026-12-30 (#1301) and 2026-12-30 (#1331)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179), 2026-12-28 (#1242), 2026-12-29 (#1247), 2026-12-29 (#1243), 2026-12-30 (#1295), 2026-12-30 (#1301), 2026-12-30 (#1331) and 2027-01-01 (#1319)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -45,6 +45,8 @@ server.
    token; any other reuse revokes the grant.
    _Amended 2026-12-29 (#1243):_ with a window of 0 every reuse revokes the grant, without comparing
    times: replicas' clocks may disagree, and one behind the rotation's would read a reuse as a retry.
+   _Amended 2027-01-01 (#1319):_ a revocation the store fails is retried, and a grant rotated 50,000 times
+   within the idle lifetime ends; see the amendment below.
    _Amended 2026-11-14 (#287):_ a refresh token goes to every client that registered the
    `refresh_token` grant, whether or not it asks for `offline_access`; see the amendment below.
 5. **Lifetimes (configurable, bounds checked at startup):** authorization code 60 s single-use (a
@@ -396,3 +398,32 @@ token went on receiving what the upstream sent.
 **Considered.** Ending a stream unless its sign-in was renewed since: rejected for `GET` streams, because the SDKs
 don't renew while they only listen (measured with the Go SDK v1.9.1; read in the TypeScript SDK's source), so every
 quiet client would lose its stream. For listens it is part 2 of #1331.
+
+## Amendment 2027-01-01: failed revocations are retried, and rotations per grant are capped (#1319)
+
+**Problem.** When the store failed a revocation byward had decided on (a reused token, a refused client), the audit said
+`success`, this replica stopped the grant's access tokens for 61 minutes, and nothing tried again: the grant went on at every other
+replica, and after that hour here too. Besides, a grant is deleted with every rotated refresh token it still holds (§4), and nothing
+bounded their number. On SQLite the deletion took 0.1 s at 50,000 and 5 s at a million, which is where byward gives a store
+call up.
+
+**Decision.**
+
+1. **A failed revocation is audited as `failure` and tried again every 5 s** by the replica that decided it, with the time of
+   the try, so tokens issued meanwhile are covered. The try that works writes the `success`. The list is in memory, one entry
+   per grant, 10,000 at most.
+2. **At shutdown there is one last try,** once the requests have finished, within the exit's one deadline (ADR-0018 §9).
+3. **A refresh of a grant that holds 50,000 rotated tokens, not counting idled-out ones, ends the grant** as a reuse does. It is a
+   constant: refreshing as each token expires makes 336 at the defaults, and 25,632 at the settings' limits.
+   PostgreSQL counts before the rotation's transaction, since a count inside it made the rotations of other grants
+   fail and retry. Refreshes of one grant at the same time can then each count 49,999 and go on. A replica refreshes a
+   grant once at a time, so the grant can pass 50,000 by at most the number of replicas less one, and its
+   next refresh ends it.
+
+**Considered.**
+
+- Storing the failed revocations: the store is what failed.
+- Forgetting a grant's oldest rotated tokens past the cap: a thief could then refresh until the victim's token is forgotten, and
+  the victim's next refresh would no longer end the thief's grant.
+- Marking the grant ended and deleting its tokens in steps: three stores and `Collect` would change, for a number
+  the cap now bounds.

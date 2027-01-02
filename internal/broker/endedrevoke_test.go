@@ -102,8 +102,8 @@ func TestAMisuseDetectedOnARequestThatThenEndsRevokesItsGrantInTheStore(t *testi
 				if revs := e.auditEvents(t, "grant_revoked"); len(revs) != 1 || revs[0]["reason"] != tc.reason || revs[0]["grant_id"] != grantID {
 					t.Errorf("grant_revoked events %v; want one for grant %s with the reason %q", revs, grantID, tc.reason)
 				}
-				if failed := e.logRecords(t, "revoking a grant failed"); len(failed) != 0 {
-					t.Errorf("logged a failed revocation: %v", failed)
+				if strings.Contains(e.logs.String(), "revoking a grant failed") {
+					t.Errorf("logged a failed revocation: %s", e.logs.String())
 				}
 			})
 		}

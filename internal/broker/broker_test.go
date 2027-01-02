@@ -1797,6 +1797,31 @@ func TestACallbackReplayedWithAKeptLoginCookieGetsTheExpiredPageAndNeverReachesT
 	}
 }
 
+// A consent page answered twice seals the same login twice, the second time for LoginLifetime from
+// then. However late the second Allow, its callback gets the expired page once the first signed in,
+// for as long as its own cookie opens (#1319).
+func TestALoginAllowedTwiceSignsInOnceHoweverLateTheSecondCallback(t *testing.T) {
+	e := newEnv(t)
+	p := e.showConsent(t, nil)
+	e.now = e.now.Add(ConsentDelay)
+	if got := answerOf(t, e.finish(t, e.answer(t, p, "allow", nil))); got.error != "" || got.code == "" {
+		t.Fatalf("the first Allow: %+v, want a code", got)
+	}
+	e.now = t0.Add(FlowLifetime - time.Second) // the last second the page can be answered
+	c, cb := e.toCallback(t, e.answer(t, p, "allow", nil))
+	e.now = e.now.Add(LoginLifetime - time.Second) // the last second its cookie opens
+	if err := e.st.Collect(t.Context(), e.now); err != nil {
+		t.Fatal(err)
+	}
+	res := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c})
+	if got := pageTitle(t, res); res.StatusCode != http.StatusBadRequest || got != "This sign-in has expired." {
+		t.Fatalf("the second callback: %d %q, want 400 This sign-in has expired.", res.StatusCode, got)
+	}
+	if ids := e.st.GrantIDs(); len(ids) > 1 {
+		t.Fatalf("grants %v, want at most the first callback's", ids)
+	}
+}
+
 // When the used login cannot be spent, the callback goes no further: the server-error page, no IdP
 // call and no grant.
 func TestACallbackWhoseLoginCannotBeSpentIsAServerErrorAndNeverReachesTheIdP(t *testing.T) {

@@ -65,6 +65,13 @@ func bounded(t *testing.T) context.Context {
 	return c
 }
 
+// waitForLock waits until a statement of c's database that starts with statement waits for a lock.
+func waitForLock(t *testing.T, c *pgx.Conn, what, statement string) {
+	t.Helper()
+	waitFor(t, c, what, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND starts_with(query, $1))`, statement)
+}
+
 // waitFor polls query on c until it returns true, or fails the test after 10 s.
 func waitFor(t *testing.T, c *pgx.Conn, what, query string, args ...any) {
 	t.Helper()

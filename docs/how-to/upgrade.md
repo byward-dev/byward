@@ -276,6 +276,12 @@ Nothing stops, but look at these:
 - **With several replicas, while v0.10 and v0.11 run together,** a v0.10 replica that gets a call's outcome from a v0.11
   one gives its client the right answer, but records byward's own refusal as a success. No result is lost, and it ends
   when the last v0.10 replica stops (#1307).
+- **`grant_revoked`** can have the outcome `failure`: byward decided to revoke a grant, after a token reuse for example, and
+  the store failed. It was recorded as a `success`. A second record with `success` follows when a retry works, so count
+  revocations by `outcome` `success`, as the example dashboard's panel now does. An alert on token reuse must not filter on
+  the outcome. See [what to look for](../reference/observability.md#a-revocation-the-store-failed-to-save) (#1319).
+- **`grant_revoked`** has the new reason `refresh token rotated too often; grant revoked`: a grant whose refresh token was
+  rotated 50,000 times within its idle lifetime. Its client signs in again (#1319).
 
 ## v0.10: what applies to you
 

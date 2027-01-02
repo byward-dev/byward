@@ -16,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/denylist"
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -213,8 +214,8 @@ func TestBackgroundWorkStopsWhenServingEndsOnItsOwn(t *testing.T) {
 	}
 }
 
-// Run releases the store when it returns, after the background work has stopped, and also when the
-// server never listened, so a failed start does not leak it.
+// Run releases the store when it returns, after the background work has stopped and the last try of the
+// failed revocations (#1319), which does not wait for the upstream's stop, and also when the server never listened, so a failed start does not leak it.
 func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -226,17 +227,33 @@ func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 		wantErr    bool
 		want       string
 	}{
-		{"after serving", "127.0.0.1:0", false, "background stopped, store closed"},
-		{"after a failed listen", busy.Addr().String(), true, "store closed"},
+		{"after serving", "127.0.0.1:0", false, "background stopped, last revocations, store closed"},
+		{"after a failed listen", busy.Addr().String(), true, "last revocations, store closed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var events []string // Run's goroutine appends after the background work has ended
-			started := make(chan struct{})
+			started, tried := make(chan struct{}), make(chan struct{})
 			s := &Servers{Public: &http.Server{Addr: tc.addr, Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}, Health: health.New(discard),
 				background: func(ctx context.Context) {
 					close(started)
 					<-ctx.Done()
+					time.Sleep(50 * time.Millisecond) // still stopping: a last try that didn't wait would come first
 					events = append(events, "background stopped")
+				},
+				lastRevocations: func(ctx context.Context) {
+					if end, ok := ctx.Deadline(); !ok || time.Until(end) > stopBudget || ctx.Err() != nil {
+						t.Errorf("the last revocations' deadline %v (%v), want the shutdown's own, still ahead", end, ctx.Err())
+					}
+					events = append(events, "last revocations")
+					close(tried)
+				},
+				closeUpstream: func(ctx context.Context) error { // one that takes all the time it is given
+					select {
+					case <-tried:
+					case <-ctx.Done():
+						t.Error("the last revocations waited for the upstream's stop")
+					}
+					return nil
 				},
 				closeStore: func() error { events = append(events, "store closed"); return nil }}
 			ctx, cancel := context.WithCancel(context.Background())
@@ -260,4 +277,26 @@ func TestRunClosesTheStoreLastAndAfterAFailedListen(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A background job's pass that the stop itself cuts off is not logged as a failure.
+func TestAPassCutOffByTheStopIsNotLoggedAsAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs logsink.Buffer
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			repeat(ctx, time.Second, slog.New(slog.NewTextHandler(&logs, nil)), "the pass failed", func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			})
+		}()
+		synctest.Wait() // in its first pass
+		stop()
+		<-done
+		if got := logs.String(); got != "" {
+			t.Fatalf("logged %s", got)
+		}
+	})
 }

@@ -86,7 +86,7 @@ For SIEMs that use [OCSF](https://schema.ocsf.io) 1.9.0. Fields map as follows: 
 | `token_issued` | `/token` issued an access token, from an authorization code, a refresh token or an ID-JAG (`grant_origin`) | success | no | 3002 Authentication / 4 Service Ticket Request |
 | `token_rejected` | `/token` or `/revoke` refused a request (`reason` = OAuth error code) | failure | yes | 3002 Authentication / 4 Service Ticket Request |
 | `access_token_rejected` | an MCP request carried an invalid or expired access token (`reason` = `invalid` or `expired`); a missing token is the normal start of sign-in and is not an event | failure | yes | 3002 Authentication / 99 Other (*approximate*) |
-| `grant_revoked` | a grant was revoked: its authorization code or refresh token was reused, a code was redeemed with the wrong binding, the client revoked a token (`/revoke`), a refresh found the IdP session ended or the user no longer allowed, a client refused at lookup (its metadata document now refused, or its CIMD client ID on the denylist) refreshed, redeemed a code or asked `/revoke`, a refresh or code redemption came from an app denied by a redirect host, the user's oldest sign-in grant was ended past the cap of live sign-in grants per user (`user_key` set), or the operator ran `revoke-user` (`user_key` set) or `revoke-all`; `reason` is one of the [values below](#grant_revoked-reasons) | success | no | 3002 Authentication / 2 Logoff; `disposition_id` 24 Access Revoked |
+| `grant_revoked` | a grant was revoked: its authorization code or refresh token was reused, a code was redeemed with the wrong binding, the client revoked a token (`/revoke`), a refresh found the IdP session ended or the user no longer allowed, a client refused at lookup (its metadata document now refused, or its CIMD client ID on the denylist) refreshed, redeemed a code or asked `/revoke`, a refresh or code redemption came from an app denied by a redirect host, the user's oldest sign-in grant was ended past the cap of live sign-in grants per user (`user_key` set), or the operator ran `revoke-user` (`user_key` set) or `revoke-all`; or its refresh token was rotated too often; `reason` is one of the [values below](#grant_revoked-reasons). A `failure` is a [revocation the store failed to save](#a-revocation-the-store-failed-to-save) | success, failure | no | 3002 Authentication / 2 Logoff; `disposition_id` 24 Access Revoked |
 | `client_registered` | a static client was loaded at startup (`reason` = `static`), or `/register` answered: success with `reason` = `dcr` and the new `client_id`, or failure with `reason` = `invalid_redirect_uri`, `invalid_client_metadata`, `full`, `unavailable` or `rate_limited` ([DCR](../how-to/dcr.md)) | success, failure | only `/register` | 3001 Account Change / 1 Create (*approximate*) |
 | `client_evicted` | a client registration never used was deleted at the cap of 10,000 to make room for a new one ([DCR](../how-to/dcr.md#watching-it)): `client_id` is the deleted registration's, `remote_ip` the address of the request that registered the new one | success | yes | 3001 Account Change / 6 Delete (*approximate*) |
 | `key_loaded` | a sealing key was loaded at startup (`reason` = `signing` or `verification`) | success | no | 6002 Application Lifecycle / 3 Start (*approximate*) |
@@ -123,6 +123,7 @@ Not emitted: a key rotation as such. Keys are read at startup, and each one load
 | `authorization code reused; grant revoked` | an authorization code was presented a second time |
 | `authorization code redeemed with the wrong binding; grant revoked` | a code was redeemed with another client, redirect URI or PKCE verifier |
 | `refresh token reused; grant revoked` | a rotated refresh token was presented after its grace period |
+| `refresh token rotated too often; grant revoked` | a refresh found 50,000 rotated refresh tokens of the grant that had not idled out ([ADR-0006, amendment 2027-01-01](../adr/0006-token-model.md#amendment-2027-01-01-failed-revocations-are-retried-and-rotations-per-grant-are-capped-1319)). At the default settings that takes a refresh about every 24 seconds for the whole 14 days of the idle lifetime. Clients that refresh as their tokens expire don't get near it; look at what this `client_id` does |
 | `the client revoked a token (RFC 7009)` | the client called `/revoke` |
 | `client metadata no longer valid` | a refresh, a code redemption or a `/revoke` request came from a CIMD client whose metadata document is now refused |
 | `client on the operator's denylist; grant revoked` | a refresh or a code redemption came from an app on `BYWARD_CLIENT_DENYLIST`, by its CIMD client ID or a redirect host, or a `/revoke` request from a denied CIMD client ID ([one app](../how-to/revoke-access.md#one-app)) |
@@ -134,6 +135,32 @@ Not emitted: a key rotation as such. Keys are read at startup, and each one load
 | `operator revoke-user` | `byward revoke-user`; `user_key` names the user. Written by the command and by each running proxy ([where](../how-to/revoke-access.md#where-an-operator-revocation-is-recorded)) |
 | `grant_cap` | the user's client redeemed a code past the cap of 100 live redeemed sign-in grants per user, or the user signed in past the cap of 20 unredeemed ones, and this, their oldest of that kind, was ended ([amendment 2026-12-27](../adr/0006-token-model.md#amendment-2026-12-27-unredeemed-sign-ins-capped-apart-and-at-most-5-login-cookies-1179)) ([ADR-0006, amendment 2026-12-18](../adr/0006-token-model.md#amendment-2026-12-18-a-cap-of-100-live-sign-in-grants-per-user-1075)). `user_key` names the user; the user's consents stay |
 | `operator revoke-all` | `byward revoke-all`. Written by the command and by each running proxy ([where](../how-to/revoke-access.md#where-an-operator-revocation-is-recorded)) |
+
+### A revocation the store failed to save
+
+byward decides most revocations itself, after a token reuse for example. When the store fails one, the record has the
+outcome `failure` and the same `reason`. This replica refuses the grant's access tokens at once and tries
+the store again every 5 s. Until that works:
+
+- other replicas accept the grant;
+- this replica still refreshes it, if the store can save that, though it refuses the new access token too;
+- a consent the user chose to remember for this client still skips the consent page.
+
+What follows in the log and the audit stream:
+
+- **Once a retry works,** a second record has the outcome `success` and the same `reason`, `client_id` and `grant_id`. It has
+  no `request_id` or `remote_ip`; the first record has them.
+- **When the grant is gone by the retry,** no `success` follows, only the log line `a revocation that failed before
+  needs no retry: the grant is gone`. byward can't tell why it's gone: another replica revoked it and
+  recorded that, this replica's failed write had taken effect after all, or the grant expired.
+- **When no `success` and no such line follows,** the store still fails, the replica stopped before it was back (an error
+  line, `stopping with revocations the store never saved`, gives the number), or 10,000 revocations were already waiting, and
+  the error line for this one ends with `not trying this one again`. End the user's grants with
+  [`byward revoke-user`](../how-to/revoke-access.md).
+
+So count revocations by `success`, and alert on token reuse whatever the outcome. When a client's own
+`/revoke` fails, it gets 503, no record is written and byward doesn't retry: the client does. The exception is a client refused at
+lookup, whose `/revoke` gets 401: byward revokes that grant itself, so a failure is recorded and retried as above.
 
 ## Metrics
 

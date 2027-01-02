@@ -26,13 +26,16 @@ var (
 	// grant, or a subject cut-off without a subject. An empty subject in a Revocation must never reach
 	// the deny list.
 	ErrInvalid = errors.New("store: invalid argument")
-	// ErrRevoked: CreateGrant for a subject whose retained cut-off covers the grant (a login that
-	// was in flight when revoke-user ran).
+	// ErrRevoked: CreateGrant or RememberConsent for a subject whose retained cut-off covers the
+	// grant or the consent (a login that was in flight when revoke-user ran).
 	ErrRevoked = errors.New("store: subject revoked")
 	// ErrReused: a rotated refresh token was presented again outside the grace window, or was not
 	// the immediate predecessor of the current one. The store has already revoked the grant
 	// (ADR-0006 §4).
 	ErrReused = errors.New("store: refresh token reused")
+	// ErrRotatedTooOften: a rotation found RotateRequest.MaxRotated rotated tokens of its grant. The
+	// store has already revoked the grant, as for ErrReused.
+	ErrRotatedTooOften = errors.New("store: refresh token rotated too often")
 	// ErrFull: CreateClient found the cap of live client registrations reached, and too few of them
 	// never used to make room (ADR-0008 §3).
 	ErrFull = errors.New("store: client registrations full")
@@ -291,6 +294,9 @@ type RotateRequest struct {
 	IdPTokens []byte
 	Now       time.Time
 	Grace     time.Duration // reuse of the immediate predecessor within Grace is allowed (WithinGrace)
+	// MaxRotated, when above 0, ends a grant that already holds this many rotated tokens whose idle
+	// lifetime has not passed at Now.
+	MaxRotated int
 }
 
 // WithinGrace reports whether a refresh token rotated at rotatedAt may be presented again at now: less
@@ -313,8 +319,11 @@ type RefreshTokens interface {
 	// becomes current. If Old was rotated WithinGrace and its successor is still current
 	// (a retried refresh whose response was lost), that successor is rotated to Next instead. Any
 	// other reuse revokes Old's grant as RevokeGrant does, with Now as its at, and returns
-	// ErrReused. Old unknown, idle-expired or from an older epoch is ErrNotFound; Next for another
-	// grant is ErrInvalid; an existing Next hash is ErrExists.
+	// ErrReused. Any rotation that would be allowed but finds MaxRotated rotated tokens of the grant
+	// revokes it the same way and returns ErrRotatedTooOften; an adapter may count them just before
+	// the step, so n rotations at the same time may pass it by n-1. Old unknown, idle-expired or from
+	// an older epoch is ErrNotFound; Next for another grant is ErrInvalid; an existing Next hash is
+	// ErrExists.
 	RotateRefreshToken(ctx context.Context, r RotateRequest) error
 }
 
@@ -444,7 +453,10 @@ func (c Consent) CheckNew() error {
 // lost with it (ADR-0007 §9).
 type Consents interface {
 	// RememberConsent stores c, replacing a consent with the same key (scopes and lifetime too).
-	// An empty key field, no scopes, or ExpiresAt not after ApprovedAt is ErrInvalid.
+	// An empty key field, no scopes, or ExpiresAt not after ApprovedAt is ErrInvalid. A retained
+	// cut-off, for c's subject or for all subjects, with Before after c.ApprovedAt is ErrRevoked,
+	// checked in one atomic step with the write, as in Grants.CreateGrant: a callback in flight when
+	// revoke-user ran remembers nothing (#1319).
 	RememberConsent(ctx context.Context, c Consent) error
 	// Consent returns the consent for k, or ErrNotFound. It does not check ExpiresAt.
 	Consent(ctx context.Context, k ConsentKey) (Consent, error)

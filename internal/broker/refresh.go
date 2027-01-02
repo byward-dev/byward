@@ -156,13 +156,18 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 	if grace > 0 {
 		grace += rotatedAt.Sub(now)
 	}
-	err = b.cfg.Store.RotateRefreshToken(ctx, store.RotateRequest{Old: hash, Now: rotatedAt, Grace: grace, IdPTokens: sealed,
+	err = b.cfg.Store.RotateRefreshToken(ctx, store.RotateRequest{Old: hash, Now: rotatedAt, Grace: grace, MaxRotated: MaxRotationsPerGrant, IdPTokens: sealed,
 		Next: store.RefreshToken{Hash: nextHash, GrantID: g.ID, ClientID: client.ID(), CreatedAt: now,
 			IdleExpiresAt: minTime(now.Add(b.cfg.RefreshIdleLifetime), g.ExpiresAt)}})
 	switch {
 	case errors.Is(err, store.ErrReused):
 		b.revoked(r, client.ID(), g.ID, reasonRefreshReused) // the store revoked it in the same step
 		b.cfg.Log.WarnContext(ctx, reasonRefreshReused)
+		b.tokenFail(w, r, invalid)
+		return
+	case errors.Is(err, store.ErrRotatedTooOften):
+		b.revoked(r, client.ID(), g.ID, reasonRotatedTooOften) // as a reuse
+		b.cfg.Log.WarnContext(ctx, reasonRotatedTooOften)
 		b.tokenFail(w, r, invalid)
 		return
 	case errors.Is(err, store.ErrNotFound):
@@ -334,6 +339,9 @@ var cannotRefresh = tokenError{http.StatusInternalServerError, "server_error", "
 // reasonRefreshReused is the grant_revoked reason for a refresh token presented again after its
 // rotation, outside the grace window.
 const reasonRefreshReused = "refresh token reused; grant revoked"
+
+// reasonRotatedTooOften is the grant_revoked reason for a grant at MaxRotationsPerGrant.
+const reasonRotatedTooOften = "refresh token rotated too often; grant revoked"
 
 // revokeForRefusedRefresh revokes the grant behind the refresh token a client refused at lookup
 // (refusalReason) presents, with why, so restoring the client cannot revive it. Only the token's own

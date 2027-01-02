@@ -1,6 +1,6 @@
 # ADR-0007: State and storage — one store interface, embedded SQLite by default
 
-- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365), 2026-12-27 (#1180); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365), 2026-12-27 (#1180), 2027-01-01 (#1319); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #6 (F5)
 
@@ -42,6 +42,8 @@ history; rotating the sealing key (ADR-0006) does not touch stored refresh token
    _Clarified 2026-11-07 (#150):_ a login in progress stays in its sealed cookie, but the store
    records each one a callback has used (a hash of its IdP state, until the login lifetime ends),
    so a login is single use on the server too and not only by the browser deleting its cookie.
+   _Amended 2027-01-01 (#1319):_ until 20 minutes after that callback, not 10: a second Allow on the same
+   consent page seals the same login again.
 4. **Several replicas only for HTTP upstreams.** stdio upstream processes live on one replica
    (ADR-0003); a multi-replica store with a stdio upstream is rejected at startup.
    _Amended by ADR-0035:_ with a resources file, the PostgreSQL store is refused when any

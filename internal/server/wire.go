@@ -30,8 +30,12 @@ type auth struct {
 	register func(*http.ServeMux)
 	checks   []health.Check
 	// background runs until ctx ends: it keeps the revocation list fresh (ADR-0006 §3), removes
-	// expired store rows (ADR-0007 §1) and runs each of jobs that is not nil (runBackground).
+	// expired store rows (ADR-0007 §1), retries failed revocations (#1319) and runs each of jobs that
+	// is not nil (runBackground).
 	background func(ctx context.Context, jobs ...func(context.Context))
+	// lastRevocations tries the revocations the store failed to save a last time (#1319); Run calls it
+	// once every handler has returned, before closeStore.
+	lastRevocations func(context.Context)
 	// closeStore releases the store; Run calls it after the background work has stopped.
 	closeStore func() error
 	// events carries the gateway resources' list changes between replicas (ADR-0036 §10).
@@ -174,9 +178,12 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	}
 	log.Info("broker ready", "reason", "keys "+fmt.Sprint(len(ring.KeyIDs()))+", signing with "+ring.SigningKeyID()+"")
 	w.broker = b
+	retryRevocations := func(ctx context.Context) {
+		repeat(ctx, broker.RetryRevocationsEvery, log, "retrying the revocations that failed before failed; trying on", b.RetryRevocations)
+	}
 	a := &auth{register: b.Register, checks: readiness(ring, st), background: func(ctx context.Context, jobs ...func(context.Context)) {
-		runBackground(ctx, st, deny, log, append(jobs, restoreWatch(cfg, st, log, o.Audit), rateLimitSweep(st, log))...)
-	}, closeStore: st.Close, events: st,
+		runBackground(ctx, st, deny, log, append(jobs, restoreWatch(cfg, st, log, o.Audit), rateLimitSweep(st, log), retryRevocations)...)
+	}, lastRevocations: b.LastRevocations, closeStore: st.Close, events: st,
 		w: w, deny: deny, app: app}
 	a.jwks = jwksDocs(parts.assertionKeys)
 	return a, nil

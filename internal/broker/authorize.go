@@ -594,10 +594,12 @@ func (b *Broker) openLogin(r *http.Request) (l login, c *http.Cookie, badLogin s
 }
 
 // spendLogin records l as used, so the server refuses it a second time (store.ErrConsumed) for as
-// long as its sealed cookie could still open.
+// long as a cookie holding it could still open. The consent page can be answered more than once until
+// its form expires, FlowLifetime after /authorize, and each Allow seals the same login afresh for
+// LoginLifetime, so the last such cookie outlives this callback by at most the two together (#1319).
 func (b *Broker) spendLogin(r *http.Request, l login) error {
 	now := b.cfg.Now()
-	return b.cfg.Store.SpendLogin(r.Context(), sha256.Sum256([]byte(l.IdPState)), now, now.Add(LoginLifetime))
+	return b.cfg.Store.SpendLogin(r.Context(), sha256.Sum256([]byte(l.IdPState)), now, now.Add(FlowLifetime+LoginLifetime))
 }
 
 // expireLogin deletes a login cookie, so the login it holds cannot be used again.

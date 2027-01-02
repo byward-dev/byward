@@ -326,7 +326,8 @@ to anyone who reaches the port, stdio upstream processes on the same host includ
       - The startup log prints every effective setting with secrets as `<redacted>`.
 - [ ] Alert on at least these:
       - `development mode relaxation` at startup;
-      - `grant_revoked` with a reuse reason, which can mean token theft;
+      - `grant_revoked` with a reuse reason, which can mean token theft. Don't filter on the outcome: a
+        [`failure`](../reference/observability.md#a-revocation-the-store-failed-to-save) is a reuse too, and the grant still works on other replicas;
       - spikes of `access_token_rejected`, `origin_rejected`, `host_rejected` or `rate_limited`;
       - IdP `unavailable` outcomes;
       - any increase of `byward_idp_alerts_total`: the IdP refuses the proxy's own credential, the

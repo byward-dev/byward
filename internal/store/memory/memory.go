@@ -444,6 +444,10 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 		rotating = cur
 		old.successor = r.Next.Hash // a further retry within the same window still works
 	}
+	if r.MaxRotated > 0 && s.rotatedLocked(g.ID, r.Now) >= r.MaxRotated {
+		s.revokeGrantLocked(g, r.Now)
+		return store.ErrRotatedTooOften
+	}
 	rotating.t.RotatedAt, rotating.successor = r.Now, r.Next.Hash
 	next := r.Next
 	next.RotatedAt = time.Time{}
@@ -453,6 +457,18 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 		s.grants[g.ID] = g
 	}
 	return nil
+}
+
+// rotatedLocked is how many rotated refresh tokens of the grant have not idled out at now. Callers
+// hold s.mu.
+func (s *Store) rotatedLocked(grantID string, now time.Time) int {
+	n := 0
+	for _, t := range s.tokens {
+		if t.t.GrantID == grantID && !t.t.RotatedAt.IsZero() && now.Before(t.t.IdleExpiresAt) {
+			n++
+		}
+	}
+	return n
 }
 
 // Revocations implements store.Revocations.
@@ -615,6 +631,11 @@ func (s *Store) RememberConsent(ctx context.Context, c store.Consent) error {
 	k := c.Key
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, r := range s.revs { // as CreateGrant
+		if (r.All || r.Subject == k.Subject) && r.Before.After(c.ApprovedAt) {
+			return store.ErrRevoked
+		}
+	}
 	c.Scopes = slices.Clone(c.Scopes)
 	s.consents[k] = c
 	return nil

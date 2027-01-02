@@ -417,23 +417,24 @@ func (b *Broker) revokeForRefusedCode(r *http.Request, clientID string, now time
 // revoke ends a grant (store and deny list) and logs why, on one line with attrs. The store write is
 // detached: a revocation detected on a request whose client then goes away, or that shutdown ends,
 // still reaches the store, so the grant ends on every replica and its refresh tokens stop, not only
-// its access tokens on this replica (#693). A store failure is logged: the deny list still ends the
-// grant's access tokens on this replica.
+// its access tokens on this replica (#693). A revocation the store fails is tried again (notRevoked).
 func (b *Broker) revoke(r *http.Request, clientID, grantID string, now time.Time, why string, attrs ...any) {
 	ctx, cancel := detached(r.Context())
 	defer cancel()
 	if err := b.cfg.Store.RevokeGrant(ctx, grantID, now); err != nil && !errors.Is(err, store.ErrNotFound) {
-		b.cfg.Log.ErrorContext(ctx, "revoking a grant failed", "error", err)
+		b.notRevoked(r, clientID, grantID, why, err)
+	} else {
+		b.revoked(r, clientID, grantID, why)
 	}
-	b.revoked(r, clientID, grantID, why)
 	b.cfg.Log.WarnContext(ctx, why, attrs...)
 }
 
 // revoked is the end of every revocation of one grant the broker names, once the store has revoked
-// the grant (or failed to, by the caller's policy): the deny list stops its access tokens now, and the
-// audit stream records why. Grants the cap ends go through evicted instead.
+// the grant: the deny list stops its access tokens now, the audit stream records why, and an earlier
+// try that failed needs no retry. Grants the cap ends go through evicted instead.
 func (b *Broker) revoked(r *http.Request, clientID, grantID, why string) {
 	b.deny.Add(grantID)
+	b.unsaved.remove(grantID)
 	b.cfg.Audit.Record(r, audit.Event{Name: audit.GrantRevoked, Outcome: audit.Success, Reason: why, ClientID: clientID, GrantID: grantID})
 }
 
@@ -541,7 +542,7 @@ const DetachedTimeout = 5 * time.Second
 // within seconds instead of when its client gives up (#1109). It is DetachedTimeout's value, so a
 // detached call is bounded the same. The server's background loops bound their store calls with it
 // too (#1180): the deny list's sync, the gateway's reading of the other replicas' changes, the
-// restore check and the shared rate limits' sweep.
+// restore check, the shared rate limits' sweep and the retry of failed revocations.
 const StoreCallTimeout = DetachedTimeout
 
 // detached is ctx without its end, bounded by DetachedTimeout, for a store call that must finish

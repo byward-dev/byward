@@ -67,6 +67,7 @@ var runCases = []struct {
 	{"RetryWithinGraceRotatesTheSuccessor", retryWithinGraceRotatesTheSuccessor},
 	{"RetryByAClockBehindTheRotationIsWithinTheGrace", retryByAClockBehindTheRotationIsWithinTheGrace},
 	{"ReuseRevokesTheGrant", reuseRevokesTheGrant},
+	{"ARotationPastMaxRotatedRevokesTheGrant", aRotationPastMaxRotatedRevokesTheGrant},
 	{"RotateRefusesBadRequests", rotateRefusesBadRequests},
 	{"RotateAndRevokeGrantNeverRestoreAGrant", rotateAndRevokeGrantNeverRestoreAGrant},
 	{"PutRefreshTokenIgnoresRotatedAt", putRefreshTokenIgnoresRotatedAt},
@@ -106,6 +107,7 @@ var runCases = []struct {
 	{"RefreshTokenReuseForgetsItsUsersConsentsForItsClient", refreshTokenReuseForgetsItsUsersConsentsForItsClient},
 	{"SetIdPTokensAfterARevocationNeverRestoresTheConsent", setIdPTokensAfterARevocationNeverRestoresTheConsent},
 	{"RevokeSubjectAndRevokeAllForgetConsentsBeforeTheCutOff", revokeSubjectAndRevokeAllForgetConsentsBeforeTheCutOff},
+	{"ARetainedCutOffRefusesEarlierConsents", aRetainedCutOffRefusesEarlierConsents},
 	{"CollectRemovesExpiredConsentsAndAnExpiredGrantForgetsNothing", collectRemovesExpiredConsentsAndAnExpiredGrantForgetsNothing},
 	{"CallsUnderAnEndedContextFailAndChangeNothing", callsUnderAnEndedContextFailAndChangeNothing},
 }
@@ -1025,6 +1027,69 @@ func retryByAClockBehindTheRotationIsWithinTheGrace(t *testing.T, s store.Store)
 	}
 }
 
+// A grant holding MaxRotated rotated tokens ends at its next rotation, a retry within the grace
+// included, as a reuse ends it (#1319). Only its own rotated tokens count, and only those whose idle
+// lifetime has not passed: Collect may not have deleted the others yet.
+func aRotationPastMaxRotatedRevokesTheGrant(t *testing.T, s store.Store) {
+	const most = 2
+	at := t0.Add(time.Minute)
+	rotate := func(old, next store.RefreshToken, now time.Time, limit int) error {
+		req := rotation(old, next, now)
+		req.MaxRotated = limit
+		return s.RotateRefreshToken(ctx, req)
+	}
+	// full is a grant that holds most rotated tokens and the current one, which it returns last.
+	full := func(t *testing.T, g string) []store.RefreshToken {
+		t.Helper()
+		mustCreate(t, s, grant(g, "tid:alice"))
+		toks := []store.RefreshToken{refresh(g, 1), refresh(g, 2), refresh(g, 3)}
+		must(t, s.PutRefreshToken(ctx, toks[0]))
+		must(t, rotate(toks[0], toks[1], at, most))
+		must(t, rotate(toks[1], toks[2], at, most))
+		return toks
+	}
+	full(t, "other") // its rotated tokens do not count for another grant
+	for _, tc := range []struct {
+		name string
+		old  int // which of full's tokens is presented
+	}{{"the current token", 2}, {"a retry within the grace", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := "full-" + tc.name
+			toks := full(t, g)
+			now := at.Add(time.Second)
+			wantErr(t, "the rotation at the limit", rotate(toks[tc.old], refresh(g, 4), now, most), store.ErrRotatedTooOften)
+			_, err := s.Grant(ctx, g)
+			wantErr(t, "the grant after it", err, store.ErrNotFound)
+			_, err = s.RefreshToken(ctx, refresh(g, 4).Hash, now)
+			wantErr(t, "the token it asked for", err, store.ErrNotFound)
+			revs, err := s.Revocations(ctx)
+			must(t, err)
+			if !slices.ContainsFunc(revs, func(r store.Revocation) bool { return r.GrantID == g && r.At.Equal(now) }) {
+				t.Fatalf("revocations %+v, want one of %s at %v", revs, g, now)
+			}
+		})
+	}
+	t.Run("a reuse is still a reuse", func(t *testing.T) {
+		toks := full(t, "reused")
+		wantErr(t, "the oldest token again", rotate(toks[0], refresh("reused", 4), at, most), store.ErrReused)
+	})
+	t.Run("without a limit", func(t *testing.T) {
+		toks := full(t, "unlimited")
+		must(t, rotate(toks[2], refresh("unlimited", 4), at, 0))
+	})
+	t.Run("idled out tokens do not count", func(t *testing.T) {
+		const g = "idled"
+		mustCreate(t, s, grant(g, "tid:alice"))
+		one, two := refresh(g, 1), refresh(g, 2)
+		one.IdleExpiresAt = at.Add(time.Minute)
+		must(t, s.PutRefreshToken(ctx, one))
+		must(t, rotate(one, two, at, most))
+		must(t, rotate(two, refresh(g, 3), at, most))
+		must(t, rotate(refresh(g, 3), refresh(g, 4), one.IdleExpiresAt, most)) // the first no longer counts
+		wantErr(t, "with two that count", rotate(refresh(g, 4), refresh(g, 5), one.IdleExpiresAt, most), store.ErrRotatedTooOften)
+	})
+}
+
 func reuseRevokesTheGrant(t *testing.T, s store.Store) {
 	// again rotates a token, then presents it once more by a clock that differs from the rotation's by
 	// after; below 0, one behind it.
@@ -1878,6 +1943,34 @@ func revokeSubjectAndRevokeAllForgetConsentsBeforeTheCutOff(t *testing.T, s stor
 	if remembered(t, s, bob) || !remembered(t, s, late) {
 		t.Fatal("revoke-all must forget exactly the consents approved before the cut-off")
 	}
+}
+
+// An Allow in flight when revoke-user or revoke-all ran is not remembered afterwards (#1319), and a
+// consent already there stays as it was. As cutOffRefusesLaterCreatedEarlierGrants.
+func aRetainedCutOffRefusesEarlierConsents(t *testing.T, s store.Store) {
+	cut := t0.Add(time.Hour)
+	approved := func(subject string, at time.Time) store.Consent {
+		c := consent("g1", subject, "https://app.example/cb")
+		c.ApprovedAt, c.ExpiresAt = at, at.Add(30*24*time.Hour)
+		return c
+	}
+	revokeSubject(t, s, "tid:alice", cut.In(otherZone), cut)
+	wantErr(t, "RememberConsent covered by a subject's cut-off", s.RememberConsent(ctx, approved("tid:alice", cut.Add(-tick))), store.ErrRevoked)
+	if remembered(t, s, approved("tid:alice", cut)) {
+		t.Fatal("the refused consent was stored")
+	}
+	must(t, s.RememberConsent(ctx, approved("tid:bob", cut.Add(-tick))))
+	kept := approved("tid:alice", cut) // not before the cut-off
+	must(t, s.RememberConsent(ctx, kept))
+	wantErr(t, "RememberConsent over a later consent", s.RememberConsent(ctx, approved("tid:alice", cut.Add(-tick))), store.ErrRevoked)
+	if got, err := s.Consent(ctx, kept.Key); err != nil || !got.ApprovedAt.Equal(cut) {
+		t.Fatalf("the consent after a refused replacement = %+v, %v; want the one approved at %v", got, err, cut)
+	}
+
+	must(t, s.RevokeAll(ctx, cut.Add(time.Minute), cut.Add(time.Minute)))
+	wantErr(t, "RememberConsent covered by a cut-off for all", s.RememberConsent(ctx, approved("tid:carol", cut)), store.ErrRevoked)
+	must(t, s.Collect(ctx, cut.Add(time.Minute+store.CutOffRetention)))
+	must(t, s.RememberConsent(ctx, approved("tid:carol", cut))) // only retained cut-offs count
 }
 
 func collectRemovesExpiredConsentsAndAnExpiredGrantForgetsNothing(t *testing.T, s store.Store) {
