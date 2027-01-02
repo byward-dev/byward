@@ -31,13 +31,6 @@ func TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy(t *te
 	status := func(code int) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
 	}
-	silent := func( // as the upstream that does not answer in time in mcpaudit_test.go (a 2nd copy)
-		_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-time.After(10 * time.Second):
-		}
-	}
 	large := map[string]any{"pad": strings.Repeat("x", 64<<10)}
 	for _, tc := range []struct {
 		name     string
@@ -49,8 +42,8 @@ func TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy(t *te
 		{"401", status(http.StatusUnauthorized), nil, "upstream_refused", "rejected the proxy's credentials"},
 		{"403", status(http.StatusForbidden), nil, "upstream_refused", "denied this request"},
 		{"403 to a large call", status(http.StatusForbidden), large, "upstream_refused", "The upstream b is temporarily unavailable"},
-		{"a timeout", silent, nil, "upstream_timeout", "did not answer in time"},
-		{"a timeout of a large call", silent, large, "upstream_timeout", "The upstream b is temporarily unavailable"},
+		{"a timeout", answersLate, nil, "upstream_timeout", "did not answer in time"},
+		{"a timeout of a large call", answersLate, large, "upstream_timeout", "The upstream b is temporarily unavailable"},
 		{"a stdio process that exits", nil, map[string]any{"crash": true}, "upstream_exited", "upstream process exited"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,12 +245,24 @@ func TestAGatewayCallWithNoDownstreamTokenIsAuditedAsRefusedOne(t *testing.T) {
 	e.fake.Set(fakeidp.WithTokenLifetime(20 * time.Second)) // too short to be cached, so the call exchanges again
 	readAnswer(t, e.modern(access, "tools/list", ""))
 	e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.ConsentRequired))
-	w := e.modern(access, "tools/call", "b_y")
-	recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
-	if !strings.Contains(w.Body.String(), `"resultType":"complete"`) {
-		t.Errorf("the client got %s, want a complete result (#1359)", w.Body)
-	}
-	if r := recs[len(recs)-1]; w.Code != http.StatusOK || r["outcome"] != audit.Failure || r["reason"] != "downstream_token_refused" || r["upstream"] != "b" || r["mcp_tool"] != "y" {
-		t.Errorf("answered %d, record %v; want 200 and a failure, downstream_token_refused, upstream b, mcp_tool y", w.Code, r)
+	for _, c := range []struct{ pad, told string }{
+		{"", "admin"},
+		{strings.Repeat("x", 64<<10), "The upstream b is temporarily unavailable; try again later."}, // over the relay's copy of a body; it was not sent (#1373)
+	} {
+		seen := len(auditRecords(t, e.logs.String(), audit.MCPRequestHandled))
+		w := e.modern(access, "tools/call", "b_y", func(p map[string]any) { p["arguments"] = map[string]any{"pad": c.pad} })
+		if !strings.Contains(w.Body.String(), `"resultType":"complete"`) {
+			t.Errorf("the client got %s, want a complete result (#1359)", w.Body)
+		}
+		recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)[seen:]
+		if len(recs) != 1 {
+			t.Fatalf("a call with %d bytes of arguments: records %v, want one", len(c.pad), recs)
+		}
+		if r := recs[0]; w.Code != http.StatusOK || r["outcome"] != audit.Failure || r["reason"] != "downstream_token_refused" || r["upstream"] != "b" || r["mcp_tool"] != "y" {
+			t.Errorf("answered %d, record %v; want 200 and a failure, downstream_token_refused, upstream b, mcp_tool y", w.Code, r)
+		}
+		if !strings.Contains(w.Body.String(), c.told) {
+			t.Errorf("the client got %s, want %q in it", w.Body, c.told)
+		}
 	}
 }

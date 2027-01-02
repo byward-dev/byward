@@ -524,6 +524,16 @@ decides something):
    - _Amended 2026-12-12 (#917):_ availability is checked after the name is found in the caller's
      visible catalogue (§20), so a refused tool on a left-out upstream answers `-32602`, not "temporarily
      unavailable", which would reveal it.
+   - _Amended 2027-01-01 (#1373):_ a `tools/call` its upstream may have run is answered "temporarily
+     unavailable; the call may have run: check before calling again", since a tool may act and calling it
+     again may act twice. Only one known not to have run says "try again later": its upstream was left out
+     of the list, byward's own cap refused it, its upstream's era could not be probed, no connection,
+     process, session, downstream token or identity assertion could be had for it, the upstream refused it
+     (401 or 403, or `-32022` naming the versions it supports: it refused the one byward chose), or answered
+     404 for a session it had ended (for a stdio upstream byward answers it, and only for a call its process
+     got no part of, #1403). What byward cannot tell counts as run. `prompts/get` and `resources/read` only
+     read, so they always say "try again later", a resumed one (§3 as amended) included. `data` and the
+     audit's reason (§15) do not change.
    - Discovery and lists have their own short timeouts, apart from the call timeout. byward retries in
      the background with backoff, always advertises `listChanged`, and sends it when the upstream
      recovers.
@@ -542,7 +552,7 @@ decides something):
      client gets 200, since 404 ends its session, and for `-32021`, and a tool's `-32020`, which it can do
      nothing about, a message in words. Any other error with 400 or 404 stays a failure: passed on, a 400
      without a modern error could make a client take the whole gateway for a 2025-11-25 server. So does
-     `-32022`, with 200 or 400: it refuses the version byward chose, not the client's. An error that came
+     `-32022`, with any status: it refuses the version byward chose, not the client's. An error that came
      with 401 or 403 is byward's answer in the upstream's place (`upstream_refused`, §15): it keeps its 200,
      whatever its code.
    - An On-Behalf-Of exchange the IdP refuses affects only that user.

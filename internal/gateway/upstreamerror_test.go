@@ -29,6 +29,9 @@ func answering(method string, status int, body string, byward bool) http.Handler
 
 const upstreamError = `{"jsonrpc":"2.0","id":1,"error":{"code":%d,"message":"no","data":{"k":"v"}}}`
 
+// refusedVersion is a 2026-07-28 server's refusal of the version a request names.
+const refusedVersion = `{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"no","data":{"supported":["2025-11-25"],"requested":"2026-07-28"}}}`
+
 // calls is a call of each kind's one item at answering, as parkKinds (park_test.go) is at its upstream.
 var calls = []struct {
 	k      *Kind
@@ -92,30 +95,39 @@ func TestAnyOtherHTTPErrorIsTheUpstreamBeingUnavailable(t *testing.T) {
 		body   string
 		byward bool
 		reason string
+		notRun bool // its client is told to try again: the upstream is known not to have run the call (#1373)
 	}{
-		{"no JSON", 400, "secret upstream text", false, FailedUnavailable},
-		{"a JSON object that is no JSON-RPC answer", 400, `{"error":"bad"}`, false, FailedUnavailable},
-		{"an error without the request's id", 400, strings.Replace(invalid, `"id":1`, `"id":null`, 1), false, FailedUnavailable},
-		{"a result", 400, `{"jsonrpc":"2.0","id":1,"result":{}}`, false, FailedUnavailable},
-		{"a code MCP gives no status", 400, fmt.Sprintf(upstreamError, -32000), false, FailedUnavailable},
-		{"-32601 with 400", 400, fmt.Sprintf(upstreamError, -32601), false, FailedUnavailable},
-		{"a null error", 400, `{"jsonrpc":"2.0","id":1,"error":null}`, false, FailedUnavailable},
-		{"an error that is no object", 400, `{"jsonrpc":"2.0","id":1,"error":"no"}`, false, FailedUnavailable},
-		{"an error without a code", 400, `{"jsonrpc":"2.0","id":1,"error":{"message":"no"}}`, false, FailedUnavailable},
-		{"unsupported version with 200", 200, fmt.Sprintf(upstreamError, -32022), false, FailedUnavailable},
-		{"another code with 404", 404, invalid, false, FailedUnavailable},
-		{"401", 401, invalid, false, FailedUnavailable},
-		{"500", 500, invalid, false, FailedUnavailable},
-		{"unsupported version", 400, fmt.Sprintf(upstreamError, -32022), false, FailedUnavailable},
-		{"over the byte bound", 400, strings.Replace(invalid, `"no"`, `"`+strings.Repeat("x", 1<<20)+`"`, 1), false, FailedUnavailable},
-		{"byward's own", 400, invalid, true, answer.FailedRefused},
+		{"no JSON", 400, "secret upstream text", false, FailedUnavailable, false},
+		{"a JSON object that is no JSON-RPC answer", 400, `{"error":"bad"}`, false, FailedUnavailable, false},
+		{"an error without the request's id", 400, strings.Replace(invalid, `"id":1`, `"id":null`, 1), false, FailedUnavailable, false},
+		{"a result", 400, `{"jsonrpc":"2.0","id":1,"result":{}}`, false, FailedUnavailable, false},
+		{"a code MCP gives no status", 400, fmt.Sprintf(upstreamError, -32000), false, FailedUnavailable, false},
+		{"-32601 with 400", 400, fmt.Sprintf(upstreamError, -32601), false, FailedUnavailable, false},
+		{"a null error", 400, `{"jsonrpc":"2.0","id":1,"error":null}`, false, FailedUnavailable, false},
+		{"an error that is no object", 400, `{"jsonrpc":"2.0","id":1,"error":"no"}`, false, FailedUnavailable, false},
+		{"an error without a code", 400, `{"jsonrpc":"2.0","id":1,"error":{"message":"no"}}`, false, FailedUnavailable, false},
+		{"unsupported version with 200", 200, refusedVersion, false, FailedUnavailable, true},
+		{"unsupported version with 500", 500, refusedVersion, false, FailedUnavailable, true},
+		{"-32022 naming no version", 400, fmt.Sprintf(upstreamError, -32022), false, FailedUnavailable, false},
+		{"-32022 naming no version, with 200", 200, fmt.Sprintf(upstreamError, -32022), false, FailedUnavailable, false},
+		{"-32022 with an empty list of versions", 400, strings.Replace(refusedVersion, `"2025-11-25"`, "", 1), false, FailedUnavailable, false},
+		{"another code with 404", 404, invalid, false, FailedUnavailable, false},
+		{"401", 401, invalid, false, FailedUnavailable, false},
+		{"500", 500, invalid, false, FailedUnavailable, false},
+		{"unsupported version", 400, refusedVersion, false, FailedUnavailable, true},
+		{"over the byte bound", 400, strings.Replace(invalid, `"no"`, `"`+strings.Repeat("x", 1<<20)+`"`, 1), false, FailedUnavailable, false},
+		{"byward's own", 400, invalid, true, answer.FailedRefused, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g, ev := newGateway(t, time.Now)
 			setUpstreams(g, Upstream{Name: "a", Handler: answering("tools/call", c.status, c.body, c.byward)})
 			status, out := post(g, "tools/call", `"name":"a_x"`, time.Time{})
-			if status != http.StatusOK || !strings.Contains(fmt.Sprint(out["result"]), "The upstream a is temporarily unavailable") {
-				t.Errorf("%d %v, want 200 and that a is unavailable", status, out)
+			want := "The upstream a is temporarily unavailable; " + toldRan(Tools)
+			if c.notRun {
+				want = "The upstream a is temporarily unavailable; try again later."
+			}
+			if status != http.StatusOK || !strings.Contains(fmt.Sprint(out["result"]), want) {
+				t.Errorf("%d %v, want 200 and %q", status, out, want)
 			}
 			if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + c.reason}) {
 				t.Errorf("Failed was told %q, want %s once", failed, c.reason)

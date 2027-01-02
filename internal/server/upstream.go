@@ -26,6 +26,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/tokensocket"
 	"github.com/byward-dev/byward/internal/tracing"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 	"github.com/byward-dev/byward/internal/upstream/relay"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
@@ -433,6 +434,7 @@ func withAssertion(m *assertion.Minter, log *slog.Logger, next http.Handler) htt
 		}
 		if !ok || err != nil {
 			log.ErrorContext(r.Context(), "the identity assertion could not be minted; request refused", "error", err)
+			answer.MarkNotRun(r.Context())
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}

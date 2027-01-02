@@ -132,12 +132,7 @@ func TestEveryAdmittedRequestToAnHTTPUpstreamIsAuditedOnceWithItsUserAndAssertio
 			upstream: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
 			status:   http.StatusBadGateway, outcome: audit.Failure, reason: "upstream_refused", reached: true},
 		{name: "the upstream does not answer in time", env: []string{"BYWARD_UPSTREAM_HEADER_TIMEOUT=1s"},
-			upstream: func(_ http.ResponseWriter, r *http.Request) {
-				select {
-				case <-r.Context().Done():
-				case <-time.After(10 * time.Second):
-				}
-			}, status: http.StatusOK, outcome: audit.Failure, reason: "upstream_timeout", minMS: 1000, reached: true},
+			upstream: answersLate, status: http.StatusOK, outcome: audit.Failure, reason: "upstream_timeout", minMS: 1000, reached: true},
 		// Not the request's failure, as the request line logs none (docs/reference/observability.md).
 		{name: "the client goes away", gone: true, status: 499, outcome: audit.Success, reached: true},
 		// Refused by the proxy after Guard: still audited, with no assertion minted.
@@ -524,5 +519,13 @@ func TestARequestItsClientLeavesAfterBywardAnsweredItIsNoFailure(t *testing.T) {
 		if recs := auditRecords(t, logs.String(), audit.MCPRequestHandled); len(recs) != 1 || recs[0]["outcome"] != outcome || recs[0]["reason"] != reason {
 			t.Errorf("client leaves %v: records %v; want one, outcome %v, reason %v", leaves, recs, outcome, reason)
 		}
+	}
+}
+
+// answersLate answers nothing within an upstream timeout of a few seconds.
+func answersLate(_ http.ResponseWriter, r *http.Request) {
+	select {
+	case <-r.Context().Done():
+	case <-time.After(10 * time.Second):
 	}
 }

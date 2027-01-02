@@ -181,6 +181,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 	c := b.connFor(key, p, id)
 	modern, err := b.speaksModern(r.Context(), c, id.user())
 	if err != nil { // the probe never reached a verdict: a failure of the process, as for any Send
+		answer.MarkNotRun(r.Context())
 		upstreamFailed(w, r, c.log, relayFailed, err)
 		return
 	}

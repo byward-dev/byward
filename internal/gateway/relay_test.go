@@ -603,8 +603,8 @@ func TestACallAnsweredAtAnotherReplicaThatFailsIsReportedAsFailedThere(t *testin
 				state := inputRequired(t, served(owner, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
 				out := served(other, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`))
 				unavailableIn(t, pk, out, ev)
-				if b, _ := json.Marshal(out); !strings.Contains(string(b), "the call may have run") {
-					t.Errorf("answered %s, want that the call may have run", b)
+				if b, _ := json.Marshal(out); !strings.Contains(string(b), toldRan(pk.k)) {
+					t.Errorf("answered %s, want %q in it", b, toldRan(pk.k))
 				}
 				if routed, refused := ev.recorded(&ev.routed), ev.takeStateRefused(); !slices.Equal(routed, []string{"l/" + pk.own}) || len(refused) != 0 {
 					t.Errorf("told Routed %q and StateRefused %q, want [l/%s] and nothing", routed, refused, pk.own)
@@ -631,8 +631,8 @@ func TestACallWhoseRoundTheStoreFailsToSpendIsUnavailableAndStaysParked(t *testi
 			}
 			out := served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`))
 			unavailableIn(t, pk, out, ev)
-			if b, _ := json.Marshal(out); !strings.Contains(string(b), "the call may have run") { // the same answer may wait in the store, relayed
-				t.Errorf("answered %s, want that the call may have run", b)
+			if b, _ := json.Marshal(out); !strings.Contains(string(b), toldRan(pk.k)) { // the same answer may wait in the store, relayed
+				t.Errorf("answered %s, want %q in it", b, toldRan(pk.k))
 			}
 			if refused := ev.takeStateRefused(); len(refused) != 0 || len(l.Answered()) != 0 {
 				t.Errorf("told StateRefused %q, and the upstream got %d answers; want neither", refused, len(l.Answered()))

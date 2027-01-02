@@ -16,28 +16,46 @@ import (
 // request is answered the way a refusal is (ADR-0025): every non-2xx status breaks some client.
 // A streamed response is not limited once its headers have arrived.
 
-type wroteKey struct{}
+type sentKey struct{}
 
-// traceWrite records in ctx when the request has been fully written to the upstream. Dial and TLS
-// handshake timeouts happen before that and stay a 502 like any unreachable upstream; after it the
-// response-header timeout is the only transport timeout that can fire.
-func traceWrite(ctx context.Context) context.Context {
-	wrote := new(atomic.Bool)
-	ctx = context.WithValue(ctx, wroteKey{}, wrote)
-	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(i httptrace.WroteRequestInfo) {
-		if i.Err == nil {
-			wrote.Store(true)
-		}
-	}})
+// sent is how far a request got towards the upstream.
+type sent struct {
+	conn  atomic.Bool // its last attempt had a connection, so part of it may have arrived
+	wrote atomic.Bool // it was fully written
+}
+
+// traceSent records in ctx how far the request gets towards the upstream. Dial and TLS
+// handshake timeouts happen before it has a connection and stay a 502 like any unreachable upstream;
+// once it is fully written the response-header timeout is the only transport timeout that can fire.
+func traceSent(ctx context.Context) context.Context {
+	s := &sent{}
+	return httptrace.WithClientTrace(context.WithValue(ctx, sentKey{}, s), &httptrace.ClientTrace{
+		// Each attempt asks for a connection. The transport makes another one only for a request it knows
+		// the upstream did not take, or one it may repeat, which a POST is only with the client's own
+		// Idempotency-Key or X-Idempotency-Key, which a gateway resource never passes on.
+		GetConn: func(string) { s.conn.Store(false) },
+		GotConn: func(httptrace.GotConnInfo) { s.conn.Store(true) },
+		WroteRequest: func(i httptrace.WroteRequestInfo) {
+			if i.Err == nil {
+				s.wrote.Store(true)
+			}
+		},
+	})
+}
+
+// neverSent reports whether the request traced in ctx never had a connection to the upstream.
+func neverSent(ctx context.Context) bool {
+	s, _ := ctx.Value(sentKey{}).(*sent)
+	return s != nil && !s.conn.Load()
 }
 
 // isHeaderTimeout reports whether err is the response-header timeout: a timeout (HTTP/1 and HTTP/2
 // both report it as a net.Error with Timeout) after the request was written, while the client
 // still waits.
 func isHeaderTimeout(ctx context.Context, err error) bool {
-	wrote, _ := ctx.Value(wroteKey{}).(*atomic.Bool)
+	s, _ := ctx.Value(sentKey{}).(*sent)
 	var ne net.Error
-	return wrote != nil && wrote.Load() && errors.As(err, &ne) && ne.Timeout() && ctx.Err() == nil
+	return s != nil && s.wrote.Load() && errors.As(err, &ne) && ne.Timeout() && ctx.Err() == nil
 }
 
 // answerTimeout answers a request whose upstream did not answer in time. The transport starts

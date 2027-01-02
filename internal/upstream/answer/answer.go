@@ -14,8 +14,16 @@ import (
 	"github.com/byward-dev/byward/internal/plainjson"
 )
 
-// TimeoutMessage is the message of an upstream that did not answer in time (ADR-0018 §7).
-const TimeoutMessage = "The upstream MCP server did not answer in time; try again later, or ask your operator."
+// The message of an upstream that did not answer in time (ADR-0018 §7): a tools/call it may have run
+// gets TimeoutRanMessage, any other request TimeoutMessage.
+const (
+	TimeoutMessage    = "The upstream MCP server did not answer in time; try again later, or ask your operator."
+	TimeoutRanMessage = "The upstream MCP server did not answer in time; " + MayHaveRun + ", or ask your operator."
+)
+
+// MayHaveRun is what a client is told of a tools/call that its upstream may have run, in place of
+// "try again later": a tool may act, so calling it again may act twice (#1373).
+const MayHaveRun = "the call may have run: check before calling again"
 
 // JSONRPC answers the request with method and id with msg: a tools/call gets a tool result with
 // isError (the spec's tool execution error, which reaches the model in every client); anything else
@@ -61,9 +69,44 @@ func Encode(v any) []byte {
 }
 
 // Timeout answers the request with method and id whose upstream did not answer in time
-// (ADR-0018 §7): the same answer from the HTTP relay and the stdio bridge.
+// (ADR-0018 §7): the same answer from the HTTP relay and the stdio bridge. Both time a request only
+// once it went to the upstream, so a tools/call may have run.
 func Timeout(method string, id json.RawMessage) []byte {
-	return JSONRPC(method, id, TimeoutMessage, map[string]bool{"upstreamTimeout": true})
+	msg := TimeoutMessage
+	if method == "tools/call" {
+		msg = TimeoutRanMessage
+	}
+	return JSONRPC(method, id, msg, map[string]bool{"upstreamTimeout": true})
+}
+
+// notRunKey marks a request whose sender asked to learn whether its upstream is known not to have run
+// it (WatchNotRun).
+type notRunKey struct{}
+
+// MarkNotRun records, for a request whose sender asked (WatchNotRun), that its upstream did not run
+// it: it was never sent, or the upstream refused it with 401 or 403. Only a path that knows this calls
+// it: a request nobody marked may have run.
+func MarkNotRun(ctx context.Context) {
+	mark(ctx, notRunKey{})
+}
+
+// WatchNotRun returns ctx for a request that notRun then reports as known not to have run
+// (MarkNotRun).
+func WatchNotRun(ctx context.Context) (_ context.Context, notRun func() bool) {
+	return watch(ctx, notRunKey{})
+}
+
+// watch returns ctx for a request that marked then reports as marked under key (mark).
+func watch(ctx context.Context, key any) (_ context.Context, marked func() bool) {
+	m := &atomic.Bool{}
+	return context.WithValue(ctx, key, m), m.Load
+}
+
+// mark marks the request of ctx under key, if its sender watches for it (watch).
+func mark(ctx context.Context, key any) {
+	if m, ok := ctx.Value(key).(*atomic.Bool); ok {
+		m.Store(true)
+	}
 }
 
 // busyKey marks a request whose sender asked to learn whether byward's own cap refused it (WatchBusy).
@@ -74,17 +117,15 @@ type busyKey struct{}
 // asked (WatchBusy) learns that this cap refused it, not the upstream: an upstream's own 503 never
 // comes through here (#1053).
 func Busy(w http.ResponseWriter, r *http.Request, retryAfter string) {
-	if refused, ok := r.Context().Value(busyKey{}).(*atomic.Bool); ok {
-		refused.Store(true)
-	}
+	mark(r.Context(), busyKey{})
+	MarkNotRun(r.Context())
 	w.Header().Set("Retry-After", retryAfter)
 	http.Error(w, "upstream busy", http.StatusServiceUnavailable)
 }
 
 // WatchBusy returns ctx for a request whose refusal by byward's own cap busy then reports (Busy).
 func WatchBusy(ctx context.Context) (_ context.Context, busy func() bool) {
-	refused := &atomic.Bool{}
-	return context.WithValue(ctx, busyKey{}, refused), refused.Load
+	return watch(ctx, busyKey{})
 }
 
 // Unwatched returns ctx for a request of byward's own that a watched request sends on its way
@@ -118,9 +159,7 @@ type proxyAnswerKey struct{}
 // reason is why the request failed (a Failed* reason), for the sender that asked for it
 // (WatchFailure), since the answer's status may be 200; empty for one that is no failure.
 func MarkProxyAnswer(ctx context.Context, reason string) {
-	if ours, ok := ctx.Value(proxyAnswerKey{}).(*atomic.Bool); ok {
-		ours.Store(true)
-	}
+	mark(ctx, proxyAnswerKey{})
 	if failed, ok := ctx.Value(failureKey{}).(*atomic.Value); ok && reason != "" {
 		failed.Store(reason)
 	}
@@ -151,6 +190,5 @@ func WatchFailure(ctx context.Context) (_ context.Context, failure func() string
 // WatchProxyAnswer returns ctx for a request whose answer by byward itself proxyAnswer then reports
 // (MarkProxyAnswer).
 func WatchProxyAnswer(ctx context.Context) (_ context.Context, proxyAnswer func() bool) {
-	ours := &atomic.Bool{}
-	return context.WithValue(ctx, proxyAnswerKey{}, ours), ours.Load
+	return watch(ctx, proxyAnswerKey{})
 }

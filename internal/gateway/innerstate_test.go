@@ -222,7 +222,7 @@ func TestAnUpstreamsStateWithoutBywardsPrefixReachesTheClientAsWritten(t *testin
 }
 
 // A call whose upstream's state can't be sealed is answered unavailable: the client is not asked for an
-// answer that nothing could take. Its box is the 2nd copy of TestACallThatCannotBeParkedIsUnavailable's.
+// answer that nothing could take. Its upstream got the call, so the client is not told to try again (#1373). Its box is the 2nd copy of TestACallThatCannotBeParkedIsUnavailable's.
 func TestAStateThatCannotBeSealedIsAnsweredUnavailable(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	g, ev := inFront(t, clock, asking("byw_rs_theirs"), func(c *Config) {
@@ -233,8 +233,8 @@ func TestAStateThatCannotBeSealedIsAnsweredUnavailable(t *testing.T) {
 		c.Parks.Box = box
 	})
 	out := served(g, "tid:oid", "tools/call", `"name":"o_x"`)
-	if res, _ := out["result"].(map[string]any); res["isError"] != true || !strings.Contains(callText(res), "temporarily unavailable") {
-		t.Errorf("answered %v, want the upstream unavailable", out)
+	if res, _ := out["result"].(map[string]any); res["isError"] != true || !strings.Contains(callText(res), "temporarily unavailable; "+toldRan(Tools)) {
+		t.Errorf("answered %v, want the upstream unavailable and the call one that may have run", out)
 	}
 	if got := ev.recorded(&ev.failed); !slices.Equal(got, []string{"tool " + FailedUnavailable}) {
 		t.Errorf("Failed was told %q, want [tool %s]", got, FailedUnavailable)

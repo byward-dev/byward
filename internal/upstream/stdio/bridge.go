@@ -277,6 +277,7 @@ func (b *Bridge) startFailed(w http.ResponseWriter, r *http.Request, id Identity
 		answer.Busy(w, r, busyRetryAfter)
 		return
 	}
+	answer.MarkNotRun(r.Context())
 	upstreamFailed(w, r, b.c.Log, "cannot start the upstream process", err)
 }
 

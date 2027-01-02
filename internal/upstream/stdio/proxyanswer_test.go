@@ -11,7 +11,8 @@ import (
 
 // The bridge marks the answers it writes for a process that did not answer or exited as byward's own
 // (answer.WatchProxyAnswer), and never the process's own answer: the gateway reads no era from one
-// (#1205). Each says why the request failed, for the audit (answer.WatchFailure, #1261).
+// (#1205). Each says why the request failed, for the audit (answer.WatchFailure, #1261). None is marked
+// as not run: its process got it (#1373).
 func TestTheBridgeMarksTheAnswersItWritesForASilentOrExitedProcessAsBywards(t *testing.T) {
 	const legacyHold, legacyCrash = `{"jsonrpc":"2.0","id":5,"method":"hold"}`, `{"jsonrpc":"2.0","id":5,"method":"crash"}`
 	silentInit := func(c *Config) { c.Command = []string{fakeBin, "-mcp", "-init=hold"} }
@@ -34,6 +35,7 @@ func TestTheBridgeMarksTheAnswersItWritesForASilentOrExitedProcessAsBywards(t *t
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, byward := answer.WatchProxyAnswer(context.Background())
 			ctx, failure := answer.WatchFailure(ctx)
+			ctx, notRun := answer.WatchNotRun(ctx)
 			var b *bridgeHarness
 			var r *http.Request
 			if tc.modern {
@@ -59,6 +61,9 @@ func TestTheBridgeMarksTheAnswersItWritesForASilentOrExitedProcessAsBywards(t *t
 			}
 			if want := tc.failed != ""; byward() != want || failure() != tc.failed {
 				t.Errorf("marked as byward's own: %v, failed as %q; want %v, %q; answer %s", byward(), failure(), want, tc.failed, w.Body)
+			}
+			if notRun() {
+				t.Error("marked as not run, though its process got it")
 			}
 		})
 	}
@@ -99,6 +104,7 @@ func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *te
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			ctx, failure := answer.WatchFailure(ctx)
+			ctx, notRun := answer.WatchNotRun(ctx)
 			w := newGatedWriter(2) // holds the write of the process's question
 			w.fail = tc.fail
 			done := make(chan struct{})
@@ -117,6 +123,9 @@ func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *te
 			<-done
 			if got := failure(); got != tc.want {
 				t.Errorf("failed as %q, want %q", got, tc.want)
+			}
+			if notRun() {
+				t.Error("marked as not run, though its process got it")
 			}
 		})
 	}
