@@ -324,8 +324,10 @@ func TestACallThatSeesARecoveryFirstTellsItsCallerOnce(t *testing.T) {
 		}
 		heardRecovery(t, "after her calls", "alice", subs["alice"], 1)
 
+		postAs(g, "user", "bob", "tools/list", "", time.Time{}) // complete
 		b.failNext(1)
 		postAs(g, "user", "alice", "tools/list", "", time.Time{})
+		time.Sleep(g.c.CacheFor) // bob's call has b listed again
 		callResult(g, "bob", "b_y", time.Time{})
 		synctest.Wait()
 		heardRecovery(t, "after bob's first call", "alice", subs["alice"], 1)
