@@ -153,7 +153,7 @@ func (g *Gateway) retryOnce(req request, k *Kind, u Upstream) error {
 
 // recovered announces that upstream answered a list of k again (§5: byward sends list_changed when
 // the upstream recovers) to every caller whose list of it failed on this replica, and to retried, the
-// caller whose retry it answered and cached ("" for none), whose new list stays. Each caller is told
+// caller whose retry, or call, it answered and cached ("" for none), whose new list stays. Each caller is told
 // of its own list only (§10, invariant 13); a caller whose list failed on another replica is told by
 // that replica, when it sees the upstream answer. Every caller's streams here are told before the first
 // write to the store, which may be slow (#1430).

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -223,4 +224,111 @@ func TestParallelCallsShareAListWithTheSameNames(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A client whose last list left the upstream out is told once it is back, whoever sees it first: another caller,
+// the retry, or a call of its own, and however these overlap. No list is used without asking again once a newer
+// one was answered (#1413).
+func TestARecoveryReachesAClientWhoeverSeesItFirst(t *testing.T) {
+	for seed := range uint64(400) {
+		t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rng := rand.New(rand.NewPCG(1414, seed)) //nolint:gosec // a schedule, not a secret
+				var mu sync.Mutex
+				pick := func(n int) int {
+					mu.Lock()
+					defer mu.Unlock()
+					return rng.IntN(n)
+				}
+				within := func(d time.Duration) time.Duration { return time.Duration(pick(int(d))) } // so no two things happen at one time
+				var down atomic.Bool
+				var failed atomic.Int32
+				version, heard := 0, 0
+				g, serve, _ := slowGateway(t, func(int) (before, after time.Duration, fails bool) {
+					if down.Load() {
+						failed.Add(1)
+						return within(20 * time.Millisecond), within(20 * time.Millisecond), true
+					}
+					return within(20 * time.Millisecond), within(20 * time.Millisecond), false
+				})
+				g.c.RetryFirst, g.c.RetryMax = 30*time.Millisecond+within(time.Millisecond), 60*time.Millisecond
+				told := subscribeEach(t, g, "alice")["alice"]
+				short := false // alice's last list left b out
+				for range 12 {
+					do := pick(7)
+					time.AfterFunc(within(200*time.Millisecond), func() {
+						switch do {
+						case 0, 1:
+							_, out := postAs(g, "user", "alice", "tools/list", "", time.Time{})
+							mu.Lock()
+							short = len(listed(t, Tools, out)) == 1
+							mu.Unlock()
+							received(told)
+						case 2:
+							callResult(g, "alice", "a_x", time.Time{})
+						case 3:
+							postAs(g, "user", "bob", "tools/list", "", time.Time{})
+						case 4:
+							mu.Lock()
+							version++
+							serve("b", "v"+strconv.Itoa(version))
+							if version%2 == 0 {
+								heard = version
+								g.lists.expire("user\x00alice", "b", Tools)
+							}
+							mu.Unlock()
+						default:
+							down.Store(!down.Load())
+						}
+					})
+				}
+				time.Sleep(200 * time.Millisecond)
+				down.Store(false)
+				time.Sleep(within(50 * time.Millisecond))
+				if pick(2) == 0 {
+					callResult(g, "alice", "a_x", time.Time{})
+				}
+				time.Sleep(10 * time.Second) // the retry has answered
+				mu.Lock()
+				defer mu.Unlock()
+				n := len(received(told))
+				if short && n == 0 {
+					t.Error("alice's last list left b out, and her client was not told that b is back")
+				}
+				if failed.Load() == 0 && n != 0 {
+					t.Errorf("b never failed, and alice's client was told %d times that it is back", n)
+				}
+				if l := g.lists.get(listKey{"user\x00alice", "b", Tools}); l != nil && l.ok && !l.at.IsZero() {
+					if v, _ := strconv.Atoi(l.items[0].name[1:]); v < heard {
+						t.Errorf("version %d is used without asking again, though version %d was heard of", v, heard)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A call that is the first to see an upstream answer again tells its own caller, whose client still has the list
+// without it, once; another caller's call, whose list was complete, tells no one else (#1413).
+func TestACallThatSeesARecoveryFirstTellsItsCallerOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway, fails: 1}
+		g := lateGateway(t, b)
+		g.c.Resource, g.c.Changes = "g", NewHub()
+		subs := subscribeEach(t, g, "alice", "bob")
+		postAs(g, "user", "alice", "tools/list", "", time.Time{})
+		time.Sleep(g.c.CacheFor) // no retry came in between
+		for range 2 {
+			callResult(g, "alice", "b_y", time.Time{})
+			synctest.Wait()
+		}
+		heardRecovery(t, "after her calls", "alice", subs["alice"], 1)
+
+		b.failNext(1)
+		postAs(g, "user", "alice", "tools/list", "", time.Time{})
+		callResult(g, "bob", "b_y", time.Time{})
+		synctest.Wait()
+		heardRecovery(t, "after bob's first call", "alice", subs["alice"], 1)
+		heardRecovery(t, "after bob's first call", "bob", subs["bob"], 0)
+	})
 }

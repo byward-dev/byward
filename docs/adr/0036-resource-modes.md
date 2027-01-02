@@ -787,8 +787,8 @@ decides something):
         that there was one, but not which of them is newer: neither the order the fetches began in nor the one
         they ended in tells. So the cached list is then stale too, and the last good list is that of the
         fetch that began last. A late failure makes a newer good list stale, and its caller is told when the
-        upstream is back. _Cost:_ a list with other names at every fetch, from an upstream so slow that a caller's
-        fetches always overlap, is fetched at each call. _Rejected:_ one counter per upstream and kind, with
+        upstream is back. _Cost:_ a list with other names at every fetch is fetched at each call of a client whose
+        fetches keep overlapping, as it calls in parallel or the upstream is slow. _Rejected:_ one counter per upstream and kind, with
         which an upstream that keeps sending changes for one caller would turn off the cache for all;
         trusting the order the fetches began in, as the client may have been shown the other list.
       - **The events cursor** (the structure review at acceptance): events are read so that one
