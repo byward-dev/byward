@@ -17,10 +17,16 @@ import (
 
 // slowGateway is a gateway over a and b, which reads its list only once before has passed since byward asked,
 // and answers once after has passed since. plan gives both for its nth list, from 0, and whether that list
-// fails. changed has b's list be version v from now on: one tool, named for it.
-func slowGateway(t *testing.T, plan func(n int) (before, after time.Duration, fails bool)) (g *Gateway, changed func(v int), lists *atomic.Int32) {
+// fails. serve has b list tools from now on, described as the upstream as.
+func slowGateway(t *testing.T, plan func(n int) (before, after time.Duration, fails bool)) (g *Gateway, serve func(as string, tools ...string), lists *atomic.Int32) {
 	t.Helper()
-	b := &fakeUpstream{name: "b", tools: []string{"v0"}}
+	b := &fakeUpstream{name: "b"} // all but its lists
+	type list struct {
+		as    string
+		tools []string
+	}
+	var now atomic.Pointer[list]
+	now.Store(&list{"b", []string{"v0"}})
 	lists = &atomic.Int32{}
 	g, _ = newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}) // one upstream: b, with its own handler, is set next
 	setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,16 +41,13 @@ func slowGateway(t *testing.T, plan func(n int) (before, after time.Duration, fa
 		if fails {
 			w.WriteHeader(http.StatusBadGateway)
 		} else {
-			b.ServeHTTP(w, r)
+			l := now.Load()
+			(&fakeUpstream{name: l.as, tools: l.tools}).ServeHTTP(w, r)
 		}
 		time.Sleep(after) // the gateway reads the answer once the handler returns (conn.captured)
 	})})
 	g.c.Resource, g.c.Changes = "g", NewHub()
-	return g, func(v int) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		b.tools = []string{"v" + strconv.Itoa(v)}
-	}, lists
+	return g, func(as string, tools ...string) { now.Store(&list{as, tools}) }, lists
 }
 
 // A caller's fetches of one list overlap in random ways, while the list changes, heard of or not (#1413). What
@@ -98,7 +101,7 @@ func TestOverlappingFetchesInRandomOrders(t *testing.T) {
 
 		t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				g, changed, _ := slowGateway(t, func(n int) (before, after time.Duration, fails bool) {
+				g, serve, _ := slowGateway(t, func(n int) (before, after time.Duration, fails bool) {
 					if n >= len(fetches) {
 						return 0, 0, false
 					}
@@ -111,7 +114,7 @@ func TestOverlappingFetchesInRandomOrders(t *testing.T) {
 				}
 				for i, c := range changes {
 					time.AfterFunc(time.Duration(c.at)*time.Millisecond, func() {
-						changed(i + 1)
+						serve("b", "v"+strconv.Itoa(i+1))
 						if c.heard {
 							g.lists.expire("user\x00alice", "b", Tools)
 						}
@@ -158,7 +161,7 @@ func TestOverlappingFetchesInRandomOrders(t *testing.T) {
 func TestFetchesThatAlwaysOverlapCostOneListForEachCall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const calls = 20
-		g, changed, lists := slowGateway(t, func(n int) (before, after time.Duration, fails bool) {
+		g, serve, lists := slowGateway(t, func(n int) (before, after time.Duration, fails bool) {
 			if n >= calls-1 { // the first answer serves one call
 				return 0, 0, false
 			}
@@ -167,7 +170,7 @@ func TestFetchesThatAlwaysOverlapCostOneListForEachCall(t *testing.T) {
 		for i := range calls {
 			go callResult(g, "alice", "a_x", time.Time{})
 			time.Sleep(10 * time.Millisecond)
-			changed(i + 1)
+			serve("b", "v"+strconv.Itoa(i+1))
 		}
 		time.Sleep(time.Second)
 		n := lists.Load()
@@ -181,4 +184,40 @@ func TestFetchesThatAlwaysOverlapCostOneListForEachCall(t *testing.T) {
 			t.Errorf("3 more calls, one after another, had b listed %d times, want once", more)
 		}
 	})
+}
+
+// A client that calls in parallel only has an upstream listed for its first batch, also when the upstream lists
+// the same tools in another order, or defines them otherwise, each time: a call needs only their names (#1413).
+func TestParallelCallsShareAListWithTheSameNames(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		serve func(serve func(as string, tools ...string), n int)
+	}{
+		{"the same each time", func(serve func(string, ...string), _ int) { serve("b", "p", "q") }},
+		{"another order each time", func(serve func(string, ...string), n int) { serve("b", []string{"p", "q", "p"}[n%2:n%2+2]...) }},
+		{"other definitions each time", func(serve func(string, ...string), n int) { serve("b"+strconv.Itoa(n), "p", "q") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const calls = 10
+				g, serve, lists := slowGateway(t, func(n int) (before, after time.Duration, fails bool) {
+					return time.Duration(2*(n%calls)+1) * time.Millisecond, time.Second / 2, false
+				})
+				for batch, want := range []int32{calls, 0, 0} {
+					before := lists.Load()
+					for range calls {
+						go callResult(g, "alice", "a_x", time.Time{})
+					}
+					for n := range calls { // the nth list is read a millisecond later
+						c.serve(serve, n)
+						time.Sleep(2 * time.Millisecond)
+					}
+					time.Sleep(time.Second)
+					if got := lists.Load() - before; got != want {
+						t.Errorf("batch %d of %d calls had b listed %d times, want %d", batch+1, calls, got, want)
+					}
+				}
+			})
+		})
+	}
 }

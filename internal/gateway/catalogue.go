@@ -8,7 +8,6 @@ import (
 	"maps"
 	"math"
 	"net/url"
-	"reflect"
 	"regexp"
 	"sync"
 	"time"
@@ -480,7 +479,7 @@ func (c *listCache) end(l *upstreamList) {
 
 // put caches l under k. Fetches for k may overlap, and then neither the order they began in nor the one they
 // end in says which answer is newer (#1413). So:
-//   - an answer that differs from one that came while it was fetched is cached as old, and so is any other
+//   - an answer with other names than one that came while it was fetched is cached as old, and so is any other
 //     fetch for k still running: a change came that nobody told byward of;
 //   - the last good list is that of the answer whose fetch began last;
 //   - a failure is cached as old over an answer whose fetch began later, and not at all over such a failure.
@@ -496,7 +495,7 @@ func (c *listCache) put(k listKey, l *upstreamList) {
 	}
 	if cached := c.m[k]; cached != nil {
 		switch {
-		case l.ok && cached.came > l.began && !reflect.DeepEqual(l.items, cached.items):
+		case l.ok && cached.came > l.began && !sameNames(l.items, cached.items):
 			old = true
 			c.mark(func(key listKey) bool { return key == k })
 		case l.ok:
@@ -525,6 +524,19 @@ func (c *listCache) put(k listKey, l *upstreamList) {
 	if len(c.m) > maxCachedLists {
 		delete(c.m, oldest)
 	}
+}
+
+// sameNames reports whether a and b hold the same names, in any order. Calls use nothing else of a cached list:
+// whatever shows a definition fetches the list anew. What makes calls read one, as #1367 may, compares it here too.
+func sameNames(a, b []item) bool {
+	names := func(items []item) map[string]bool {
+		set := make(map[string]bool, len(items))
+		for _, t := range items {
+			set[t.name] = true
+		}
+		return set
+	}
+	return maps.Equal(names(a), names(b))
 }
 
 // expire makes caller's cached list of k from upstream, or every caller's when caller is "", be fetched
