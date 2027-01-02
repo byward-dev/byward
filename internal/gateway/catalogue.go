@@ -177,9 +177,6 @@ func (g *Gateway) fetch(req request, k *Kind, u Upstream, key listKey, cached *u
 	l.at, l.items, l.ok = g.c.Now(), items, err == nil
 	if err != nil {
 		l.items = lastGood(cached)
-		if cached != nil {
-			l.good = cached.good
-		}
 		l.busy = g.omitted(req, k, u.Name, err) == OmittedBusy
 		if u.SignInTokens {
 			l.failedFor = map[string]time.Time{grantOf(req): l.at}

@@ -149,7 +149,7 @@ func TestWhatTheCacheHoldsOnceAListArrives(t *testing.T) {
 				if cached := lists.get(key); ok {
 					l.items = []item{{name: strconv.Itoa(len(fetches))}}
 				} else if cached != nil {
-					l.items, l.good = cached.items, cached.good
+					l.items = cached.items
 				}
 				l.ok = ok
 				return l
@@ -206,20 +206,39 @@ func TestWhatTheCacheHoldsOnceAListArrives(t *testing.T) {
 // An answer that a change came during replaces a later failure though it is fetched anew itself: that costs no
 // extra wait for a down upstream, as an answer has every failure from before it fetched anew too (stale, #1413).
 func TestAMarkedAnswerOverALaterFailureCostsOneFetch(t *testing.T) {
-	b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}}, status: http.StatusBadGateway}
-	g := lateGateway(t, b)
-	b.late = func() {
-		g.changed("user\x00alice", "b", Tools)
-		b.failNext(1)
-		postAs(g, "user", "alice", "tools/list", "", time.Time{})
-	}
-	callResult(g, "alice", "b_old", time.Time{})
-	b.failNext(1)
-	for i, want := range []int{3, 3} { // the late list and the client's came before
-		callResult(g, "alice", "a_x", time.Time{})
-		if n := len(b.listedAt()); n != want {
-			t.Errorf("after call %d to another upstream, b was listed %d times, want %d", i+1, n, want)
+	synctest.Test(t, func(t *testing.T) {
+		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"old"}}, status: http.StatusBadGateway}
+		g := lateGateway(t, b)
+		b.late = func() {
+			g.changed("user\x00alice", "b", Tools)
+			b.failNext(1)
+			postAs(g, "user", "alice", "tools/list", "", time.Time{})
 		}
+		callResult(g, "alice", "b_old", time.Time{})
+		synctest.Wait() // for the recovery notice, which has failed lists fetched anew
+		b.failNext(1)
+		for i, want := range []int{3, 3} { // the late list and the client's came before
+			callResult(g, "alice", "a_x", time.Time{})
+			if n := len(b.listedAt()); n != want {
+				t.Errorf("after call %d to another upstream, b was listed %d times, want %d", i+1, n, want)
+			}
+		}
+	})
+}
+
+// Two answers that differ say nothing of another caller's list: one that is being fetched is cached (#1413).
+func TestDifferingAnswersLeaveAnotherCallersFetchCached(t *testing.T) {
+	c := newListCache(time.Now)
+	alice, bob := listKey{"alice", "up", Tools}, listKey{"bob", "up", Tools}
+	first, second, others := c.begin(alice), c.begin(alice), c.begin(bob)
+	for i, l := range []*upstreamList{first, second, others} {
+		l.at, l.ok, l.items = time.Now(), true, []item{{name: strconv.Itoa(i)}}
+	}
+	c.put(alice, first)
+	c.put(alice, second)
+	c.put(bob, others)
+	if !c.get(alice).at.IsZero() || c.get(bob).at.IsZero() {
+		t.Errorf("fetched anew: alice's list %v, bob's %v; want only alice's", c.get(alice).at.IsZero(), c.get(bob).at.IsZero())
 	}
 }
 

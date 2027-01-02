@@ -63,7 +63,7 @@ func TestOverlappingFetchesInRandomOrders(t *testing.T) {
 		at    int
 		heard bool
 	}
-	for seed := range uint64(400) {
+	for seed := range uint64(1000) {
 		rng := rand.New(rand.NewPCG(1413, seed)) //nolint:gosec // a schedule, not a secret
 		fetches, changes := make([]fetch, 2+rng.IntN(4)), make([]change, rng.IntN(4))
 		at := rng.Perm(3*len(fetches) + len(changes)) // no two at one time
@@ -127,6 +127,9 @@ func TestOverlappingFetchesInRandomOrders(t *testing.T) {
 					t.Errorf("%s\nfetches %+v\nchanges %+v", fmt.Sprintf(format, args...), fetches, changes)
 				}
 				l := g.lists.get(listKey{"user\x00alice", "b", Tools})
+				if l == nil {
+					t.Fatal("no list is cached")
+				}
 				holds := "none"
 				if len(l.items) == 1 {
 					holds = l.items[0].name
